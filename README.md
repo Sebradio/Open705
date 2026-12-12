@@ -7,6 +7,12 @@ Icom IC-705 的开源固件：ARM 主程序、自己的 SHARC DSP 程序，以�
 
 这是独立项目，与 Icom 无关，不由 Icom 制作、支持或认可。在你的电台上使用，风险自负。
 
+<p align="center">
+  <img src="docs/images/screen-wfm.png" width="320" alt="FM 广播和频谱">
+  <img src="docs/images/screen-mode.png" width="320" alt="模式选择">
+  <img src="docs/images/screen-menu.png" width="320" alt="菜单">
+</p>
+
 ## 功能
 
 - 接收：SSB、CW、RTTY、AM、FM、WFM 广播，带滤波器、AGC、NB、NR、陷波、
@@ -57,11 +63,11 @@ python3 build.py
   它不在 Windows 磁盘上编译：先把代码拷到 WSL 自己的磁盘（`~/open705`），在那里编译，
   再把结果拷回来。
 
-第一次运行会下载和编译这些东西，放在 `src/third_party/`（不进 git）：
+第一次运行会下载和编译这些东西。编译器放在 `~/.cache/open705/`，每台机器只装一次，所有克隆共用；
+FreeRTOS 和 LVGL 放在 `src/third_party/`（不进 git）：
 
 - ARM 编译器：Arm 官方的 GNU Arm Embedded Toolchain 9-2020-q2-update（约 140 MB，
   核对 SHA-256），电台上测试用的就是这个版本。PATH 里已经有这个版本就直接用，不下载；
-  下载的压缩包留在 `~/.cache/open705/`，以后不用再下；
 - FreeRTOS 和 LVGL；
 - SHARC 编译器：[va3bpf/sharc-toolchain](https://github.com/va3bpf/sharc-toolchain)，
   按固定的提交克隆，再自动编译（约半分钟）。
