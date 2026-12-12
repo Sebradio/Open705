@@ -1,0 +1,13 @@
+name: Feature request
+description: Something new the radio could do
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A new feature is agreed here before anyone writes the code; a pull request for a feature nobody agreed on is closed.
+  - type: textarea
+    id: need
+    attributes:
+      label: What you want to do on the radio
+      description: What you're trying to do and what stops you today. Ideas on how it could work are welcome too, such as keys, screens or how the stock firmware does it.
