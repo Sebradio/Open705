@@ -4,9 +4,10 @@
     python3 tools/sharc/build_dsp.py [--toolchain DIR] [--out DIR]
 
 The SHARC C compiler comes from github.com/va3bpf/sharc-toolchain. Unless
---toolchain names a built one, the script clones it at a fixed commit into
-src/third_party/sharc-toolchain and builds it (`./build.sh --c-only`, about
-half a minute) the first time. That needs Linux (x86-64) with git, gcc
+--toolchain or $SHARC_TOOLCHAIN names a built one, the script clones it at
+a fixed commit into ~/.cache/open705/sharc-toolchain-REV and builds it
+(`./build.sh --c-only`, about half a minute) the first time; every copy of
+the repository on the machine then uses that one. That needs Linux (x86-64) with git, gcc
 with 32-bit support, g++, make and python3; on Debian or Ubuntu:
 
     sudo apt install build-essential gcc-multilib git python3
@@ -40,7 +41,8 @@ SRC = REPO / "src" / "dsp"
 
 TOOLCHAIN_URL = "https://github.com/va3bpf/sharc-toolchain.git"
 TOOLCHAIN_REV = "0e55aca69568d8dfb5d52cb4c954e60b5a975e47"   # main, as published
-TOOLCHAIN_DIR = REPO / "src" / "third_party" / "sharc-toolchain"
+# built once per machine, shared by every copy of the repository
+TOOLCHAIN_DIR = Path.home() / ".cache" / "open705" / f"sharc-toolchain-{TOOLCHAIN_REV[:12]}"
 
 CFLAGS = ["-mADSP21478", "-O2"]
 LDFLAGS = ["-a", "ic705.ach", "-mstack-size=0xf00", "-mheap-size=0x10"]
@@ -58,7 +60,9 @@ def built(tc):
 
 
 def get_toolchain(arg):
-    """A built toolchain: --toolchain DIR, or our own clone, made the first time."""
+    """A built toolchain: --toolchain DIR, $SHARC_TOOLCHAIN, or our own
+    clone in ~/.cache/open705, made the first time."""
+    arg = arg or os.environ.get("SHARC_TOOLCHAIN")
     if arg:
         tc = Path(arg).expanduser().resolve()
         if not built(tc):

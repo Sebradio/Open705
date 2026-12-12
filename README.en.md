@@ -10,6 +10,12 @@ without the card.
 This is an independent project. It is not made, supported or endorsed by
 Icom. Using it on your radio is at your own risk.
 
+<p align="center">
+  <img src="docs/images/screen-wfm.png" width="320" alt="FM broadcast with the band scope">
+  <img src="docs/images/screen-mode.png" width="320" alt="Choosing the mode">
+  <img src="docs/images/screen-menu.png" width="320" alt="The menu">
+</p>
+
 ## What it does
 
 - Receive: SSB, CW, RTTY, AM, FM, WFM broadcast, with filters, AGC, NB, NR,
@@ -73,12 +79,13 @@ python3 build.py
   it copies the code onto WSL's own disk (`~/open705`), builds there and
   copies the results back.
 
-The first run fetches and builds, into `src/third_party/` (not in git):
+The first run fetches and builds these. The compilers go into
+`~/.cache/open705/`, once per machine, for every copy of the repository;
+FreeRTOS and LVGL into `src/third_party/` (not in git):
 
 - the ARM compiler: Arm's GNU Arm Embedded Toolchain 9-2020-q2-update
   (about 140 MB, checked by SHA-256), the version the radio is tested with.
-  One of that version already on the PATH is used as it is; the download
-  is kept in `~/.cache/open705/` for next time;
+  One of that version already on the PATH is used as it is;
 - FreeRTOS and LVGL;
 - the SHARC compiler,
   [va3bpf/sharc-toolchain](https://github.com/va3bpf/sharc-toolchain),
