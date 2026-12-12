@@ -1,0 +1,56 @@
+/* A program's own settings, in \IC-705\SETTINGS.BIN and SETTINGS.BAK on the
+ * card (settings.c, docs/card.md) */
+#ifndef SETTINGS_H
+#define SETTINGS_H
+
+#include <stdint.h>
+
+/* A new field goes at the end, with its default in settings.c */
+struct settings {
+    uint32_t starts;                    /* times the program started with the card */
+    /* the lvgl program's receiver, as it was left */
+    uint32_t hz;                        /* the station; 0: none saved */
+    uint8_t af, rf, sql;                /* AF gain, RF gain, squelch, 0..255 */
+    uint8_t rx_saved;                   /* 1: af, rf and sql hold values */
+    uint16_t scope_khz;                 /* the band scope's span, kHz across; 0: none saved */
+    uint8_t mode;                       /* the mode with hz: RADIO_* + 1; 0: none saved (WFM) */
+    uint8_t band_mode[15];              /* each band key's last mode, RADIO_* + 1; 0 none */
+    uint32_t band_hz[15];               /* ... and frequency; 0: the key's default */
+    uint8_t scope_fix;                  /* the band scope: 0 CENTER, 1 FIX */
+    uint8_t ts_off;                     /* 1: TS off (10 Hz steps); 0: on, as at first */
+    uint8_t ts[8];                      /* each mode's TS (RADIO_*): the step's index + 1; 0 default */
+    /* the MULTI popup's settings, kept for when transmit is done */
+    uint8_t multi_saved;                /* 1: the values below hold values; 0: the defaults */
+    uint8_t rf_power, mic_gain;         /* % */
+    uint8_t comp;                       /* COMP level 0..10 */
+    uint8_t monitor;                    /* % */
+    uint8_t key_wpm;                    /* KEY SPEED 6..48 */
+    uint8_t tpf;                        /* RTTY TPF: 1 on */
+    uint16_t cw_pitch;                  /* Hz, 300..900 */
+    /* the digital voice modes */
+    uint8_t call_show;                  /* who is calling: app/call_ui.h CALL_SHOW_*, 0 OFF */
+    /* the padding at the end of the layout before bt_af (bytes 113..115):
+     * files saved then hold whatever it had, so it is not used */
+    uint8_t old_padding[3];
+    /* the Bluetooth headset's own AF gain, 0..255 (radio_bt_volume) */
+    uint8_t bt_af;
+};
+
+/* the remote task, once the card is open: the newer good file, or the
+ * defaults; counts this start */
+void settings_load(void);
+/* the settings into the older file; 0 or an E_ code. When the program
+ * stops (switching off, "boot"), from the task that owns the card or with
+ * the others stopped. */
+int settings_save(void);
+void settings_get(struct settings *s);  /* any task */
+/* any task; a change is saved SAVE_DELAY_MS after the last one
+ * (settings_poll), and when the program stops */
+void settings_set(const struct settings *s);
+/* the remote task, between transfers: a change left alone that long
+ * goes to the card */
+void settings_poll(void);
+#define SETTINGS_SAVE_DELAY_MS 5000
+void settings_info(void);               /* a line for "info" */
+
+#endif

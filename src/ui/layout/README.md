@@ -1,0 +1,98 @@
+# Screen layouts
+
+The main screen is built from a layout file. `main.jsonc` here is built
+into APP.BIN as the default. A copy on the SD card at
+`\IC-705\LAYOUT.JSN` replaces it at start-up. To try a change without
+building or restarting:
+
+    python tools/ic705_update.py src/ui/layout/main.jsonc=LAYOUT.JSN --cmd "ui reload"
+
+`ui reload [NAME]` reads `\IC-705\NAME` (LAYOUT.JSN by default), and
+`ui default` goes back to the built-in layout. If the file has a mistake,
+the screen stays as it was. The reason is shown at the bottom of the screen,
+printed on the console and kept in `log`. For example:
+
+    LAYOUT.JSN: line 38: unknown type "lable"; the layout shown stays
+
+The card's FAT driver takes 8.3 names only. The file may be up to 32 KB.
+
+## The format
+
+JSONC is JSON that also allows `//` and `/* */` comments and a comma
+before a closing bracket. Numbers are whole numbers. Strings take the
+usual escapes, `·` included.
+
+```jsonc
+{
+    "colors":     { "name": "#RRGGBB" or another colour, ... },   // optional
+    "styles":     { "name": { property: value, ... }, ... },       // optional
+    "background": { "top": colour, "bottom": colour },             // optional
+    "main":       [ widget, ... ]                                  // the screen
+}
+```
+
+A widget is an object with a `"type"`. Widgets inside a `panel` go in its
+`"children"` list, and their positions are relative to the panel.
+
+### Properties every widget takes
+
+| property | value |
+|---|---|
+| `x`, `y` | position in pixels, from the parent's top left (or from the `align` point) |
+| `align` | `top_left` (default), `top_mid`, `top_right`, `left_mid`, `center`, `right_mid`, `bottom_left`, `bottom_mid`, `bottom_right` |
+| `id` | a name the program can find the widget by (the scope must be `"scope"`) |
+| `style` | a name from `"styles"`; the widget's own properties win |
+
+### Types
+
+| type | properties | |
+|---|---|---|
+| `panel` | `w`, `h`, `bg`, `bg_top` (gradient), `border`, `border_width`, `radius`, `bind`, `tap`, `children` | a box; a 1-pixel-wide panel makes a rule; `"bg": "none"`: no fill, only a holder; with `bind` shown only while the value is on |
+| `label` | `text`, `font`, `color`, `bind`, `tap` | text |
+| `chip` | `w`, `h`, `text`, `font`, `look`, `radius`, `bind`, `tap` | a small rounded tag; hidden while its bound text is empty |
+| `freq` | `bind` | the large frequency readout with the step bar |
+| `smeter` | `bind` | the S-meter arc, 124 × 74 |
+| `meter` | `bind` | the stock-style bar meter, 160 × 40: S (Po while transmitting) over a scale a touch moves on (Po, SWR, ALC, COMP, VD, ID) |
+| `status_bar` | `bind` | the top line, 480 × 22 |
+| `scope` | `id` | spectrum, band plan and waterfall, 480 × 117; one at most |
+| `softkeys` | `y`, `keys`: up to 8 of `{ "name", "text", "bind", "tap" }` | the row of keys at the bottom |
+
+Fonts: `semi_12`, `semi_14`, `bold_16`, `bold_18`. Nothing is smaller than 12 px: that is the
+size of the stock firmware's smallest text (its meter scales).
+
+Chip looks: `off`, `on`, `cyan`, `green`, `outline`, `grey`.
+
+Colours: `"#RRGGBB"`, a name from `"colors"`, or one of the theme's:
+`bg0`, `bg1`, `panel`, `panel_hi`, `key`, `key_hi`, `edge`, `fg`, `dim`,
+`faint`, `cyan`, `amber`, `green`, `red`, `violet`.
+
+### What the program supplies
+
+`bind` names a value the program keeps up to date (app/radio_ui.c).
+`tap` names what touching the widget does.
+
+| bind | for | shows |
+|---|---|---|
+| `status` | status_bar | VFO, tags, voltage, clock |
+| `smeter` | smeter | the signal level |
+| `meter` | meter | the signal, and while transmitting the meter readings |
+| `tx_row` | panel | on while transmitting |
+| `m_po`, `m_swr`, `m_id`, `m_vd`, `m_alc` | label | a meter in figures: "1.15 W", "0.60 A", "8.1 V"; "--" while receiving (Vd: always) or when not known (SWR and ALC: not calibrated yet) |
+| `freq` | freq | the receive frequency and the tuning step |
+| `band_mode` | chip, label | "BC · WFM" |
+| `filter` | chip, label | the filter, "FIL2 2.4k"; empty when there is none (WFM) |
+| `other_vfo`, `other` | chip, label | the other VFO's letter and frequency |
+| `step` | label | "TS 100kHz" |
+| `rit` | label | RIT offset; empty when off |
+| `key_mode`, `key_filter`, `key_agc`, `key_nbnr`, `key_span`, `key_vfo`, `key_scope` | softkeys | the key's value, and whether it is on and can be touched; `key_nbnr`: the functions on ("NB NR"; in the digital voice modes the CALL setting), else "OFF" (the default layout has no FUNC soft key: the panel's FUNCTION key opens the popup) |
+
+| tap | does |
+|---|---|
+| `mode` | opens the mode popup |
+| `filter` | opens the filter popup, the filters of the mode the radio is in; nothing in a mode without them (WFM) |
+| `agc` | the next AGC: FAST, MID, SLOW, then round again (each mode keeps its own) |
+| `func` | opens the FUNC popup: P.AMP/ATT, NB, NR, NOTCH; in the digital voice modes P.AMP, CALL, HISTORY |
+| `scope_mode` | the scope's window: CENTER (on the station) or FIX (moved a span at a time) |
+| `span` | the scope's next span, as the stock SPAN key: ±2.5k, ±5k, ±10k, ±25k, ±50k, ±100k, ±250k, ±500k, then round again |
+
+The popups (mode, band, FUNC, MULTI) are still laid out in C.

@@ -1,0 +1,40 @@
+.system ic705_dsp;
+! Our program's memory map on the IC-705's ADSP-21478 (2 Mbit: blocks 0
+! and 1, 32K words each), for build_dsp.py. It replaces the toolchain's
+! runtime/sharc21478.ach, which leaves block 0 mostly to 32-bit pm data
+! (nothing here uses any) and 8K words to a heap (nothing here uses
+! malloc).
+!
+! The boot kernel (kernel.s) keeps IW 0x8C000..0x8C0FF (the interrupt
+! vector table) and NW 0xB9F00..0xB9FFF to itself.
+!
+! Block 0: instructions from IW 0x8C100; three normal words hold two
+! instructions, so IW 0x8C000 + 2k is NW 0x92000 + 3k (sharc_boot.py).
+! Block 1: NW 0xB2000..0xB9FFF, the data and the stack.
+!
+! No data in block 0: the kernel sets IMDW0 (block 0's data 48 bits wide),
+! so a 32-bit write there stores 48 bits, elsewhere. The heap's 256-word
+! zero fill at NW 0x98000 once cleared 384 words of code (NW 0x93FFE..
+! 0x9417D) [HW: the AMBE decoder's tone_off() was NOPs]. sharc_boot.py
+! refuses data in block 0.
+!
+! seg_stak and seg_heap must be as long as build_dsp.py's
+! -mstack-size= and -mheap-size=.
+
+.processor = ADSP21478;
+
+!       The code, block 0: IW 0x8C100..0x9147F (NW 0x92180..0x99F3F,
+!       21,376 instructions)
+.segment/ram/begin = 0x0008c100 /end = 0x0009147f /pm   seg_pmco;
+!       ld21k's table of ADI runtime variables (crt0 does not use it)
+.segment/ram/begin = 0x00091480 /end = 0x000914ff /pm   seg_init;
+!       the data, block 1: 28,640 words
+.segment/ram/begin = 0x000b2000 /end = 0x000b8fdf /dm /WIDTH=32  seg_dmda;
+!       the heap (unused: 16 words, the least that keeps ld21k happy), block 1
+.segment/ram/begin = 0x000b8fe0 /end = 0x000b8fef /dm /WIDTH=32  seg_heap;
+!       32-bit data in program memory (none here: 16 words), block 1
+.segment/ram/begin = 0x000b8ff0 /end = 0x000b8fff /pm /WIDTH=32  seg_pmda;
+!       stack, block 1: 0xF00 words, up to the boot kernel's words
+.segment/ram/begin = 0x000b9000 /end = 0x000b9eff /dm /WIDTH=32  seg_stak;
+
+.endsys;

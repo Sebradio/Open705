@@ -1,0 +1,255 @@
+/* "ui": what the screen shows (ui_cmd.h). In the remote task.
+ *
+ *   ui main | debug         the radio's screen, the debugging one
+ *   ui demo | nodemo        made-up scope data, for screenshots
+ *   ui reload [NAME]        the layout from \IC-705\NAME (LAYOUT.JSN)
+ *   ui default              the built-in layout (src/ui/layout/main.jsonc)
+ *
+ * At start-up \IC-705\LAYOUT.JSN, if the card has one, replaces the
+ * built-in layout; a file with mistakes leaves it, and says why on the
+ * screen and in "log". */
+#define LOG_TAG "ui"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "errors.h"
+#include "fat.h"
+#include "layout.h"
+#include "lib.h"
+#include "log.h"
+#include "ui_cmd.h"
+#include "call_rx.h"
+#include "ids.h"
+#include "board.h"
+#include "dials.h"
+#include "keys.h"
+#include "call_log.h"
+#include "call_ui.h"
+#include "voc_cmd.h"
+
+#define LAYOUT_FILE "LAYOUT.JSN"
+
+volatile int ui_request;
+volatile int ui_layout_state;
+char ui_layout_text[UI_LAYOUT_MAX_TEXT + 1];
+char ui_layout_result[96];
+
+/* \IC-705\@name into ui_layout_text, then asks the gui task for it;
+ * 0 if asked, else an error code */
+static int ask_file(const char *name)
+{
+    uint32_t cluster, size;
+    int r;
+
+    if (!ic705_dir && (r = card_open()))
+        return r;
+    if ((r = fat_find_in(ic705_dir, name, 0, &cluster, &size)))
+        return r;
+    if (size > UI_LAYOUT_MAX_TEXT)
+        return E_TOOBIG;
+    if ((r = fat_load(cluster, size, (uint8_t *)ui_layout_text, UI_LAYOUT_MAX_TEXT)))
+        return r;
+    ui_layout_text[size] = 0;
+    __asm__ volatile("" ::: "memory");  /* the text in place before the flag */
+    ui_layout_state = UI_LAYOUT_WANTED;
+    return 0;
+}
+
+/* the inputs "ui touch|key|dial" made: the remote task puts, the gui task
+ * takes */
+#define INJECT_N 16
+static struct input_event inject[INJECT_N];
+static volatile unsigned inject_in, inject_out;
+
+static void inject_put(int type, int id, int value, int x, int y)
+{
+    if (inject_in - inject_out >= INJECT_N)
+        return;                         /* full: the gui task is not taking them */
+    inject[inject_in % INJECT_N] = (struct input_event){ type, id, value, x, y };
+    __asm__ volatile("" ::: "memory");  /* the event in place before the count */
+    inject_in++;
+}
+
+int ui_inject_get(struct input_event *e)
+{
+    if (inject_out == inject_in)
+        return 0;
+    *e = inject[inject_out % INJECT_N];
+    __asm__ volatile("" ::: "memory");
+    inject_out++;
+    return 1;
+}
+
+/* a key's or dial's name as typed: case ignored, '_' for a space ("MULTI_push") */
+static int same_name(const char *typed, const char *name)
+{
+    for (; *typed && *name; typed++, name++) {
+        char a = *typed == '_' ? ' ' : *typed, b = *name;
+
+        if (a >= 'a' && a <= 'z')
+            a -= 32;
+        if (b >= 'a' && b <= 'z')
+            b -= 32;
+        if (a != b)
+            return 0;
+    }
+    return !*typed && !*name;
+}
+
+/* "ui touch X Y", "ui key NAME", "ui dial NAME STEPS": 1 if it was one */
+static int cmd_inject(int argc, char **argv)
+{
+    int ok1, ok2;
+
+    if (same_text(argv[0], "touch") && argc == 3) {
+        uint32_t x = parse_number(argv[1], 10, &ok1), y = parse_number(argv[2], 10, &ok2);
+
+        if (!ok1 || !ok2 || x >= LCD_W || y >= LCD_H)
+            return 0;
+        inject_put(INPUT_TOUCH, TOUCH_DOWN, 0, x, y);
+        inject_put(INPUT_TOUCH, TOUCH_UP, 0, x, y);
+        return 1;
+    }
+    if (same_text(argv[0], "key") && argc == 2) {
+        for (int k = KEY_NONE + 1; k < KEY_COUNT; k++)
+            if (same_name(argv[1], key_name(k))) {
+                inject_put(INPUT_KEY, k, 1, 0, 0);
+                inject_put(INPUT_KEY, k, 0, 0, 0);
+                return 1;
+            }
+        return 0;
+    }
+    if (same_text(argv[0], "dial") && argc == 3) {
+        int n = (int)parse_number(argv[2][0] == '-' ? argv[2] + 1 : argv[2], 10, &ok1);
+
+        for (int d = 0; d < DIAL_COUNT; d++)
+            if (ok1 && same_name(argv[1], dial_name(d))) {
+                inject_put(INPUT_DIAL, d, argv[2][0] == '-' ? -n : n, 0, 0);
+                return 1;
+            }
+        return 0;
+    }
+    return 0;
+}
+
+static int cmd_ui(int argc, char **argv)
+{
+    static const char *const names[] = { 0, "main", "debug", "demo", "nodemo", "history" };
+    int r;
+
+    if (same_text(argv[0], "touch") || same_text(argv[0], "key") || same_text(argv[0], "dial")) {
+        if (!cmd_inject(argc, argv))
+            return CMD_USAGE;
+        say("ok\n");
+        return CMD_OK;
+    }
+    for (int i = 1; i < (int)(sizeof names / sizeof names[0]); i++)
+        if (same_text(argv[0], names[i])) {
+            ui_request = i;
+            say("ok\n");
+            return CMD_OK;
+        }
+    if (!same_text(argv[0], "reload") && !same_text(argv[0], "default"))
+        return CMD_USAGE;
+    if (ui_layout_state == UI_LAYOUT_WANTED) {
+        say("busy: the last layout is not built yet\n");
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "default")) {
+        ui_layout_text[0] = 0;
+        __asm__ volatile("" ::: "memory");
+        ui_layout_state = UI_LAYOUT_WANTED;
+    } else if ((r = ask_file(argc > 1 ? argv[1] : LAYOUT_FILE))) {
+        fail("%s: %s", argc > 1 ? argv[1] : LAYOUT_FILE, error_name(r));
+        return CMD_OK;
+    }
+    /* the gui task takes it within 100 ms, and building takes some 10 */
+    for (int i = 0; i < 200 && ui_layout_state == UI_LAYOUT_WANTED; i++)
+        vTaskDelay(pdMS_TO_TICKS(10));
+    if (ui_layout_state == UI_LAYOUT_WANTED)
+        say("asked; the gui task has not answered yet\n");
+    else
+        say("%s\n", ui_layout_result);
+    return CMD_OK;
+}
+
+/* "call": the digital voice call now (or the last), from the DSP;
+ * "call show OFF|LINE|CARD": how the screen shows it (FUNC's CALL) */
+static int cmd_call(int argc, char **argv)
+{
+    static const char *const fields[CALL_T_N] = { 0, "src", "dst", "sfx", "rpt1", "rpt2", "msg", "alias" };
+    struct call c;
+    uint32_t s = 0;
+
+    if (argc >= 2 && same_text(argv[0], "show")) {
+        for (int v = 0; v < CALL_SHOW_N; v++)
+            if (same_text(argv[1], call_ui_show_name(v))) {
+                call_ui_set_show(v);
+                say("ok\n");
+                return CMD_OK;
+            }
+        return CMD_USAGE;
+    }
+    if (argc)
+        return CMD_USAGE;
+    for (int i = 0; i < 10 && !(s = call_rx_get(&c)); i++)
+        vTaskDelay(1);
+    if (!s) {
+        say("busy\n");
+        return CMD_OK;
+    }
+    say("call: %s, mode %02X, %u ms, since %u ms\n", c.active ? "active" : "over", c.mode,
+        (unsigned)(c.last_ms - c.start_ms), (unsigned)(xTaskGetTickCount() * portTICK_PERIOD_MS - c.last_ms));
+    if (c.have_ids)
+        say("ids: %u -> %u%s%s%s, x %u %u\n", (unsigned)c.src, (unsigned)c.dst, c.flags & CALL_GROUP ? " group" : "",
+            c.flags & CALL_ALL ? " all" : "", c.flags & CALL_CRYPT ? " encrypted" : "", c.x1, c.x2);
+    for (int f = 1; f < CALL_T_N; f++)
+        if (c.text[f][0])
+            say("%s: \"%s\"\n", fields[f], c.text[f]);
+    say("words %u, messages %u, bad %u, lost %u, calls %u\n", (unsigned)call_rx_stats.words,
+        (unsigned)call_rx_stats.messages, (unsigned)call_rx_stats.bad, (unsigned)call_rx_stats.lost,
+        (unsigned)call_rx_stats.calls);
+    say("show %s; history %d calls\n", call_ui_show_name(call_ui_show()), call_log_count());
+    return CMD_OK;
+}
+
+/* "ids [ID]": the ID database, or one ID looked up in it (commands run in
+ * the remote task, the card's owner, so the lookup is done here and now) */
+static int cmd_ids(int argc, char **argv)
+{
+    struct ids_info in;
+    uint32_t id;
+    int ok, r;
+
+    if (argc < 1) {
+        ids_report();
+        return CMD_OK;
+    }
+    id = parse_number(argv[0], 10, &ok);
+    if (!ok)
+        return CMD_USAGE;
+    ids_want(id);
+    ids_poll();
+    r = ids_get(id, &in);
+    if (r > 0)
+        say("%u: %s, %s, %s, %s, %s\n", (unsigned)id, in.callsign, in.name, in.city, in.state, in.country);
+    else
+        say("%u: %s\n", (unsigned)id, r ? "not looked up" : "not found");
+    return CMD_OK;
+}
+
+const struct remote_command ui_commands[] = {
+    { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|touch X Y|key NAME|dial NAME N", 1,
+      "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
+    { "call", "[show OFF|LINE|CARD]", 0, "the digital voice call now, or the last (drivers/call_rx.c); how it shows", cmd_call },
+    { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
+    { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
+};
+const int ui_n_commands = sizeof ui_commands / sizeof ui_commands[0];
+
+void ui_cmd_started(void)
+{
+    int r = ask_file(LAYOUT_FILE);
+
+    if (r && r != E_NOFILE)
+        LOGW("layout: %s: %s", LAYOUT_FILE, error_name(r));
+}

@@ -1,0 +1,473 @@
+/* The spectrum scope and waterfall, in the stock IC-705's look (scope.h).
+ *
+ * The two pictures are LVGL canvases over our own RGB565 buffers, and this
+ * file writes their pixels directly: a spectrum line is 480 columns, each a
+ * vertical run of background or grid, then the fill, with the peak hold
+ * over it; LVGL drawing that as polygons would cost far more. Things that
+ * do not scroll with the waterfall (the marker over it, the labels, the
+ * header) are LVGL objects on top.
+ *
+ * Colours from a photo of the stock screen (centre mode, 7 MHz): black
+ * spectrum, grey grid, light grey fill, orange peak hold, blue waterfall
+ * with light blue to white signals, white station line. */
+#include "lib.h"
+#include "scope.h"
+#include "theme.h"
+
+#define W   480
+#define HH  UI_SCOPE_HEAD_H
+#define SH  UI_SCOPE_SPEC_H
+#define WH  UI_SCOPE_WF_H
+#define SY  HH                          /* the spectrum's top */
+#define WY  (HH + SH)                   /* the waterfall's */
+#define AY  (HH + SH + WH)              /* the axis' */
+#define COLS 10                         /* grid: 10 columns ... */
+#define ROWS 6                          /* ... and 6 rows of 10 dB */
+
+/* the peak hold: a column's highest level stays HOLD_LINES lines (about
+ * 3 s at 10 lines a second), then sinks PEAK_DECAY a line */
+#define HOLD_LINES 30
+#define PEAK_DECAY 3
+
+#define RGB565(r, g, b) (uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3))
+
+#define C_BG     0x000000
+#define C_GRID   0x404040
+#define C_FILL   0xCDCDDE               /* the sweep */
+#define C_TOP    0xF4F4FF               /* its top pixel */
+#define C_PEAK   0xFF7028               /* the peak hold */
+#define C_MARK   0xFFFFFF               /* the station, CENTER */
+#define C_MARK_F 0x30D050               /* the station, FIX (stock: green, dashed) */
+#define C_HEAD   0x1C1C20               /* the header strip */
+
+static uint16_t spec_px[W * SH] __attribute__((aligned(4)));
+static uint16_t wf_px[W * WH] __attribute__((aligned(4)));
+
+struct scope {
+    lv_obj_t *spec, *wf, *note, *marker_wf, *spot[UI_SCOPE_SPOTS];
+    lv_obj_t *mode, *grid, *edge[2], *axis[COLS - 1];
+    void (*mode_cb)(void);
+    uint32_t centre, span, tuned;
+    bool fixed;
+    uint32_t spot_hz[UI_SCOPE_SPOTS];
+    int nspots;
+    uint8_t last[W];                    /* the newest line, resampled */
+    uint8_t peak[W], hold[W];           /* the peak hold; lines left before it sinks */
+    int have_data;
+    uint16_t lut[256];                  /* waterfall: level -> colour */
+};
+
+/* ------------------------------------------------------------ colours */
+
+static uint32_t blend(uint32_t a, uint32_t b, int alpha)   /* @a over @b, 0..255 */
+{
+    uint32_t c = 0;
+
+    for (int sh = 0; sh <= 16; sh += 8)
+        c |= (((a >> sh & 0xFF) * (uint32_t)alpha + (b >> sh & 0xFF) * (uint32_t)(255 - alpha)) / 255)
+             << sh;
+    return c;
+}
+
+static uint16_t to565(uint32_t c)
+{
+    return RGB565(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF);
+}
+
+/* waterfall: the noise blue, signals light blue, cyan, white. The levels:
+ * noise about 25..100 on the radio, strong stations up to 255 (scope_rx.c) */
+static void make_lut(struct scope *s)
+{
+    static const struct { int at; uint32_t c; } stops[] = {
+        { 0, 0x0C1490 }, { 60, 0x1A2CC8 }, { 110, 0x2A56EC }, { 160, 0x40B4F8 },
+        { 210, 0xB4F4FF }, { 255, 0xFFFFFF },
+    };
+
+    for (int i = 0; i < 256; i++) {
+        int k = 0;
+
+        while (stops[k + 1].at < i)
+            k++;
+        s->lut[i] = to565(blend(stops[k + 1].c, stops[k].c,
+                                (i - stops[k].at) * 255 / (stops[k + 1].at - stops[k].at)));
+    }
+}
+
+/* ------------------------------------------------------------ geometry */
+
+/* x of @hz in the window; may be outside 0..W-1 */
+static int x_of(const struct scope *s, uint32_t hz)
+{
+    int64_t d = (int64_t)hz - ((int64_t)s->centre - s->span / 2);
+
+    if (!s->span)
+        return -1;
+    return (int)(d * W / (int64_t)s->span);
+}
+
+/* the row of a level 0..255: 0 the bottom row, 255 the top */
+static int y_of(int level)
+{
+    return SH - 1 - level * (SH - 1) / 255;
+}
+
+/* --------------------------------------------------------------- drawing */
+
+/* a thin line from row @a to row @b in column @x (inclusive, any order) */
+static void column(int x, int a, int b, uint16_t c)
+{
+    if (a > b) {
+        int t = a;
+
+        a = b, b = t;
+    }
+    for (int y = a; y <= b && y < SH; y++)
+        if (y >= 0)
+            spec_px[y * W + x] = c;
+}
+
+static void draw_spectrum(struct scope *s)
+{
+    uint16_t bg = to565(C_BG), grid = to565(C_GRID), fill = to565(C_FILL), top = to565(C_TOP);
+    uint16_t peak = to565(C_PEAK), mark = to565(s->fixed ? C_MARK_F : C_MARK);
+    int mx = x_of(s, s->tuned), prev = -1;
+
+    for (int x = 0; x < W; x++) {
+        int t = s->have_data ? y_of(s->last[x]) : SH;
+        int gx = x && x % (W / COLS) == 0;
+        uint16_t *p = &spec_px[x];
+
+        for (int y = 0; y < SH; y++, p += W) {
+            if (y > t)
+                *p = fill;
+            else if (y == t)
+                *p = top;
+            else if (gx || (y && (y * ROWS) % SH < ROWS))
+                *p = grid;
+            else
+                *p = bg;
+        }
+    }
+    /* the station: a line, dashed in FIX */
+    if (mx >= 0 && mx < W)
+        for (int y = 0; y < SH; y++)
+            if (!s->fixed || y % 6 < 4)
+                spec_px[y * W + mx] = mark;
+    /* the peak hold over it all, joined from column to column */
+    if (s->have_data)
+        for (int x = 0; x < W; x++) {
+            int y = y_of(s->peak[x]);
+
+            column(x, prev < 0 ? y : prev, y, peak);
+            prev = y;
+        }
+    lv_obj_invalidate(s->spec);
+}
+
+/* the peak hold after a new line */
+static void hold_peaks(struct scope *s)
+{
+    for (int x = 0; x < W; x++) {
+        if (s->last[x] >= s->peak[x]) {
+            s->peak[x] = s->last[x];
+            s->hold[x] = HOLD_LINES;
+        } else if (s->hold[x]) {
+            s->hold[x]--;
+        } else {
+            int v = s->peak[x] - PEAK_DECAY;
+
+            s->peak[x] = (uint8_t)(v > s->last[x] ? v : s->last[x]);
+        }
+    }
+}
+
+static void place_marker(struct scope *s)
+{
+    int mx = x_of(s, s->tuned);
+
+    lv_obj_set_style_bg_color(s->marker_wf, ui_c(s->fixed ? C_MARK_F : C_MARK), 0);
+    if (mx >= 0 && mx < W) {
+        lv_obj_set_x(s->marker_wf, mx);
+        lv_obj_remove_flag(s->marker_wf, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s->marker_wf, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+/* the spots: each label above its signal's level in the newest line */
+static void place_spots(struct scope *s)
+{
+    for (int i = 0; i < UI_SCOPE_SPOTS; i++) {
+        int x = i < s->nspots ? x_of(s, s->spot_hz[i]) : -1;
+        int w, y;
+
+        if (x < 0 || x >= W) {
+            lv_obj_add_flag(s->spot[i], LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        lv_obj_update_layout(s->spot[i]);
+        w = lv_obj_get_width(s->spot[i]);
+        y = SY + y_of(s->have_data ? s->last[x] : 0) - 17;
+        if (y < SY + 1)
+            y = SY + 1;
+        lv_obj_set_pos(s->spot[i], x - w / 2 < 0 ? 0 : x - w / 2 > W - w ? W - w : x - w / 2, y);
+        lv_obj_remove_flag(s->spot[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+/* "50k", "2.5k", "500" */
+static void khz_text(char *buf, int size, uint32_t hz)
+{
+    if (hz >= 1000 && hz % 1000)
+        lv_snprintf(buf, size, "%lu.%luk", (unsigned long)(hz / 1000), (unsigned long)(hz % 1000 / 100));
+    else if (hz >= 1000)
+        lv_snprintf(buf, size, "%luk", (unsigned long)(hz / 1000));
+    else
+        lv_snprintf(buf, size, "%lu", (unsigned long)hz);
+}
+
+/* @hz in MHz with @d decimals (rounded), "7.150" */
+static void mhz_text(char *buf, int size, uint32_t hz, int d)
+{
+    uint32_t unit = 1, v;
+
+    for (int i = d; i < 6; i++)
+        unit *= 10;
+    v = (hz + unit / 2) / unit;
+    if (!d) {
+        lv_snprintf(buf, size, "%lu", (unsigned long)v);
+        return;
+    }
+    {
+        uint32_t p = 1;
+
+        for (int i = 0; i < d; i++)
+            p *= 10;
+        lv_snprintf(buf, size, "%lu.%0*lu", (unsigned long)(v / p), d, (unsigned long)(v % p));
+    }
+}
+
+/* the header's chip and grid text, the corners, the axis */
+static void place_labels(struct scope *s)
+{
+    uint32_t step = s->span / COLS, lo = s->centre - s->span / 2;
+    int d = step >= 10000 ? 2 : step >= 1000 ? 3 : 4;
+    char a[16], b[24];
+
+    lv_label_set_text(s->mode, s->fixed ? "FIX" : "CENTER");
+    khz_text(a, sizeof a, step);
+    lv_snprintf(b, sizeof b, "Grid  %s/10dB", a);
+    lv_label_set_text(s->grid, s->span ? b : "");
+    lv_obj_update_layout(s->grid);              /* the chip just left of the grid text */
+    lv_obj_align_to(s->mode, s->grid, LV_ALIGN_OUT_LEFT_MID, -8, 0);
+
+    if (!s->span) {
+        lv_label_set_text(s->edge[0], "");
+        lv_label_set_text(s->edge[1], "");
+    } else if (s->fixed) {                      /* the edges, as stock in FIX */
+        mhz_text(a, sizeof a, lo, 3);
+        lv_label_set_text(s->edge[0], a);
+        mhz_text(a, sizeof a, lo + s->span, 3);
+        lv_label_set_text(s->edge[1], a);
+    } else {                                    /* half the span either side */
+        khz_text(a, sizeof a, s->span / 2);
+        lv_label_set_text_fmt(s->edge[0], "-%s", a);
+        lv_label_set_text_fmt(s->edge[1], "+%s", a);
+    }
+
+    for (int k = 0; k < COLS - 1; k++) {
+        int x = W * (k + 1) / COLS;
+
+        if (!s->span) {
+            lv_label_set_text(s->axis[k], "");
+            continue;
+        }
+        mhz_text(a, sizeof a, lo + step * (uint32_t)(k + 1), d);
+        lv_label_set_text(s->axis[k], a);
+        lv_obj_update_layout(s->axis[k]);
+        lv_obj_set_x(s->axis[k], x - lv_obj_get_width(s->axis[k]) / 2);
+    }
+}
+
+/* ---------------------------------------------------------------- public */
+
+static void on_delete(lv_event_t *e)
+{
+    lv_free(lv_event_get_user_data(e));
+}
+
+static void on_mode(lv_event_t *e)
+{
+    struct scope *s = lv_event_get_user_data(e);
+
+    if (s->mode_cb)
+        s->mode_cb();
+}
+
+static lv_obj_t *canvas(lv_obj_t *parent, int y, uint16_t *px, int h)
+{
+    lv_obj_t *c = lv_canvas_create(parent);
+
+    lv_obj_remove_style_all(c);
+    lv_canvas_set_buffer(c, px, W, h, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_pos(c, 0, y);
+    return c;
+}
+
+static lv_obj_t *label(lv_obj_t *parent, uint32_t colour, const char *text)
+{
+    return ui_text(parent, &ui_font_semi_12, colour, text);
+}
+
+lv_obj_t *ui_scope_create(lv_obj_t *parent, int y)
+{
+    lv_obj_t *o = ui_box(parent, 0, y, W, UI_SCOPE_HEIGHT);
+    struct scope *s = lv_malloc_zeroed(sizeof *s);
+    lv_obj_t *h, *l;
+
+    lv_obj_set_user_data(o, s);
+    lv_obj_add_event_cb(o, on_delete, LV_EVENT_DELETE, s);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(o, ui_c(C_BG), 0);
+    make_lut(s);
+
+    /* the header: PEAK, the title, CENTER / FIX (a touch switches), the grid */
+    h = ui_box(o, 0, 0, W, HH);
+    lv_obj_set_style_bg_opa(h, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(h, ui_c(C_HEAD), 0);
+    l = label(h, C_PEAK, "PEAK");
+    lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(l, ui_c(0x3A3A40), 0);
+    lv_obj_set_style_radius(l, 2, 0);
+    lv_obj_set_style_pad_hor(l, 4, 0);
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, 4, 0);
+    l = label(h, UI_FG, "SPECTRUM SCOPE");
+    lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
+    s->mode = label(h, 0xDCEBFF, "CENTER");
+    lv_obj_set_style_bg_opa(s->mode, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(s->mode, ui_c(0x1E508C), 0);
+    lv_obj_set_style_radius(s->mode, 3, 0);
+    lv_obj_set_style_pad_hor(s->mode, 6, 0);
+    lv_obj_set_ext_click_area(s->mode, 8);
+    lv_obj_add_flag(s->mode, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s->mode, on_mode, LV_EVENT_CLICKED, s);
+    s->grid = label(h, UI_FG, "");
+    lv_obj_align(s->grid, LV_ALIGN_RIGHT_MID, -4, 0);
+
+    s->spec = canvas(o, SY, spec_px, SH);
+    s->wf = canvas(o, WY, wf_px, WH);
+    s->edge[0] = label(o, UI_FG, "");
+    lv_obj_set_pos(s->edge[0], 3, SY);
+    s->edge[1] = label(o, UI_FG, "");
+    lv_obj_align(s->edge[1], LV_ALIGN_TOP_RIGHT, -3, SY);
+    s->marker_wf = ui_box(o, 0, WY, 1, WH);
+    lv_obj_set_style_bg_opa(s->marker_wf, LV_OPA_COVER, 0);
+    lv_obj_add_flag(s->marker_wf, LV_OBJ_FLAG_HIDDEN);
+
+    /* the axis: a tick and a frequency under each grid line */
+    for (int k = 0; k < COLS - 1; k++) {
+        lv_obj_t *t = ui_box(o, W * (k + 1) / COLS, AY, 1, 3);
+
+        lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(t, ui_c(0xA0A0A0), 0);
+        s->axis[k] = label(o, 0xDCDCDC, "");
+        lv_obj_set_y(s->axis[k], AY + 2);
+    }
+    for (int i = 0; i < UI_SCOPE_SPOTS; i++) {
+        s->spot[i] = label(o, UI_BG0, "");
+        lv_obj_set_style_bg_opa(s->spot[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(s->spot[i], 2, 0);
+        lv_obj_set_style_pad_hor(s->spot[i], 3, 0);
+        lv_obj_set_style_pad_ver(s->spot[i], 1, 0);
+        lv_obj_add_flag(s->spot[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    s->note = ui_text(o, &ui_font_semi_14, 0xB4C8FF, "");
+    place_labels(s);
+    ui_scope_clear(o, 0);
+    return o;
+}
+
+void ui_scope_set_span(lv_obj_t *o, uint32_t centre, uint32_t span, bool fixed)
+{
+    struct scope *s = lv_obj_get_user_data(o);
+
+    if (centre == s->centre && span == s->span && fixed == s->fixed)
+        return;
+    s->centre = centre, s->span = span, s->fixed = fixed;
+    memset(s->peak, 0, sizeof s->peak);         /* the old peaks were elsewhere */
+    memset(s->hold, 0, sizeof s->hold);
+    place_labels(s);
+    place_marker(s);
+    place_spots(s);
+    draw_spectrum(s);
+}
+
+void ui_scope_set_tuning(lv_obj_t *o, uint32_t hz)
+{
+    struct scope *s = lv_obj_get_user_data(o);
+
+    if (hz == s->tuned)
+        return;
+    s->tuned = hz;
+    place_marker(s);
+    draw_spectrum(s);
+}
+
+void ui_scope_set_spots(lv_obj_t *o, const struct ui_spot *spots, int n)
+{
+    struct scope *s = lv_obj_get_user_data(o);
+
+    s->nspots = n > UI_SCOPE_SPOTS ? UI_SCOPE_SPOTS : n;
+    for (int i = 0; i < s->nspots; i++) {
+        s->spot_hz[i] = spots[i].hz;
+        lv_label_set_text(s->spot[i], spots[i].text);
+        lv_obj_set_style_bg_color(s->spot[i], ui_c(spots[i].colour), 0);
+    }
+    place_spots(s);
+}
+
+void ui_scope_on_mode_tap(lv_obj_t *o, void (*cb)(void))
+{
+    struct scope *s = lv_obj_get_user_data(o);
+
+    s->mode_cb = cb;
+}
+
+void ui_scope_push(lv_obj_t *o, const uint8_t *levels, int n)
+{
+    struct scope *s = lv_obj_get_user_data(o);
+
+    if (n <= 0)
+        return;
+    for (int x = 0; x < W; x++)
+        s->last[x] = levels[x * n / W];
+    if (!s->have_data) {
+        s->have_data = 1;
+        lv_obj_add_flag(s->note, LV_OBJ_FLAG_HIDDEN);
+    }
+    hold_peaks(s);
+    draw_spectrum(s);
+    /* the waterfall one line down, the new line on top */
+    memmove(&wf_px[W], wf_px, sizeof wf_px - W * sizeof wf_px[0]);
+    for (int x = 0; x < W; x++)
+        wf_px[x] = s->lut[s->last[x]];
+    lv_obj_invalidate(s->wf);
+    place_spots(s);
+}
+
+void ui_scope_clear(lv_obj_t *o, const char *note)
+{
+    struct scope *s = lv_obj_get_user_data(o);
+
+    s->have_data = 0;
+    memset(s->peak, 0, sizeof s->peak);
+    memset(s->hold, 0, sizeof s->hold);
+    for (int i = 0; i < W * WH; i++)
+        wf_px[i] = s->lut[0];
+    lv_obj_invalidate(s->wf);
+    draw_spectrum(s);
+    lv_label_set_text(s->note, note ? note : "NO SCOPE DATA");
+    lv_obj_align(s->note, LV_ALIGN_TOP_MID, 0, WY + WH / 2 - 8);
+    lv_obj_remove_flag(s->note, LV_OBJ_FLAG_HIDDEN);
+    place_spots(s);
+}

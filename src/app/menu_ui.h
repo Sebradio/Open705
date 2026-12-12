@@ -1,0 +1,31 @@
+/* The MENU and QUICK MENU pages (menu_ui.c), laid out as the stock radio's.
+ *
+ *   MENU key    the MENU screen: two pages of ten tiles, as stock
+ *                 1: SCOPE AUDIO VOICE METER SWR / MEMORY SCAN MPAD RECORD SET
+ *                 2: DV MEMORY CS CD DV A-RPLY DV GW / PICTURE GPS DTMF PRESET SET
+ *               MENU again: the other page; the page numbers too. A tile
+ *               not there yet is dim and says so when touched. CD is the
+ *               RX HISTORY (call_ui.h); SET the SET list.
+ *   SET         stock's thirteen groups, four rows a page, the up / down /
+ *               return column at the right; the main dial moves the choice
+ *   QUICK key   the QUICK MENU: a list of what this mode offers
+ *   EXIT        back a page; from the top, closed
+ *
+ * Pages change at the next update, never in a touch's own handler (LVGL
+ * still uses the object touched). */
+#ifndef MENU_UI_H
+#define MENU_UI_H
+
+#include "input.h"
+
+void menu_ui_open(void);                /* the MENU key */
+void menu_ui_quick(void);               /* the QUICK key */
+int menu_ui_is_open(void);
+/* the keys and dials while a page is open: 1 if taken */
+int menu_ui_input(const struct input_event *e);
+/* often (radio_ui_update); @dv: the radio in a digital voice mode */
+void menu_ui_update(int dv);
+/* a short note in the middle of the screen, ~1.5 s ("not yet") */
+void menu_ui_note(const char *text);
+
+#endif

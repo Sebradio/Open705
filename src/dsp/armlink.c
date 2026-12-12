@@ -1,0 +1,240 @@
+/* The digital voice modes: the SHARC's part, the rates (armlink.h). */
+
+#include "armlink.h"
+#include "filt.h"
+
+#define PI 3.14159265f
+/* radians a sample to OpenDMR's units, 5 a Hz (dvfront.c's) */
+#define K_DISC (48000.0f / (2.0f * PI) * 5.0f)
+
+/* The filters: windowed sincs (linear phase: an IIR's group delay would
+   smear the 4FSK symbols, dvfront.c), cut at 0.45 of the low rate.
+   - Decimating: D_TAPS a step of k, 48 taps for 8 kHz, as dvfront.c's.
+   - Interpolating: I_TAPS a step: the images start at the low rate less
+     the signal's top (M17 at 24 kHz: 20 kHz, its RRC to 3.6); 32 taps at
+     k 2. Run a phase at a time: I_TAPS products a sample. */
+#define K_MAX 6
+#define D_TAPS 8
+#define I_TAPS 16
+#define CUT 0.45f
+
+struct dec {
+  int k, n;                     /* the factor (0: off), the taps */
+  int pos, cnt;                 /* where the next input goes; inputs since the last output */
+  float h[D_TAPS * K_MAX];
+  float x[D_TAPS * K_MAX];
+};
+
+static int k_rx = 2, k_mic = 6, k_tx = 2;     /* M17's, till the ARM says */
+static struct dec d_rx, d_mic;
+static float h_tx[I_TAPS * K_MAX];
+static float x_tx[I_TAPS];      /* the ARM's last samples, [0] the newest */
+static int ph_tx;               /* 48 kHz frames since x_tx[0] came */
+static float y_tx;              /* this frame's frequency, the sample's units */
+
+static struct lp lp_i, lp_q;    /* the receiver's channel */
+static float pa, pb, pwr;
+
+static void zero(float *x, int n)
+{
+  int i;
+
+  for (i = 0; i < n; i++)
+    x[i] = 0.0f;
+}
+
+static float wrap(float x)
+{
+  while (x > PI)
+    x -= 2.0f * PI;
+  while (x < -PI)
+    x += 2.0f * PI;
+  return x;
+}
+
+/* n taps of a low-pass at fc (a fraction of 48 kHz): sinc times a
+   Blackman window, their sum @gain */
+static void design(float *h, int n, float fc, float gain)
+{
+  float sum = 0.0f;
+  int i;
+
+  for (i = 0; i < n; i++) {
+    float t = (float)i - 0.5f * (float)(n - 1);
+    float w = 2.0f * PI * (float)i / (float)(n - 1);
+    float s = t == 0.0f ? 2.0f * fc : sin_(wrap(2.0f * PI * fc * t)) / (PI * t);
+
+    h[i] = s * (0.42f - 0.5f * cos_(wrap(w)) + 0.08f * cos_(wrap(2.0f * w)));
+    sum += h[i];
+  }
+  for (i = 0; i < n; i++)
+    h[i] *= gain / sum;
+}
+
+static void dec_set(struct dec *d, int k)
+{
+  d->k = k;
+  d->n = D_TAPS * k;
+  d->pos = d->cnt = 0;
+  zero(d->x, D_TAPS * K_MAX);
+  if (k > 1)
+    design(d->h, d->n, CUT / (float)k, 1.0f);
+}
+
+/* one 48 kHz sample in; 1 with the low rate's in *out */
+static int dec_put(struct dec *d, float v, float *out)
+{
+  int i, j;
+  float y;
+
+  if (d->k <= 1) {
+    *out = v;
+    return d->k;
+  }
+  d->x[d->pos] = v;
+  if (++d->pos == d->n)
+    d->pos = 0;
+  if (++d->cnt < d->k)
+    return 0;
+  d->cnt = 0;
+  y = 0.0f;                     /* d->x[d->pos] the oldest */
+  for (i = 0, j = d->pos; i < d->n; i++) {
+    y += d->x[j] * d->h[d->n - 1 - i];
+    if (++j == d->n)
+      j = 0;
+  }
+  *out = y;
+  return 1;
+}
+
+static int sample_word(int tag, float v)
+{
+  int s = v > 32767.0f ? 32767 : v < -32767.0f ? -32767 : (int)v;
+
+  return tag << 24 | (s & 0xFFFF) << 8;
+}
+
+static int factor(int x)
+{
+  return x < 0 || x > K_MAX ? 0 : x;
+}
+
+static int rates_seen;
+
+/* the 73 word, when it changed */
+static void rates(void)
+{
+  int w = link_rate_word;
+
+  int r = factor((w >> 16) & 0xFF), m = factor((w >> 8) & 0xFF), t = factor(w & 0xFF);
+
+  if (w == rates_seen)
+    return;
+  rates_seen = w;
+
+  if (r != k_rx)
+    dec_set(&d_rx, k_rx = r);
+  if (m != k_mic)
+    dec_set(&d_mic, k_mic = m);
+  if (t != k_tx) {
+    k_tx = t;
+    if (t > 1)                  /* gain k: one sample in k is not 0 */
+      design(h_tx, I_TAPS * t, CUT / (float)t, (float)t);
+    link_tx_start();
+  }
+}
+
+/* the receive machine (rx.h): the channel 12.5 kHz wide, NXDN48's 6.25 */
+static void link_rx_reset(const struct rx_setup *s)
+{
+  float channel_hz = s->mode == RX_NXDN48 ? 6250.0f : 12500.0f;
+
+  rates();
+  if (d_rx.n != D_TAPS * k_rx)
+    dec_set(&d_rx, k_rx);       /* the first time */
+  lp_design(&lp_i, 0.5f * channel_hz);
+  lp_copy(&lp_q, &lp_i);
+  pa = pb = pwr = 0.0f;
+}
+
+static float link_rx(const struct rx_frame *f)
+{
+  float x, y, a, b, v;
+
+  rates();
+  rx_iq(f, &x, &y);
+  a = lp_run(&lp_i, x);
+  b = lp_run(&lp_q, y);
+  pwr = a * a + b * b;
+  /* the frequency: the angle of (a + jb)(pa - j pb) */
+  v = atan2_(b * pa - a * pb, a * pa + b * pb) * K_DISC;
+  pa = a;
+  pb = b;
+  if (dec_put(&d_rx, v, &v))
+    link_out = sample_word(LINK_TAG_RX, v);
+  return 0.0f;                  /* the sound: the ARM's (main.c play_take()) */
+}
+
+static float link_rx_power(void)
+{
+  return pwr;
+}
+
+const struct rx_machine rx_link = { "link", link_rx_reset, link_rx, link_rx_power };
+
+void link_tx_start(void)
+{
+  rates();
+  if (d_mic.n != D_TAPS * k_mic)
+    dec_set(&d_mic, k_mic);
+  if (k_tx > 1 && h_tx[I_TAPS * k_tx / 2] == 0.0f)
+    design(h_tx, I_TAPS * k_tx, CUT / (float)k_tx, (float)k_tx);
+  zero(x_tx, I_TAPS);
+  ph_tx = 0;
+  y_tx = 0.0f;
+}
+
+static void play(int w);
+
+float link_tx(float mic)
+{
+  float v;
+
+  rates();
+  play(link_play_word);
+  if (dec_put(&d_mic, mic * 32768.0f, &v))
+    link_out = sample_word(LINK_TAG_MIC, v);
+  return y_tx * (LINK_DEV_FULL / 32768.0f);
+}
+
+/* The interpolator: the ARM's samples come one every k_tx frames; frame
+   ph after one, the output is sum_j x[j] h[ph + j k] (the zeros between
+   the samples left out). A sample missing: a 0 in its place; one early
+   or late: taken where it comes. */
+static void play(int w)
+{
+  int j, newest = ((w >> 8) & 0xFF) == LINK_PLAY_TX;
+  const float *h;
+  float y;
+
+  if (k_tx == 0) {
+    y_tx = 0.0f;
+    return;
+  }
+  if (!newest && ++ph_tx < k_tx)
+    goto run;
+  for (j = I_TAPS - 1; j > 0; j--)
+    x_tx[j] = x_tx[j - 1];
+  x_tx[0] = newest ? (float)(w >> 16) : 0.0f;
+  ph_tx = 0;
+run:
+  if (k_tx == 1) {
+    y_tx = x_tx[0];
+    return;
+  }
+  h = h_tx + ph_tx;
+  y = 0.0f;
+  for (j = 0; j < I_TAPS; j++)
+    y += x_tx[j] * h[j * k_tx];
+  y_tx = y;
+}

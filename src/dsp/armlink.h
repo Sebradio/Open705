@@ -1,0 +1,47 @@
+/* The digital voice modes (armlink.c): their protocols and vocoders run
+   on the ARM (src/modes); the SHARC is only their modem's front end, and
+   changes the rates.
+
+   Receiving: the channel's FM discriminator (as dvfront.c's: 5 units a
+   Hz), low-passed and decimated to the receive rate, a sample a word to
+   the ARM. Transmitting: the transmit audio decimated to the audio rate
+   the same way, to the ARM; the ARM's frequency, at the transmit rate,
+   interpolated to 48 kHz for tx.c's FM.
+
+   The rates, 48000 / k for k = 1..6 (48, 24, 16, 12, 9.6, 8 kHz), are
+   the ARM's choice for its mode: the word 73 rr mm tt (ours), rr the
+   receive k, mm the transmit audio's, tt the transmitter's; 0 none.
+
+   The words, in SSIF3's slot 0 to the ARM (main.c), bits 23..8 the
+   sample (16 bits):
+       1D......  the discriminator
+       1E......  the transmit audio, Q15
+   and from the ARM on DCR_PLAY (main.c play_take()), bits 31..16 the
+   sample, bits 15..8 2: the transmitter's frequency, full scale
+   LINK_DEV_FULL Hz; the ARM puts one every k words (drivers/play_tx.c),
+   0 between.
+
+   One receive machine for all of them (rx_link): the channel 12.5 kHz
+   wide, NXDN48's 6.25. One transmitter: link_tx_start(), link_tx(). */
+#ifndef ARMLINK_H
+#define ARMLINK_H
+
+#include "rx.h"
+
+#define LINK_TAG_RX  0x1D
+#define LINK_TAG_MIC 0x1E
+#define LINK_PLAY_TX 2          /* the DCR_PLAY word's bits 15..8 */
+#define LINK_DEV_FULL 4000.0f   /* Hz at full scale (src/modes/m17.h M17_DEV_FULL) */
+
+extern int link_rate_word;              /* the 73 word (main.c) */
+extern int link_play_word;              /* this frame's word from the ARM */
+extern int link_out;                    /* the word for the ARM, 0 none: main.c sends it next frame */
+
+extern const struct rx_machine rx_link; /* RX_DSTAR .. RX_NXDN96 */
+
+void link_tx_start(void);
+/* every frame while transmitting: a 48 kHz sample of the transmit audio
+   (about -1..1) in, link_play_word taken; the frequency, Hz, out */
+float link_tx(float mic);
+
+#endif

@@ -1,0 +1,16 @@
+# Icom firmware and everything decoded from it: never in this repository
+firmware/
+*.dat
+*.bin
+*.BIN
+
+# build output
+build/
+src/third_party/
+*.elf
+*.img
+*.su
+__pycache__/
+
+# the SHARC simulator the tests use, fetched by tools/sharc/upstream_sim.py
+.upstream/
