@@ -90,7 +90,11 @@ static void stock_outputs(void)
  * radio's own trim (an EEPROM calibration) is open; ours comes from
  * SET > Function > REF Adjust (app/refcal.c: against CHU or WWV), kept in
  * SETTINGS.BIN and set at the start (main.c), or by hand (console "tx
- * ref"). [HW: this radio 0xD4, 0.73 ppm high at 0xFF.] */
+ * ref"). [HW, 2026-12-12: this radio's own trim in stock's EEPROM is 0x12E
+ * (read in the emulator with the radio's EEPROM: stock writes it to PWBFR_2G
+ * as it is, on every band); against WWV 5 MHz ours came to 0x137, and
+ * 438.5 MHz then read +21 Hz on a DM-32 where stock read -27 Hz. An earlier
+ * 0xD4 came from a local oscillator's harmonic taken for WWV.] */
 #define STBCR3_     REG8(0xFCFE0420)    /* bit 0: the PWM timer stopped */
 #define PWM_BASE    0xFCFF5000
 #define PWBTCR      REG8(PWM_BASE + 0x06)
