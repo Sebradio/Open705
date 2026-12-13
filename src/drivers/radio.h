@@ -110,6 +110,7 @@ extern volatile int radio_want_audio;
  * S-meter), the squelch */
 void radio_poll(void);
 void radio_sub2_send(void);           /* sub-CPU register 2, if it changed (any task) */
+int radio_rx_led(void);                /* 1: the RX LED on (squelch open, or a digital call) */
 
 /* Transmit (radio.c, "transmit"): radio_want_tx = seconds (at most 30) to
  * transmit, 0 to stop; radio_poll() carries it out. radio_want_dsp_flash

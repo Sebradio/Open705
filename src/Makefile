@@ -53,7 +53,7 @@ LDLIBS := -Wl,--gc-sections -lgcc
 LIB     := lib/lib.c lib/draw.c lib/log.c lib/mmu.c lib/json.c lib/mmu_off.S
 DRIVERS := drivers/sd.c drivers/usb.c drivers/lcd.c drivers/power.c drivers/sublink.c \
            drivers/keys.c drivers/dials.c drivers/adc.c drivers/touch.c \
-           drivers/eeprom.c drivers/input.c drivers/dsp.c drivers/rf.c drivers/radio.c \
+           drivers/eeprom.c drivers/i2c.c drivers/charger.c drivers/input.c drivers/dsp.c drivers/rf.c drivers/radio.c \
            drivers/scope_rx.c drivers/call_rx.c drivers/bt.c drivers/gps.c \
            drivers/play_tx.c
 FS      := fs/fat.c

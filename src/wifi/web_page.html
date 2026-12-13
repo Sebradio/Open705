@@ -84,8 +84,8 @@ for(const [n,cx,cy,w,h,k,small] of KEYS){
   if(small) el('s',`left:${cx}px;top:${cy-h/2-14}px`,small);
 }
 el('led','left:44px;top:193px;width:14px;height:10px;background:#36e04a');
-el('led','left:800px;top:226px;width:20px;height:7px');el('s','left:810px;top:210px','TX/RX');
-el('led','left:930px;top:226px;width:20px;height:7px');el('s','left:940px;top:210px','CHARGING');
+const txrx=el('led','left:800px;top:226px;width:20px;height:7px');el('s','left:810px;top:210px','TX/RX');
+const chg=el('led','left:930px;top:226px;width:20px;height:7px');el('s','left:940px;top:210px','CHARGING');
 
 // ---- knobs: drag around or the wheel to turn, a click to push
 const KNOBS=[['TWIN PBT',72,118,34,15,'PBT','TWIN_PBT_push'],['AF/RF/SQL',72,342,36,15,'AF','AF/RF-SQL_push'],
@@ -246,6 +246,9 @@ async function start(){
     const a=e.data.split(' '); sid=+a[0]; tok=+a[1];
     clear(); st.textContent='connected'; log.focus({preventScroll:true});
   });
+  es.addEventListener('led',e=>{const [rx,tx,ch]=e.data.split(' ').map(Number);
+    txrx.style.background=tx?'#ff3030':rx?'#30e050':''; txrx.style.boxShadow=tx||rx?'0 0 6px '+txrx.style.background:'';
+    chg.style.background=ch?'#ff9a20':''; chg.style.boxShadow=ch?'0 0 6px #ff9a20':'';});
   es.onmessage=e=>rx(e.data.replace(/%([0-9A-F]{2})/g,(m,h)=>String.fromCharCode(parseInt(h,16))));
   es.onerror=()=>{
     sid=-1; st.textContent='reconnecting';

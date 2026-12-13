@@ -16,132 +16,23 @@
  * Read only: nothing here sends a write. */
 #include "board.h"
 #include "eeprom.h"
-#include "pins.h"
+#include "i2c.h"
 
-#define SCL     (1u << 0)               /* P1_0 */
-#define SDA     (1u << 1)               /* P1_1 */
 #define CHIP    0x50                    /* 7-bit device address */
 #define STRIPE  64
 
-static int ready;
-
-/* about 100 kHz */
-static void half_bit(void)
-{
-    for (uint32_t t0 = ticks(); ticks() - t0 < 30;)  /* 5 us */
-        ;
-}
-
-static void let_go(uint16_t pin)
-{
-    PM(1) |= pin;
-}
-
-static void pull_low(uint16_t pin)
-{
-    PM(1) &= ~pin;
-}
-
-static int level(uint16_t pin)
-{
-    return !!(PPR(1) & pin);
-}
-
-static void start(void)                 /* also a repeated start */
-{
-    let_go(SDA);
-    half_bit();
-    let_go(SCL);
-    half_bit();
-    pull_low(SDA);
-    half_bit();
-    pull_low(SCL);
-    half_bit();
-}
-
-static void stop(void)
-{
-    pull_low(SDA);
-    half_bit();
-    let_go(SCL);
-    half_bit();
-    let_go(SDA);
-    half_bit();
-}
-
-static int clock_bit(int bit)           /* the level SDA had on the high clock */
-{
-    int got;
-
-    if (bit)
-        let_go(SDA);
-    else
-        pull_low(SDA);
-    half_bit();
-    let_go(SCL);
-    for (uint32_t t0 = ticks(); !level(SCL) && ticks() - t0 < TICKS_PER_MS;)
-        ;                               /* a chip may hold the clock low */
-    half_bit();
-    got = level(SDA);
-    pull_low(SCL);
-    return got;
-}
-
-static int send_byte(uint8_t b)         /* 1 if acknowledged */
-{
-    for (int i = 7; i >= 0; i--)
-        clock_bit(b >> i & 1);
-    return !clock_bit(1);
-}
-
-static uint8_t receive_byte(int ack)
-{
-    uint8_t b = 0;
-
-    for (int i = 0; i < 8; i++)
-        b = b << 1 | clock_bit(1);
-    clock_bit(!ack);
-    return b;
-}
-
-static void bus_init(void)
-{
-    if (ready)
-        return;
-    pins_gpio(1, SCL | SDA);
-    P(1) &= ~(SCL | SDA);               /* driven, they only go low */
-    PIBC(1) |= SCL | SDA;
-    let_go(SCL);
-    let_go(SDA);
-    for (int i = 0; i < 9; i++)         /* a chip left mid-byte lets SDA go */
-        clock_bit(1);
-    stop();
-    ready = 1;
-}
+static struct i2c_bus bus = { 1u << 0, 1u << 1, 0 };     /* P1_0 SCL, P1_1 SDA */
 
 /* @n bytes from chip @chip, its address @at, within one stripe */
 static int read_chip(int chip, uint32_t at, uint8_t *buf, int n)
 {
-    uint8_t dev = CHIP | chip << 1 | (at >> 16 & 1);
-    int ok;
+    uint8_t a[2] = { (uint8_t)(at >> 8), (uint8_t)at };
 
-    start();
-    ok = send_byte(dev << 1);
-    ok = ok && send_byte(at >> 8);
-    ok = ok && send_byte(at);
-    if (ok) {
-        start();
-        ok = send_byte(dev << 1 | 1);
-    }
-    for (int i = 0; ok && i < n; i++)
-        buf[i] = receive_byte(i < n - 1);
-    stop();
-    return ok ? 0 : -1;
+    return i2c_read(&bus, CHIP | chip << 1 | (at >> 16 & 1), a, 2, buf, n);
 }
 
 int eeprom_read(uint32_t addr, uint8_t *buf, int n)
 {
-    bus_init();
     while (n > 0) {
         int chip = addr >> 6 & 1;
         uint32_t at = (addr >> 7) << 6 | (addr & (STRIPE - 1));

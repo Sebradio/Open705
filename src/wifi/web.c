@@ -45,6 +45,8 @@
 #include "tiles.h"
 #include "web_server.h"
 #include "radio.h"
+#include "bt.h"
+#include "charger.h"
 
 #define CONNS      8                    /* connections at once; the NWP has 16 sockets */
 #define REQ_MAX    1024                 /* a request, header and body */
@@ -100,6 +102,7 @@ struct browser {
     struct ring rx, tx;
     uint32_t crc[TILES];                /* each tile as last sent */
     uint32_t known[TILE_WORDS];         /* which crc[] are */
+    int leds;                           /* the LEDs as last sent (leds_now); -1 not yet */
 };
 
 static uint8_t rx_bufs[WEB_BROWSERS][RX_SIZE], tx_bufs[WEB_BROWSERS][TX_SIZE];
@@ -369,15 +372,32 @@ static void fill_screen(struct conn *c)
 /* B_EVENTS: the console's output as one event, '%' and control
  * characters as %XX (the page undoes it); with nothing for a while, a
  * comment, which finds a browser gone */
+/* the front panel's LEDs as they are: bit 0 RX, bit 1 TX, as written to
+ * the sub-CPU (radio_sub2_send); bit 2 CHARGE (charger.c) */
+static int leds_now(void)
+{
+    uint8_t r2 = radio_sub2_sent;
+
+    return (r2 == 0xFF ? 0 : r2 & 3) | (charger.charging ? 4 : 0);
+}
+
 static void fill_events(struct conn *c)
 {
     static const char hex[] = "0123456789ABCDEF";
     struct browser *w = &browsers[c->browser];
     uint8_t in[EVENT_IN];
-    uint32_t n = ring_get(&w->tx, in, sizeof in);
+    uint32_t n;
     char *o = (char *)c->out;
-    int k = 0;
+    int k = 0, leds = leds_now();
 
+    if (leds != w->leds) {              /* an "led" event first: "RX TX CHARGE", 0 or 1 each */
+        w->leds = leds;
+        c->out_len = format(o, OUT_MAX, "event: led\ndata: %d %d %d\n\n", leds & 1, leds >> 1 & 1,
+                            leds >> 2 & 1);
+        c->at = now_ms();
+        return;
+    }
+    n = ring_get(&w->tx, in, sizeof in);
     if (!n) {
         if (now_ms() - c->at > PING_MS) {
             c->at = now_ms();
@@ -482,6 +502,7 @@ static int browser_take(void)
     w->token = ++sessions;
     w->session = w->token;              /* the console sees a new client */
     memset(w->known, 0, sizeof w->known);
+    w->leds = -1;
     tiles_all(b);                       /* the whole screen first */
     return b;
 }

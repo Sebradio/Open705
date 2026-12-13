@@ -15,6 +15,7 @@
 #include "bt.h"
 #include "gps.h"
 #include "eeprom.h"
+#include "charger.h"
 #include "errors.h"
 #include "lib.h"
 #include "mmu.h"
@@ -147,12 +148,61 @@ static int cmd_eeprom(int argc, char **argv)
     return CMD_OK;
 }
 
+/* charging while on (drivers/charger.c): its state; on or off (kept in
+ * the settings, as stock's SET > Function > Charging (Power ON)); regs:
+ * the charger's and the detector's registers */
+static int cmd_charger(int argc, char **argv)
+{
+    struct charger_state *c = &charger;
+
+    if (argc && (same_text(argv[0], "on") || same_text(argv[0], "off"))) {
+        struct settings s;
+
+        settings_get(&s);
+        s.charge_off = same_text(argv[0], "off");
+        settings_set(&s);
+        c->enabled = !s.charge_off;
+    } else if (argc && same_text(argv[0], "regs")) {
+        charger_dump_wanted = 1;
+        for (int i = 0; i < 30 && charger_dump_wanted; i++)
+            vTaskDelay(pdMS_TO_TICKS(100));
+        if (charger_dump_wanted) {
+            charger_dump_wanted = 0;
+            say("the charger task did not answer\n");
+            return CMD_OK;
+        }
+        for (int i = 0; i < 32; i++)
+            say("%02x: %04x%s", 2 * i, charger_regs[i], i % 8 == 7 ? "\n" : "  ");
+        say("detector:");
+        for (int i = 0; i < 16; i++)
+            say(" %02x", charger_detector_regs[i]);
+        say("\n");
+        return CMD_OK;
+    } else if (argc) {
+        return CMD_USAGE;
+    }
+    if (!c->ok) {
+        say("the charger does not answer\n");
+        return CMD_OK;
+    }
+    say("charging while on: %s; source: %s", c->enabled ? "on" : "off",
+        c->source ? "yes" : "none");
+    if (c->source)
+        say(" (kind %d, VBUS %d mV, %d mA), input limit %d mA", c->type, c->vbus_mv, c->iin_ma,
+            c->input_ma);
+    say("\n%s, set to %d mA; battery %d mV, in %d mA, out %d mA; system %d mV (status %04x)\n",
+        c->charging ? "charging" : "not charging", c->charge_ma, c->vbat_mv, c->ichg_ma,
+        c->idchg_ma, c->vsys_mv, c->status);
+    return CMD_OK;
+}
+
 static const struct remote_command commands[] = {
     { "off",   "", 0, "switch off",                          cmd_off },
     { "restart", "", 0, "APP.BIN again from the card (BOOT.BIN starts it at once)", cmd_restart },
     { "crash", "", 0, "test: a data abort, then BOOT.BIN",   cmd_crash },
     { "hang",  "", 0, "test: no remote task, the watchdog",  cmd_hang },
     { "eeprom", "ADDR [COUNT]", 1, "the settings EEPROM, read only", cmd_eeprom },
+    { "charger", "[on|off|regs]", 0, "charging while on: its state; on or off; the chips' registers (drivers/charger.c)", cmd_charger },
 };
 
 #define MAX_COMMANDS 24

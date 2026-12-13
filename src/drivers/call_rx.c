@@ -189,6 +189,11 @@ void call_rx_poll(uint32_t now_ms)
     }
 }
 
+int call_rx_active(void)
+{
+    return now_call.active;
+}
+
 uint32_t call_rx_get(struct call *out)
 {
     uint32_t s = seq;
