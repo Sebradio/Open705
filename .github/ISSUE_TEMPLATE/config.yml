@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Installation guide
+    url: https://github.com/va3bpf/Open705/blob/develop/docs/install.md
+    about: Backing up, installing, going back to the stock firmware, recovery

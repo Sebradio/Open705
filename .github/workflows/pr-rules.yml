@@ -1,0 +1,41 @@
+# CONTRIBUTING.md section 2: pull requests to main are closed (main only takes the releases), and drafts are closed
+# 7 days after they were opened. No code of the pull request is checked out or run.
+name: Pull request rules
+
+on:
+  pull_request_target:
+    types: [opened, reopened, edited]
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  pull-requests: write
+
+jobs:
+  main-only-releases:
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.user.login != github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr close "$PR" --comment "Closed automatically: \`main\` only takes the releases, merged by the maintainer. Please send pull requests to \`develop\` (CONTRIBUTING.md, section 2)."
+
+  stale-drafts:
+    if: github.event_name != 'pull_request_target'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cutoff=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          gh pr list --state open --draft --limit 100 --json number,createdAt \
+            --jq ".[] | select(.createdAt < \"$cutoff\") | .number" |
+          while read -r n; do
+            gh pr close "$n" --comment "Closed automatically: drafts are closed 7 days after they were opened. Please open a new pull request when it is tested on a radio (CONTRIBUTING.md, section 2)."
+          done

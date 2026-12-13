@@ -153,13 +153,14 @@ the values.
 ### In the emulator
 
 The emulator ([ic-705-emu](https://github.com/va3bpf/ic-705-emu)) runs
-these programs too. Its test runner, `tools/emu_test.py`, is in the
-emulator's repository (not yet in its public version), and is run there
-with Open705's build:
+these programs too. The test runner is `tools/emu_test.py`; it needs a
+checkout of the emulator with its QEMU built, given with `--emu` (or
+`$IC705_EMU`; default `../ic-705-emu`):
 
 ```sh
-python3 tools/emu_test.py --build OPEN705/src/build                 # every scenario
-python3 tools/emu_test.py --build OPEN705/src/build update inputs   # some
+python3 tools/emu_test.py --emu ~/ic-705-emu                   # every scenario
+python3 tools/emu_test.py --emu ~/ic-705-emu update inputs     # some
+python3 tools/emu_test.py --list
 ```
 
 The programs as they are built, on the emulated radio with the stock
