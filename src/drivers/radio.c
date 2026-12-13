@@ -27,6 +27,7 @@
 #include "scope_rx.h"
 #include "sublink.h"
 #include "bt.h"
+#include "call_rx.h"
 
 static void cmd(uint32_t w);            /* below, with the status words */
 static void status_words(void);
@@ -798,13 +799,21 @@ static void mode_words(int mode, int band)
 static volatile uint32_t sub_hz, sub_sent = 0xFFFFFFFF;
 static volatile int sub_tx, sub_tx_sent;   /* transmit, to the sub-CPU: asked, done */
 
-/* Sub-CPU register 2: TEMP_PWS always, TDS (the TX LED) while transmitting,
- * and the Bluetooth module's BTHOP / BT_TEST as bt.c wants them
+/* Sub-CPU register 2: TEMP_PWS always, TDS (the TX LED, bit 1) while
+ * transmitting, RDS (the RX LED, bit 0) while something is received
+ * (radio_rx_led), and the Bluetooth module's BTHOP / BT_TEST as bt.c wants them
  * (radio_sub2_bt); sent when that changes or the sub-CPU restarted (its
  * outputs back to their defaults). From radio_poll(), and from the
  * Bluetooth task, which switches its module on while the DSP still
  * starts, before radio_poll() runs. Under the link's lock, so the value
  * looked at is the value sent. */
+int radio_rx_led(void)
+{
+    if (sub_tx_sent || !radio.rx)
+        return 0;
+    return RADIO_MODE_DV(radio.mode) ? call_rx_active() : radio.squelch_open;
+}
+
 void radio_sub2_send(void)
 {
     static int sent = -1;
@@ -812,7 +821,7 @@ void radio_sub2_send(void)
     uint8_t r2;
 
     sublink_lock();
-    r2 = (uint8_t)(0x04 | (sub_tx_sent ? 0x02 : 0) | radio_sub2_bt);
+    r2 = (uint8_t)(0x04 | (sub_tx_sent ? 0x02 : 0) | radio_rx_led() | radio_sub2_bt);
     if (sublink_stats()->blocks != blocks) {
         blocks = sublink_stats()->blocks;
         sent = -1;

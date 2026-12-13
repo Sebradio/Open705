@@ -18,6 +18,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "board.h"
+#include "charger.h"
 #include "dials.h"
 #include "dsp.h"
 #include "input.h"
@@ -185,6 +186,11 @@ static void gui_task(void *arg)
             }
             if (++tenths % 10 == 0) {
                 uint32_t s = xTaskGetTickCount() / configTICK_RATE_HZ;
+                struct settings set;
+
+                settings_get(&set);     /* charging while on, as SET (or "charger") says */
+                charger.enabled = !set.charge_off;
+                charger_poll();         /* the source, the charger's limits, the CHARGE LED */
 
                 lv_label_set_text_fmt(uptime, "Uptime:  %02u:%02u:%02u",
                                       (unsigned)(s / 3600 % 100), (unsigned)(s / 60 % 60),
@@ -249,6 +255,7 @@ void app_switch_off(void)
     bt_off_wait(2500);                  /* the BT module told and off first, as stock */
     wifi_off_wait(3000);                /* the Wi-Fi module stopped (sl_Stop), as stock */
     vTaskSuspendAll();                  /* nobody else draws or touches USB now */
+    charger_switch_off();               /* the CHARGE LED off; the charger goes on as set */
     watchdog_stop();                    /* the remote task stops too; POWER may stay held */
     if (!remote_busy()) {               /* not with the card mid-write */
         settings_save();

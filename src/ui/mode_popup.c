@@ -236,7 +236,7 @@ void ui_mode_popup_open(const struct ui_mode_item *modes, int n, int current,
     if (ntabs < 2)
         ntabs = 0;
     for (int i = 0; i < ntabs; i++) {
-        lv_obj_t *t = ui_box(card, 70 + i * 30, 5, 26, 21), *l;
+        lv_obj_t *t = ui_box(card, 86 + i * 32, 5, 26, 21), *l;     /* clear of the title */
 
         lv_obj_set_ext_click_area(t, 4);
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);

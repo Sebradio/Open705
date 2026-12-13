@@ -12,6 +12,7 @@
 #include "radio.h"
 #include "refcal_ui.h"
 #include "wifi_ui.h"
+#include "battery_ui.h"
 #include "keys.h"
 #include "menu_ui.h"
 #include "popup.h"
@@ -251,23 +252,25 @@ static const struct tile_def menu_tiles[2][10] = {
 
 /* stock's SET groups, in its order; of their settings only Function's
  * REF Adjust (P_FUNC, P_REF), Time Set's UTC offset (P_TIME) and WLAN Set
- * (P_WLAN) are here yet */
+ * (P_WLAN) are here yet; Battery (P_BATT) is ours */
 static const char *const set_groups[] = {
     "Tone Control/TBW", "Function", "My Station", "DV Set", "DV Repeater Monitor Set", "QSO/RX Log",
     "Connectors", "Display", "Time Set", "Bluetooth Set", "WLAN Set", "SD Card", "Others",
+    "Battery",                          /* not stock's: charging while on, what the charger measures */
 };
 #define N_SET ((int)(sizeof set_groups / sizeof set_groups[0]))
 
 #define SET_FUNC 1                      /* "Function": its page (P_FUNC) */
 #define SET_TIME 8                      /* "Time Set": its page (P_TIME) */
 #define SET_WLAN 10                     /* "WLAN Set": its page (P_WLAN, wifi_ui.c) */
+#define SET_BATT 13                     /* "Battery": its page (P_BATT, battery_ui.c) */
 
 /* the QUICK MENU's items */
 enum { Q_HISTORY, Q_CALL, Q_N };
 
 /* ------------------------------------------------------------ the pages */
 
-enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME, P_FUNC, P_REF, P_WLAN };
+enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME, P_FUNC, P_REF, P_WLAN, P_BATT };
 /* the pages that are lists */
 #define IS_LIST(p) ((p) == P_SET || (p) == P_QUICK || (p) == P_TIME || (p) == P_FUNC)
 #define ROWS 4
@@ -418,6 +421,12 @@ static void build_wlan(void)
     wifi_ui_build(pg.root, BAR_H, wlan_exit);
 }
 
+static void build_batt(void)
+{
+    pg.root = frame(0, "BATTERY");
+    battery_ui_build(pg.root, BAR_H, wlan_exit);       /* its return: back to SET too */
+}
+
 static void build_menu(int second)
 {
     pg.root = frame(0, "MENU");
@@ -483,8 +492,8 @@ static void list_open(int i)
         return;
     }
     if (pg.at == P_SET) {
-        if (i == SET_WLAN) {
-            want(P_WLAN);
+        if (i == SET_WLAN || i == SET_BATT) {
+            want(i == SET_WLAN ? P_WLAN : P_BATT);
             return;
         }
         if (i == SET_TIME || i == SET_FUNC) {
@@ -670,7 +679,7 @@ int menu_ui_input(const struct input_event *e)
                 offset_move(counts / 4);
             else if (pg.at == P_REF)
                 refcal_ui_dial(counts / 4);
-            else if (pg.at != P_GPS && pg.at != P_WLAN)
+            else if (pg.at != P_GPS && pg.at != P_WLAN && pg.at != P_BATT)
                 list_move(counts / 4);
         }
         counts %= 4;
@@ -686,7 +695,7 @@ int menu_ui_input(const struct input_event *e)
     case KEY_EXIT:
         if (pg.at == P_TIME && pg.edit)
             pg.edit = 0;
-        else if (pg.at == P_TIME || pg.at == P_FUNC)
+        else if (pg.at == P_TIME || pg.at == P_FUNC || pg.at == P_BATT)
             want(P_SET);
         else if (pg.at == P_REF)
             want(P_FUNC);
@@ -734,6 +743,8 @@ void menu_ui_update(int dv)
             refcal_ui_closed();
         if (pg.at == P_WLAN)
             wifi_ui_closed();
+        if (pg.at == P_BATT)
+            battery_ui_closed();
         pg.root = 0;
         pg.at = P_NONE;
         pg.edit = 0;
@@ -749,6 +760,8 @@ void menu_ui_update(int dv)
                 build_ref();
             else if (pg.at == P_WLAN)
                 build_wlan();
+            else if (pg.at == P_BATT)
+                build_batt();
             else
                 build_list(pg.at);
         }
@@ -763,4 +776,6 @@ void menu_ui_update(int dv)
         refcal_ui_update();
     if (pg.at == P_WLAN)
         wifi_ui_update();
+    if (pg.at == P_BATT)
+        battery_ui_update();
 }

@@ -44,7 +44,7 @@ Each LED is switched by one transistor on the front unit, from one net
 | Standby | Q82 | STBYDS | RZ P10_2 (Y6) | [SM]; an input (off) in deep standby [FW] |
 | TX | Q101 | TDS | sub **PA12** (B8) | [SM]; sub firmware `0x80002E0` bit 1 |
 | RX | Q102 | RDS | sub **PA11** (C8) | [SM]; sub firmware `0x80002E0` bit 0 |
-| CHARGE | Q111 | BATTDS | RZ P10_5 (N20) | [SM]; charging is not modelled |
+| CHARGE | Q111 | BATTDS | RZ P10_5 (N20), high = on | [SM]; Open705 lights it while the charger charges (`src/drivers/charger.c`) |
 
 So the POWER, Standby and CHARGE LEDs belong to the main CPU; only TX and RX
 belong to the sub-CPU. The remote panel reads the RZ latches from the
@@ -109,15 +109,48 @@ USB socket ─ IC1251 MAX14656 ─ IC1221 TUSB2046 hub ─┬─ port 2: RZ USB0
 - The TUSB2046 is a USB 1.1 hub: USB0 attaches at full speed.
 - VBUS0 (the RZ's USB0 VBUS pin) comes from the hub's port-2 power switch
   (PWRON2 → Q1221), so it rises only after the host has configured the hub.
-- MAX14656: charger detection and the socket's D+/D- switch, on RIIC1, its
-  interrupt on P5_10. The stock firmware never addresses it on the bus [FW];
-  data passes without set-up.
+- MAX14656: charger detection and the socket's D+/D- switch, on RIIC1 at
+  0x35, its interrupt on P5_10. Data passes without set-up. Stock E140 only
+  reads it: register 3, low four bits, says what the source is (see the
+  charger below) [FW 0x2001a344]. An earlier note here said stock never
+  addresses it: it does, from its charger code.
 - USB0 start-up in the stock firmware [FW]: STBCR7 = 0xFD (USB0 clocked,
   USB1 not), `BUSWAIT = 3`, `SUSPMODE = 0`, `SYSCFG0 = UPLLE`, wait,
   `SUSPMODE = SUSM`, `SYSCFG0 |= USBE`, interrupt enables cleared, then
   `INTENB0 = 0xDF00`, waiting for VBUS. It enumerates as 0C26:0036
   "Icom Inc." "IC-705": two CDC-ACM functions behind an interface
   association. The emulator models USB0 and a host (`qemu/ic705/usbf.c`).
+
+## Battery charger (BQ25713, RIIC1 0x6B) [SM] [FW]
+
+Stock E140's charger code is at `0x20019c00..0x2001a540` (found
+2026-12-13 in the emulator's RAM; its register images at `0x2038850c`,
+the register list at `0x202da0b8`):
+
+- At power-on stock's boot writes ChargeOption0 `0x860F` (CHRG_INHIBIT,
+  low-power mode, watchdog off), ChargeCurrent 192 mA, MaxChargeVoltage
+  `0x20C0` (8.384 V, two cells), IIN_HOST 500 mA, and its other options
+  (`0x30` `0210`, `0x32` `02B7`, `0x36` `4A54`, `0x38` `190C`, `0x3A`
+  `200D`). Charging stays off until the main program turns it on.
+- The source's kind comes from the MAX14656 (register 3, low four bits,
+  through the table `0, 1, 3, 3, 1, 2, 4, 1, 0, 0, 0, 0, 4, 0, 0, 0`).
+  Each kind has a row in a table at `0x202d7cf2`: the input limit (500,
+  500, 1000, 1500, 2000, 2800 mA for kinds 0..5) and charge currents,
+  while on 64, 64, 64, 192, 192, 192 mA, while off 192, 192, 448, 704,
+  960, 960 mA.
+- Charging on clears CHRG_INHIBIT; the condition is SET > Function >
+  Charging (Power ON). In one state it sets 6.144 V as the maximum instead
+  (not known which; Open705 does not).
+- It reads ADCIBAT (`0x28`) and ADCVSYSVBAT (`0x2C`) after a one-shot ADC
+  conversion (ADCOption bit 14).
+
+Open705 does the same while on (`src/drivers/charger.c`, once a second):
+the input limit and 64/192 mA for the kind, inhibit off; the CHARGE LED
+while ChargerStatus says pre-charge or fast charge. Switched off, the
+charger is left as it is (the small current, until the chip finds the
+battery full). With a weak USB source the input sinks to VINDPM (3.7 V)
+and the radio itself takes what comes: nothing is left for the battery
+while on.
 
 ## Sub-CPU (STM32L051R8H6, IC901) [SM p86]
 
