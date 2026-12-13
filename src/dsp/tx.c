@@ -24,8 +24,10 @@
      the peak, 100 % at |a| = 1.
    - USB, LSB: the Weaver method, as ssb.c's receiver in reverse: the
      audio shifted down by fa = 1500 Hz, low-passed to 1200 Hz (I and Q),
-     then up by fa for USB, down for LSB: 300..2700 Hz of the audio.
-     Peak PEAK.
+     then up by fa: the upper sideband, audio f at +f, 300..2700 Hz of
+     the audio. LSB is its conjugate, audio f at -f. (Shifting down by
+     fa instead, as before, put f at f - 3000 Hz: the lower sideband but
+     upside down, 1 kHz at -2 kHz [HackRF, 2026-12-12].) Peak PEAK.
    - CW, CW-R, RTTY, RTTY-R: a carrier (key down for as long as the
      transmit bit is on; RTTY's mark), level FM_LEVEL.
    - The digital voice modes: the ARM's frequency (armlink.c link_tx()),
@@ -108,7 +110,7 @@ static void tx_reset(int mode)
   lp_design(&lp_i, 1200.0f);
   lp_copy(&lp_q, &lp_i);
   nco_set(&down, -1500.0f);
-  nco_set(&up, mode == RX_LSB ? -1500.0f : 1500.0f);
+  nco_set(&up, 1500.0f);
   pre1 = 0.0f;
   phase = 0.0f;
   dev = (mode == RX_FMN ? 2500.0f : 5000.0f) / FS;
@@ -195,9 +197,11 @@ void tx_frame(int on, int mode, float mic, float *si, float *sq)
     nco_step(&up);
     zi = lp_run(&lp_i, a * down.c); /* the audio shifted down by fa */
     zq = lp_run(&lp_q, a * down.s);
-    p = zi * up.c - zq * up.s;  /* then up by fa (USB) or down (LSB) */
+    p = zi * up.c - zq * up.s;  /* then up by fa: USB */
     zq = 2.0f * PEAK * (zi * up.s + zq * up.c);
     zi = 2.0f * PEAK * p;
+    if (mode_now == RX_LSB)
+      zq = -zq;                 /* LSB: USB's conjugate */
     break;
   case RX_CW:
   case RX_CWR:
