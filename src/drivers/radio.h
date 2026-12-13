@@ -49,6 +49,10 @@ struct radio_state {
 };
 extern struct radio_state radio;
 
+/* the S-meter field @m (radio.smeter) as stock's S value for the band the
+ * receiver is on: 0 S0, 8191 S9, 16383 S9+60 dB (the radio's calibration) */
+int radio_smeter_scaled(int m);
+int radio_smeter_db(int m);             /* @m in dB over S9, -54 (S0) .. +60, as stock draws it */
 void radio_init(void);                  /* after dsp_start(): the stock firmware's next words */
 /* @hz in @mode (radio_mode_ok); -1 if the radio cannot. From the task that
  * owns RSPI3; other tasks use radio_request(). */

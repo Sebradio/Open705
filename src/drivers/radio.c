@@ -159,6 +159,7 @@ static void dsp_words(void)
 }
 
 static void tx_calibration(void);
+static void rx_calibration(void);
 
 /* Bluetooth audio (bt.c), what the SHARC was last told: the transmit
  * audio's source (word 7B: 0 the microphone, 2 the headset) and where
@@ -213,6 +214,7 @@ void radio_init(void)
     stock_outputs();
     ref_start();
     tx_calibration();
+    rx_calibration();
     radio.rf_gain = 255;                /* as 2300FF03 above */
     radio.bt_volume = 0x33;             /* as 52808033 above */
     radio.smeter = -1;                  /* no status word yet */
@@ -283,12 +285,167 @@ static uint8_t wfm_tune_dac(uint32_t khz)
     return clamp_dac(0x2A + ((int)khz - 89500) * 35 / 10000);
 }
 
-/* Above 108 MHz two tracking filters, DAC 2 channels 2 and 3. Only the
- * emulator's blank-EEPROM values are known: 118.5 MHz a5 36, 145.0 b8 74,
- * 433.0 b6 88 [VM]. A line through the two VHF points, the UHF point as it
- * is: a first guess, to be set on the air like WFM's. */
+/* ------------------------------------------------ the receiver's calibration
+ *
+ * Stock's calibration struct, 0x203EBD97 in its RAM, is the EEPROM's
+ * 0x3FD00 (see CAL_PO below). Three parts of it belong to the receiver,
+ * read once by rx_calibration(). The groups there are by frequency:
+ * 0 below 25 MHz, 1 to 74.8 MHz, 2 to 400 MHz, 3 from 400 MHz (band_group).
+ *
+ * - 0x3FD00, CAL_SMETER: the S-meter, per group three 16-bit words,
+ *   little-endian: the DSP's S-meter field at S0, S9 and S9+60 dB
+ *   (radio_smeter_scaled below; DSP.md "The S-meter table"). On the user's radio
+ *   052 0CA 1FF, 051 0BD 1F3, 05F 0CD 1FD, 05B 0C6 1F6; blank-EEPROM
+ *   stock's defaults are in cal_sm[] [HW, VM].
+ * - 0x3FE0C, CAL_RXGAIN: per group three bytes. The first two are the
+ *   receiver's gain as stock gives it to its DSP in the 27 word (bits
+ *   15..8): the first without a preamp (OFF or ATT), the second with one
+ *   (P.AMP1 or P.AMP2; on V/UHF always). The third is not known. Blank
+ *   EEPROM: 4a 37 20, 38 31 26, 72 37 2d, 68 41 2d, the 27 words stock
+ *   sends there (DSP.md "Preamp"); the user's radio: 48 31 20, 3a 32 26,
+ *   7f 32 2d, 89 48 2d, and stock sent 27004800 on 14.1 MHz with no
+ *   preamp and at 435 MHz, 27003200 on 98.1 MHz [VM, the radio's EEPROM in
+ *   the emulator, 2026-12-12]. Stock's DSP multiplies the signal's
+ *   amplitude by it before its S-meter's log (0x12BE36: 103.68 log10(g x
+ *   amplitude x k) + 363.58) [stock DSP code]. Ours does not, so the
+ *   correction is made here: see radio_smeter_scaled().
+ * - 0x3FE7E, CAL_TRACK: the V/UHF tracking filters, DAC 2 channels 2 and
+ *   3, at 108, 146, 200 MHz and then 400, 435, 470 MHz. The user's radio
+ *   72 29, 9f 81, dd e0, 97 43, c2 66, fc 8d. Stock goes in straight
+ *   lines between them: its sweep in the emulator (400..470 and 118..174
+ *   MHz, every 5 or 10 MHz) matched within one step [VM]. */
+#define CAL_SMETER 0x3FD00
+#define CAL_RXGAIN 0x3FE0C
+#define CAL_TRACK  0x3FE7E
+
+static uint16_t cal_sm[4][3] = {        /* blank-EEPROM stock's [VM] */
+    { 0x03D, 0x0FC, 0x22E }, { 0x039, 0x0F9, 0x228 },
+    { 0x075, 0x0D5, 0x207 }, { 0x06F, 0x0C3, 0x1F4 },
+};
+static uint8_t cal_gain[4][2] = {       /* [no preamp, preamp] */
+    { 0x4A, 0x37 }, { 0x38, 0x31 }, { 0x72, 0x37 }, { 0x68, 0x41 },
+};
+static uint8_t cal_track[6][2];         /* ch2, ch3 at at[] in vuhf_tune_dacs */
+static int cal_track_ok;                /* cal_track read, no FF in it */
+
+/* the group of band record @band (band_from[] below): stock's by the
+ * frequency, 25 MHz up in group 1 [FW] */
+static int band_group(int band)
+{
+    return band <= 16 ? 0 : band <= 24 ? 1 : band <= 27 ? 2 : 3;
+}
+
+/* the 27 word's gain byte for @band with preamp @pre */
+static uint8_t rx_gain(int band, int pre)
+{
+    int g = band_group(band);
+
+    return cal_gain[g][g >= 2 || pre <= RADIO_PAMP2];
+}
+
+/* 103.68 log10(@num / @den), rounded: what a gain of @num instead of
+ * @den moves stock's S-meter field. Integers only (no FPU here): log2 in
+ * 16.16 fixed point, bit by bit, then 103.68 log10(2) = 31.2108. */
+static int field_shift(int num, int den)
+{
+    uint32_t x = (uint32_t)(((uint64_t)num << 16) / (uint32_t)den);
+    int32_t l = 0;
+
+    while (x >= 2u << 16) {
+        x >>= 1;
+        l += 1 << 16;
+    }
+    while (x < 1u << 16) {
+        x <<= 1;
+        l -= 1 << 16;
+    }
+    for (int32_t b = 1 << 15; b; b >>= 1) {
+        x = (uint32_t)((uint64_t)x * x >> 16);
+        if (x >= 2u << 16) {
+            x >>= 1;
+            l += b;
+        }
+    }
+    int64_t n = (int64_t)l * 312108;    /* 31.2108 x 10^4 */
+    int64_t d = (int64_t)10000 << 16;
+
+    return (int)((n + (n >= 0 ? d / 2 : -d / 2)) / d);
+}
+
+/* Our DSP's S-meter field was set to read what stock's does on the user's
+ * radio at 98.1 MHz WFM (dsp/status.c, SM_OFFSET), where stock's DSP had
+ * the gain byte 0x32 [VM]. Stock's field moves 103.68 log10(g / 0x32)
+ * from there with the byte g of the band it is on; ours stays. */
+#define GAIN_REF 0x32
+
+static int cal_shift[4][2];             /* field_shift(cal_gain, GAIN_REF) */
+
+static void rx_calibration(void)
+{
+    uint8_t b[24];
+
+    if (eeprom_read(CAL_SMETER, b, 24) == 0) {
+        for (int g = 0; g < 4; g++) {
+            uint16_t x[3];
+
+            for (int i = 0; i < 3; i++)
+                x[i] = (uint16_t)(b[6 * g + 2 * i] | b[6 * g + 2 * i + 1] << 8);
+            /* a blank or broken row keeps the default */
+            if (x[0] < x[1] && x[1] < x[2] && x[2] <= 0x3FF)
+                memcpy(cal_sm[g], x, sizeof x);
+        }
+    }
+    if (eeprom_read(CAL_RXGAIN, b, 12) == 0)
+        for (int g = 0; g < 4; g++)
+            if (b[3 * g] && b[3 * g] != 0xFF && b[3 * g + 1] && b[3 * g + 1] != 0xFF) {
+                cal_gain[g][0] = b[3 * g];
+                cal_gain[g][1] = b[3 * g + 1];
+            }
+    if (eeprom_read(CAL_TRACK, b, 12) == 0) {
+        cal_track_ok = 1;
+        for (int i = 0; i < 12; i++)
+            if (b[i] == 0xFF)
+                cal_track_ok = 0;
+        if (cal_track_ok)
+            memcpy(cal_track, b, 12);
+    }
+    for (int g = 0; g < 4; g++)
+        for (int p = 0; p < 2; p++)
+            cal_shift[g][p] = field_shift(cal_gain[g][p], GAIN_REF);
+    LOGI("RX cal: S-meter %03x %03x %03x / %03x %03x %03x / %03x %03x %03x / %03x %03x %03x",
+         cal_sm[0][0], cal_sm[0][1], cal_sm[0][2], cal_sm[1][0], cal_sm[1][1], cal_sm[1][2],
+         cal_sm[2][0], cal_sm[2][1], cal_sm[2][2], cal_sm[3][0], cal_sm[3][1], cal_sm[3][2]);
+    LOGI("RX cal: gain %02x %02x / %02x %02x / %02x %02x / %02x %02x (S-meter %d %d / %d %d / %d %d / %d %d), tracking %s",
+         cal_gain[0][0], cal_gain[0][1], cal_gain[1][0], cal_gain[1][1],
+         cal_gain[2][0], cal_gain[2][1], cal_gain[3][0], cal_gain[3][1],
+         cal_shift[0][0], cal_shift[0][1], cal_shift[1][0], cal_shift[1][1],
+         cal_shift[2][0], cal_shift[2][1], cal_shift[3][0], cal_shift[3][1],
+         cal_track_ok ? "from the EEPROM" : "not in the EEPROM: defaults");
+}
+
+/* Above 108 MHz two tracking filters, DAC 2 channels 2 and 3: a straight
+ * line through the radio's two CAL_TRACK points either side of @khz (the
+ * end ones carried on past the ends), rounded. Without them, the
+ * emulator's blank-EEPROM values: 118.5 MHz a5 36, 145.0 b8 74, 433.0
+ * b6 88 [VM], a line through the VHF two, the UHF one as it is. */
 static void vuhf_tune_dacs(uint32_t khz, uint8_t *ch2, uint8_t *ch3)
 {
+    static const int at[6] = { 108000, 146000, 200000, 400000, 435000, 470000 };
+
+    if (cal_track_ok) {
+        int p = khz >= 400000 ? 3 : 0;          /* the band's first point */
+        int i = p + ((int)khz >= at[p + 1]);    /* the segment: p..p+1 or p+1..p+2 */
+        int span = at[i + 1] - at[i], d = (int)khz - at[i];
+        uint8_t *v = ch2;
+
+        for (int c = 0; c < 2; c++, v = ch3) {
+            int y0 = cal_track[i][c], y1 = cal_track[i + 1][c];
+            int n = (y1 - y0) * d;
+
+            *v = clamp_dac(y0 + (n + (n >= 0 ? span / 2 : -span / 2)) / span);
+        }
+        return;
+    }
     if (khz >= 400000) {
         *ch2 = 0xB6;
         *ch3 = 0x88;
@@ -330,11 +487,13 @@ static void hf_frame(int band, int pre, uint8_t *f40)
     f40[4] = band >= 17 ? 0x51 : 0x32;
 }
 
-/* The DSP hears only "preamp in" (27003700) or "out" (27004A00, also for
- * ATT), and 27004100 on 430 MHz (DSP.md "preamp") [VM] */
+/* The DSP hears only "preamp in" or "out" (also for ATT): the 27 word with
+ * the radio's gain byte for that (rx_gain; blank-EEPROM stock 27003700 and
+ * 27004A00, 27004100 on 430 MHz, DSP.md "preamp") [VM]. Our DSP does not
+ * use it; radio_smeter_scaled() makes the S-meter's correction instead. */
 static uint32_t preamp_word(int band, int pre)
 {
-    return band == 28 ? 0x27004100 : pre <= RADIO_PAMP2 ? 0x27003700 : 0x27004A00;
+    return 0x27000000 | (uint32_t)rx_gain(band, pre) << 8;
 }
 
 /* The PA unit's latching relays, on the 24-bit frame (three 74HC4094 on
@@ -945,25 +1104,52 @@ static void cmd(uint32_t w)
     dsp_pause_us(30);
 }
 
+/* @m, our DSP's S-meter field, as stock's S value: through the radio's
+ * 3-point table of the group the receiver is on (CAL_SMETER) to 0 at S0,
+ * 8191 at S9, 16383 at S9+60 dB, the slope kept past the ends, capped at
+ * 17293 [FW 0x200B46D4, 0x200B48F0; DSP.md "The S-meter squelch"]. The
+ * band's gain byte first moves @m where stock's DSP would have it. */
+int radio_smeter_scaled(int m)
+{
+    static const int y[3] = { 0, 8191, 16383 };
+    int band = radio.band, pre = radio.preamp;
+    int g = band < 0 ? 0 : band_group(band);
+    const uint16_t *x = cal_sm[g];
+    int i, s;
+
+    if (band >= 0)
+        m += cal_shift[g][g >= 2 || pre <= RADIO_PAMP2];
+    i = m < x[1] ? 0 : 1;
+    s = y[i] + (m - x[i]) * (y[i + 1] - y[i]) / (x[i + 1] - x[i]);
+    return s > 17293 ? 17293 : s;
+}
+
+/* The DSP's S-meter field (radio.smeter, 0..0x3FF) in dB over S9, as the
+ * stock screen draws it: through the radio's calibration for the band
+ * (radio_smeter_scaled: 0 S0, 8191 S9, 16383 S9+60 dB), then 54 dB from S0
+ * to S9 and 60 dB above, straight lines [FW; DSP.md "The S-meter
+ * table"]. With blank-EEPROM stock's HF table that gives what injected
+ * words showed in the emulator at 14.1 MHz: 0x080 about S3.5, 0x0C0 about
+ * S6, 0x100 S9, 0x140 +13 dB, 0x200 +50 [VM]. Full scale at +60. */
+int radio_smeter_db(int m)
+{
+    int s = radio_smeter_scaled(m);
+
+    if (s <= 0)
+        return -54;
+    if (s < 8191)
+        return s * 54 / 8191 - 54;
+    s = (s - 8191) * 60 / 8192;
+    return s > 60 ? 60 : s;
+}
+
 /* The squelch, as the stock firmware does it in WFM [FW 0x200B46D4,
  * 0x200B48F0; DSP.md "The S-meter squelch"]. WFM has no noise squelch, so:
  *   - SQL below 127 (50%): always open;
  *   - from 127: open while S > S_T, S_T = (SQL - 127) * 16383 / 128, and
- *     S_T + 364 to open again once closed. S is the S-meter through the
- *     band's 3-point table: for 74.8..400 MHz 0x075, 0x0D5, 0x207 give 0,
- *     8191, 16383, the slope kept past the ends, capped at 17293.
+ *     S_T + 364 to open again once closed. S is radio_smeter_scaled().
  * So 50% opens on any signal, about 75% needs S9, 100% about S9+60 dB.
- * The stock table is the radio's calibration from the EEPROM; this one is
- * the emulator's [VM]. Closed: bit 11 of the 01 word clear (audio_word). */
-static int smeter_scaled(int m)
-{
-    static const int x[3] = { 0x075, 0x0D5, 0x207 }, y[3] = { 0, 8191, 16383 };
-    int i = m < x[1] ? 0 : 1;
-    int s = y[i] + (m - x[i]) * (y[i + 1] - y[i]) / (x[i + 1] - x[i]);
-
-    return s > 17293 ? 17293 : s;
-}
-
+ * Closed: bit 11 of the 01 word clear (audio_word). */
 static void squelch(void)
 {
     int open = 1;
@@ -978,7 +1164,7 @@ static void squelch(void)
 
         if (!radio.squelch_open)
             t += 364;
-        open = radio.smeter >= 0 && smeter_scaled(radio.smeter) > t;
+        open = radio.smeter >= 0 && radio_smeter_scaled(radio.smeter) > t;
     }
     /* Sent on a change, and again every second: a lost 01 word left our
        SHARC's squelch open with the ARM's closed, full FM noise on the

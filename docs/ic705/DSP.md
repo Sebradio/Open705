@@ -888,6 +888,55 @@ Checked from the band stacking register [VM]: 3.55 MHz → 3, 7.05 → 6,
 | 2, 74.8–400 MHz | `075` `0D5` `207` | |
 | 3, 400 MHz and up | `06F` `0C3` `1F4` | |
 
+These are blank-EEPROM stock's defaults. The rows are the radio's own
+calibration: the EEPROM's `0x3FD00` (stock's `0x203EBD97`), 16-bit words,
+little-endian. On the user's radio: `052 0CA 1FF`, `051 0BD 1F3`,
+`05F 0CD 1FD`, `05B 0C6 1F6` [HW, the radio's EEPROM in the emulator,
+2026-12-12]. Stock's screen draws S in dB as 54·S/8191 − 54 below S9 and
+60·(S − 8191)/8192 above (S0 = −54 dB).
+
+**The gain byte in the 27 word is a calibration too** (2026-12-12). The
+EEPROM's `0x3FE0C` (struct + `0x10C`) holds three bytes per row group. The
+first is the byte stock sends in `27` without a preamp (OFF or ATT), and
+the second with one (P.AMP1/2; V/UHF always). The third is not known.
+
+| Group | Blank EEPROM | User's radio |
+|---|---|---|
+| below 25 MHz | `4A 37 20` | `48 31 20` |
+| 25–74.8 MHz | `38 31 26` | `3A 32 26` |
+| 74.8–400 MHz | `72 37 2D` | `7F 32 2D` |
+| 400 MHz up | `68 41 2D` | `89 48 2D` |
+
+With the user's EEPROM, stock sent `27004800` at 14.1 MHz (no preamp) and
+at 435 MHz, and `27003200` at 98.1 and 76 MHz [VM].
+
+Stock's DSP stores the word at `DM(0xB2C10)`. In its S-meter, `0x12BE36`
+takes bits 15..8 as a float g, then computes
+103.68·log10(g · a · `DM(0xB283C)`) + 363.58. Here a is the measured
+amplitude, `DM(0xB2954)`, smoothed, and `0x124412` is log10. The result
+goes to `0x1249FA`, which clamps it to 0..`3FF` and puts it in bits 25..16
+of the status word [stock DSP code]. So the field moves by
+103.68·log10(g₁/g₀) when the byte changes. That is about 5.18 units per
+dB, the same as stock's meter.
+
+Our DSP leaves the byte out. Its field was matched to stock's at 98.1 MHz
+WFM, where the byte was `32`. So the ARM adds 103.68·log10(g/`32`)
+(drivers/radio.c, `radio_smeter_scaled`) and then maps the result through
+the radio's row.
+
+**The V/UHF tracking filters** (DAC 2 channels 2 and 3) are calibrated in
+the EEPROM's `0x3FE7E`: ch2/ch3 pairs at 108, 146 and 200 MHz, then at
+400, 435 and 470 MHz. The user's radio has `72 29`, `9F 81`, `DD E0`,
+`97 43`, `C2 66`, `FC 8D`. Stock draws straight lines between the points:
+in the emulator's sweep, 400–470 and 118–174 MHz, it matched to within one
+step [VM].
+
+On the radio, with a carrier from the DM-32 and the 30 dB pad in
+(`23008203`), these values read more than the old fixed ones [HW,
+2026-12-13]:
+- 438.5 MHz: +24 units (≈ 4.7 dB) over `B6 88`.
+- 145.0 MHz: +18 units (≈ 3.4 dB) over `B8 74`.
+
 **Checked** [VM; FM FIL1, SQL 70%, s = 179, S_T = 6655, 7019 while closed; noise 0; meter stepped in `40`s]:
 - Up the sweep, `0C0` (S = 5617) stays closed and `100` (S = 8298) opens.
 - The S values read from memory were one step behind the meter word just fed, probably read before the new word was taken. Paired with the word before, each fits row 0 exactly: `080` 2873, `0C0` 5617, `100` 8298, `140` 10011, `180` 11724, `200` 15151, `280` and up 17293 (the cap).
