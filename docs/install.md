@@ -219,6 +219,11 @@ python3 tools/ic705_update.py --host ic705.local src/build/app/APP.BIN --restart
 
 With `CONSOLE_PASSWORD` set in `WIFI.TXT`, add `--password`.
 
+A browser opened at `http://ic705.local/` shows the radio's own page: its
+console (the log, then commands as on USB), its screen as it changes, to be
+touched and dragged with the mouse (the wheel turns the main dial), and its
+keys and dials.
+
 ## Going back to stock
 
 Install the official package (`705E140.dat`, or a newer one from Icom)

@@ -49,6 +49,7 @@
 #include "watchdog.h"
 #include "wifi.h"
 #include "netcon.h"
+#include "web.h"
 
 #define APP_NAME "IC-705 LVGL 0.2 (FreeRTOS " tskKERNEL_VERSION_NUMBER ", LVGL 9.2.2)"
 
@@ -397,6 +398,9 @@ int main(void)
     remote_task_extend(ui_commands, ui_n_commands, card_ready);
     remote_task_poll(card_poll);
     remote_add_link(&netcon_link);      /* the command line on the network too */
+    for (int i = 0; i < WEB_BROWSERS; i++)
+        remote_add_link(&web_links[i]); /* and on the web page */
+    web_set_input(ui_remote_input);
     remote_task_start(APP_NAME, info);
     vTaskStartScheduler();
     vAssertCalled(__FILE__, __LINE__);

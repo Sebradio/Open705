@@ -5,6 +5,7 @@
 #include "task.h"
 #include "board.h"
 #include "lv_port.h"
+#include "tiles.h"
 
 #define DRAW_LINES 40
 
@@ -25,6 +26,7 @@ static void flush(lv_display_t *disp, const lv_area_t *area, uint8_t *pixels)
         src += width;
     }
     flush_ticks += ticks() - t;
+    tiles_mark(area->x1, area->y1, area->x2, area->y2);    /* for the web page */
     lv_display_flush_ready(disp);
 }
 

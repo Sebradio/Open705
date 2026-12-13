@@ -65,7 +65,7 @@ RTOS    := rtos/start.S rtos/irq.c rtos/tick.c rtos/hooks.c rtos/locks.c rtos/wa
            $(FREERTOS)/tasks.c $(FREERTOS)/list.c $(FREERTOS)/queue.c \
            $(FREERTOS)/timers.c $(FREERTOS)/portable/MemMang/heap_4.c \
            $(PORT)/port.c $(PORT)/portASM.S
-GUI     := gui/lv_port.c $(wildcard ui/*.c ui/fonts/*.c) ui/layout_default.S \
+GUI     := gui/lv_port.c gui/tiles.c $(wildcard ui/*.c ui/fonts/*.c) ui/layout_default.S \
            $(shell find $(LVGL)/src -name '*.c' 2>/dev/null)
 
 BOOT_SRC   := boot/start.S boot/main.c boot/screen.c $(COMMON)
@@ -81,7 +81,7 @@ MODES      := modes/m17.c modes/m17_core.c modes/m17_demod.c modes/fsk4.c modes/
               modes/ysf.c modes/ysf_core.c modes/nxdn.c modes/nxdn_core.c \
               modes/dstar.c modes/dstar_core.c modes/dstar_demod.c
 # Wi-Fi: the module's port and task, and TI's host driver
-WIFI       := wifi/nwp.c wifi/wifi.c wifi/netcon.c \
+WIFI       := wifi/nwp.c wifi/wifi.c wifi/netcon.c wifi/web.c wifi/web_page.S \
               $(addprefix $(SL_SRC)/,device.c driver.c flowcont.c fs.c netapp.c netcfg.c netutil.c nonos.c \
                                      sl_socket.c wlan.c)
 APP_SRC    := app/main.c app/radio_ui.c app/ui_cmd.c app/dsp_files.c app/ids.c app/call_log.c app/call_ui.c app/menu_ui.c app/gps_ui.c app/refcal.c app/refcal_ui.c app/wifi_ui.c app/voc_cmd.c $(WIFI) $(VOCODER) $(MODES) $(GUI) $(RTOS) $(COMMON)
@@ -158,4 +158,5 @@ clean:
 
 # the default layout file goes in by .incbin, which -MMD does not see
 $(OUT)/obj/ui/layout_default.o: ui/layout/main.jsonc
+$(OUT)/obj/wifi/web_page.o: wifi/web_page.html
 -include $(shell find $(OUT) -name '*.d' 2>/dev/null)

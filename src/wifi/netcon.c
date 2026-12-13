@@ -23,6 +23,8 @@
 #include "remote.h"
 #include "netcon.h"
 #include "nwp.h"
+#include "ring.h"
+#include "web_server.h"
 #include <ti/drivers/net/wifi/simplelink.h>
 
 #define RX_SIZE   8192                  /* from the client, for the console */
@@ -32,11 +34,6 @@
 #define RETRY_MS  5000                  /* the server socket again after a failure */
 #define FLUSH_MS  1000                  /* closing: what is left to send, at most this long */
 #define SELECT_MS 20                    /* sl_Select's longest wait (TI's least: 10 ms) */
-
-struct ring {
-    uint8_t *buf;
-    uint32_t size, head, tail;          /* head: written to; tail: read from; free-running */
-};
 
 static uint8_t rx_buf[RX_SIZE], tx_buf[TX_SIZE];
 static struct ring rx = { .buf = rx_buf, .size = RX_SIZE }, tx = { .buf = tx_buf, .size = TX_SIZE };
@@ -59,57 +56,6 @@ static uint8_t seg[SEGMENT];            /* one segment, to or from the socket */
 static uint32_t now_ms(void)
 {
     return xTaskGetTickCount() * portTICK_PERIOD_MS;
-}
-
-/* ------------------------------------------------------------ the rings */
-
-static uint32_t ring_put(struct ring *r, const void *p, uint32_t n)
-{
-    const uint8_t *s = p;
-    uint32_t room, i;
-
-    taskENTER_CRITICAL();
-    room = r->size - (r->head - r->tail);
-    if (n > room)
-        n = room;
-    for (i = 0; i < n; i++)
-        r->buf[(r->head + i) % r->size] = s[i];
-    r->head += n;
-    taskEXIT_CRITICAL();
-    return n;
-}
-
-static uint32_t ring_get(struct ring *r, void *p, uint32_t n)
-{
-    uint8_t *d = p;
-    uint32_t have, i;
-
-    taskENTER_CRITICAL();
-    have = r->head - r->tail;
-    if (n > have)
-        n = have;
-    for (i = 0; i < n; i++)
-        d[i] = r->buf[(r->tail + i) % r->size];
-    r->tail += n;
-    taskEXIT_CRITICAL();
-    return n;
-}
-
-static uint32_t ring_used(struct ring *r)
-{
-    uint32_t n;
-
-    taskENTER_CRITICAL();
-    n = r->head - r->tail;
-    taskEXIT_CRITICAL();
-    return n;
-}
-
-static void ring_empty(struct ring *r)
-{
-    taskENTER_CRITICAL();
-    r->tail = r->head;
-    taskEXIT_CRITICAL();
 }
 
 /* ------------------------------------------------------------ the console's link */
@@ -289,13 +235,9 @@ static int check_password(const uint8_t *p, int n, int *used)
 static int receive(void)
 {
     uint8_t *b = seg;
-    uint32_t room;
     int r, used = 0;
 
-    taskENTER_CRITICAL();
-    room = rx.size - (rx.head - rx.tail);
-    taskEXIT_CRITICAL();
-    if (room < SEGMENT)
+    if (ring_room(&rx) < SEGMENT)
         return 0;                       /* the console is behind: TCP holds the rest */
     r = sl_Recv(client_sd, b, SEGMENT, 0);
     if (r == SL_ERROR_BSD_EAGAIN)
@@ -314,29 +256,19 @@ static int receive(void)
 /* from tx to the socket; 1 if something went */
 static int send_some(void)
 {
-    uint8_t *b = seg;
-    uint32_t n;
+    uint32_t n = ring_peek(&tx, seg, SEGMENT);
     int r;
 
-    taskENTER_CRITICAL();
-    n = tx.head - tx.tail;
-    if (n > SEGMENT)
-        n = SEGMENT;
-    for (uint32_t i = 0; i < n; i++)
-        b[i] = tx.buf[(tx.tail + i) % tx.size];
-    taskEXIT_CRITICAL();
     if (!n)
         return 0;
-    r = sl_Send(client_sd, b, (_i16)n, 0);
+    r = sl_Send(client_sd, seg, (_i16)n, 0);
     if (r == SL_ERROR_BSD_EAGAIN || r == SL_ERROR_BSD_ENOBUFS)
         return 0;
     if (r < 0) {
         client_close(0);
         return 0;
     }
-    taskENTER_CRITICAL();
-    tx.tail += (uint32_t)r;             /* what went; tx is read by this task alone */
-    taskEXIT_CRITICAL();
+    ring_drop(&tx, (uint32_t)r);        /* what went */
     return 1;
 }
 
@@ -346,19 +278,51 @@ void netcon_config(int on, const char *pass)
 {
     enabled = on;
     format(password, sizeof password, "%s", pass ? pass : "");
+    web_config(pass);
 }
 
-/* What the console has to say goes first, as much as the NWP takes.
- * With nothing left to send, sl_Select waits on the sockets: the NWP
- * answers it, and so wakes this task (nwp.c), as soon as a client comes
- * or data do; SELECT_MS is only how late new output from the console may
- * go out when nothing else happens. Returns 1 while serving: the select
- * was the wait, the task comes back at once. */
+/* the console's output to the client; 1 if some is left that the NWP
+ * would not take now */
+static int netcon_send(void)
+{
+    if (client_sd < 0)
+        return 0;
+    for (int i = 0; i < 16 && client_sd >= 0 && send_some(); i++)
+        ;
+    return client_sd >= 0 && ring_used(&tx) != 0;
+}
+
+static void add_fd(int sd, SlFdSet_t *rd, int *nfds)
+{
+    SL_SOCKET_FD_SET(sd, rd);
+    if (sd + 1 > *nfds)
+        *nfds = sd + 1;
+}
+
+/* @rd: what sl_Select found; 0: try them all (non-blocking) */
+static void netcon_reads(SlFdSet_t *rd)
+{
+    if (listen_sd >= 0 && (!rd || SL_SOCKET_FD_ISSET(listen_sd, rd)))
+        accept_client();
+    if (client_sd >= 0 && (!rd || SL_SOCKET_FD_ISSET(client_sd, rd)))
+        for (int i = 0; i < 16 && client_sd >= 0 && receive(); i++)
+            ;                           /* until the socket or the ring has no more */
+}
+
+/* Both servers, port 7050 and the web page (web.c), in turn. What there
+ * is to send goes first, as much as the NWP takes. With nothing left,
+ * sl_Select waits on all the sockets: the NWP answers it, and so wakes
+ * this task (nwp.c), as soon as a client comes or data do; SELECT_MS is
+ * only how late new output may go out when nothing else happens.
+ * sl_Select cannot wait for room to send: while output waits for the NWP,
+ * the sockets are read without waiting, every SELECT_MS / 2. Returns 1
+ * while serving: the task comes back at once. */
 int netcon_poll(int have_ip)
 {
+    static uint32_t read_at;
     SlFdSet_t rd;
     struct SlTimeval_t tv;
-    int nfds, r;
+    int nfds = 0, r, left;
 
     if (!have_ip || !enabled) {
         netcon_stop();
@@ -366,21 +330,24 @@ int netcon_poll(int have_ip)
     }
     if (listen_sd < 0)
         server_open();
-    if (listen_sd < 0)
-        return 0;
-    for (int i = 0; i < 16 && client_sd >= 0 && send_some(); i++)
-        ;
-    if (client_sd >= 0 && ring_used(&tx))
-        return 1;                       /* the NWP's buffers full: again soon */
-
-    SL_SOCKET_FD_ZERO(&rd);
-    SL_SOCKET_FD_SET(listen_sd, &rd);
-    nfds = listen_sd + 1;
-    if (client_sd >= 0 && rx.size - ring_used(&rx) >= SEGMENT) {
-        SL_SOCKET_FD_SET(client_sd, &rd);   /* not while the console is behind */
-        if (client_sd + 1 > nfds)
-            nfds = client_sd + 1;
+    web_open();
+    left = netcon_send() | web_send();
+    if (left) {
+        if (now_ms() - read_at >= SELECT_MS / 2) {
+            read_at = now_ms();
+            netcon_reads(0);
+            web_reads(0);
+        }
+        return 1;
     }
+    SL_SOCKET_FD_ZERO(&rd);
+    if (listen_sd >= 0)
+        add_fd(listen_sd, &rd, &nfds);
+    if (client_sd >= 0 && ring_room(&rx) >= SEGMENT)
+        add_fd(client_sd, &rd, &nfds);  /* not while the console is behind */
+    web_fds(&rd, &nfds);
+    if (!nfds)
+        return 0;
     tv.tv_sec = 0;
     tv.tv_usec = SELECT_MS * 1000;      /* sl_Select changes it: set each time */
     r = sl_Select(nfds, &rd, 0, 0, &tv);
@@ -389,18 +356,17 @@ int netcon_poll(int have_ip)
         vTaskDelay(pdMS_TO_TICKS(SELECT_MS));
         return 1;
     }
-    if (r == 0)
-        return 1;                       /* nothing in SELECT_MS */
-    if (SL_SOCKET_FD_ISSET(listen_sd, &rd))
-        accept_client();
-    if (client_sd >= 0 && SL_SOCKET_FD_ISSET(client_sd, &rd))
-        for (int i = 0; i < 16 && client_sd >= 0 && receive(); i++)
-            ;                           /* until the socket or the ring has no more */
+    read_at = now_ms();
+    if (r > 0) {
+        netcon_reads(&rd);
+        web_reads(&rd);
+    }
     return 1;
 }
 
 void netcon_stop(void)
 {
+    web_stop();
     client_close(1);
     if (listen_sd >= 0) {
         sl_Close(listen_sd);
@@ -412,6 +378,7 @@ void netcon_stop(void)
 
 void netcon_lost(void)
 {
+    web_lost();
     client_sd = listen_sd = -1;         /* the module stopped: its sockets with it */
     session = 0;
     client_ip = 0;

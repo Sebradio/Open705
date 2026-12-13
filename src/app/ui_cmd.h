@@ -11,6 +11,9 @@
  * a hand on the radio; the gui task takes them with the real ones */
 #include "input.h"
 int ui_inject_get(struct input_event *e);
+/* the same from the web page (wifi/web.h), in the Wi-Fi task: "touch
+ * down|move|up X Y", "key NAME", "dial NAME STEPS"; 0 if not one */
+int ui_remote_input(char *line);
 
 /* "ui main|debug|demo|nodemo": taken, and set back to 0, by the gui task */
 enum { UI_REQ_NONE, UI_REQ_MAIN, UI_REQ_DEBUG, UI_REQ_DEMO, UI_REQ_NODEMO, UI_REQ_HISTORY };

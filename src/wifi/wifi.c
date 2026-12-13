@@ -22,6 +22,7 @@
 #include "log.h"
 #include "remote.h"
 #include "netcon.h"
+#include "web.h"
 #include "nwp.h"
 #include "wifi.h"
 #include <ti/drivers/net/wifi/simplelink.h>
@@ -764,6 +765,9 @@ void wifi_say_status(void)
     else
         say("console: on, port %d once connected%s\n", NETCON_PORT,
             s.console_has_pass ? ", password set" : "");
+    if (s.console_on && s.console_listening)
+        say("web page: http://%s.local/ or http://%lu.%lu.%lu.%lu/, %d browser(s)\n", s.name,
+            s.ip >> 24 & 255, s.ip >> 16 & 255, s.ip >> 8 & 255, s.ip & 255, web_browsers());
     if (s.version[0])
         say("module: %s", s.version);
     if (s.have_mac)

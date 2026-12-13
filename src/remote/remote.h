@@ -8,8 +8,9 @@
  *                           remote_busy() says a transfer is under way
  *
  * Nothing here is thread-safe: one task (or the main loop) calls it all,
- * and owns USB and the SD card. The command line may also be served on a
- * second link (struct remote_link), the network in APP.BIN. */
+ * and owns USB and the SD card. The command line may also be served on
+ * more links (struct remote_link): in APP.BIN, TCP port 7050 and the web
+ * page's browsers. */
 #ifndef REMOTE_H
 #define REMOTE_H
 
@@ -60,7 +61,8 @@ struct remote_link {
     int (*write)(const void *p, int n); /* how many were taken */
     void (*wait)(void);                 /* a moment, while a write is held up */
 };
-void remote_add_link(const struct remote_link *link);   /* at most one */
+#define REMOTE_LINKS 4                  /* USB and at most three more */
+void remote_add_link(const struct remote_link *link);
 int remote_open(void);                  /* the current link has a client */
 int remote_read(void *p, int n);        /* from the current link */
 int remote_busy(void);                  /* a transfer under way: poll again soon */

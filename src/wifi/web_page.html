@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IC-705</title>
+<style>
+body{margin:0;background:#10141c;color:#ebebeb;font:13px/1.35 Consolas,monospace;display:flex;flex-direction:column;height:100vh}
+#bar{padding:4px 8px;background:#1c2230;color:#96a0af;display:flex;gap:12px;align-items:center}
+#bar .t{flex:1}
+#top{display:flex;flex-direction:column;align-items:center;padding:8px;gap:6px}
+#scr{width:100%;max-width:960px;aspect-ratio:480/272;image-rendering:pixelated;background:#000;touch-action:none;cursor:crosshair}
+.row{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}
+.grp{display:flex;gap:2px;align-items:center;margin:0 6px}
+.grp span{color:#96a0af;margin-right:2px}
+button{background:#2a3242;color:#ebebeb;border:1px solid #3a4456;border-radius:3px;padding:3px 9px;font:inherit;cursor:pointer}
+button:active{background:#3a4a66}
+#log{flex:1;min-height:120px;overflow-y:auto;padding:6px 8px;white-space:pre-wrap;word-break:break-all;outline:none;cursor:text;border-top:1px solid #2a3242}
+#log:focus #cur{background:#ebebeb}
+#cur{display:inline-block;width:.6em;height:1.1em;vertical-align:text-bottom;border:1px solid #ebebeb}
+</style></head><body>
+<div id="bar"><span class="t">IC-705 &mdash; <span id="st">connecting</span></span>
+<label><input type="checkbox" id="auto" checked> auto-scroll</label><button id="clear">Clear</button></div>
+<div id="top">
+<canvas id="scr" width="480" height="272"></canvas>
+<div class="row">
+<div class="grp"><span>MULTI</span><button data-d="MULTI -1">&#9664;</button><button data-d="MULTI 1">&#9654;</button><button data-k="MULTI_push">push</button></div>
+<div class="grp"><span>AF/RF-SQL</span><button data-d="AF -1">&#9664;</button><button data-d="AF 1">&#9654;</button><button data-k="AF/RF-SQL_push">push</button></div>
+<div class="grp"><span>PBT</span><button data-d="PBT -1">&#9664;</button><button data-d="PBT 1">&#9654;</button><button data-k="TWIN_PBT_push">push</button></div>
+</div>
+<div class="row">
+<button data-k="MENU">MENU</button><button data-k="FUNCTION">FUNCTION</button><button data-k="M.SCOPE">M.SCOPE</button><button data-k="QUICK">QUICK</button><button data-k="EXIT">EXIT</button><button data-k="AUTO_TUNE">AUTO TUNE</button>
+</div>
+<div class="row">
+<button data-k="XFC">XFC</button><button data-k="SPEECH">SPEECH</button><button data-k="VOX">VOX</button><button data-k="CALL">CALL</button><button data-k="RIT/dTX">RIT/&Delta;TX</button><button data-k="MPAD">MPAD</button><button data-k="SCAN">SCAN</button>
+</div>
+</div>
+<div id="log" tabindex="0"><span id="cur"></span></div>
+<script>
+// The radio's own page (src/wifi/web.c): its console, its screen, its keys.
+const $=id=>document.getElementById(id);
+const log=$('log'),cur=$('cur'),st=$('st'),auto=$('auto'),scr=$('scr'),g=scr.getContext('2d');
+let pw=sessionStorage.getItem('pw')||'',sid=-1,tok=0,es=null;
+const q=()=>'s='+sid+'&t='+tok+'&p='+encodeURIComponent(pw);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+// ---- the console: whole pieces into text nodes of at most 2 KB
+let tail=null,scrollAsked=false;
+function rx(text){
+  text.replace(/\r/g,'').split('\b').forEach((p,i)=>{
+    if(i>0&&tail&&tail.length) tail.deleteData(tail.length-1,1);
+    if(!p) return;
+    if(!tail||tail.length>2048){tail=document.createTextNode('');log.insertBefore(tail,cur);}
+    tail.appendData(p);
+  });
+  while(log.childNodes.length>2000) log.removeChild(log.firstChild);
+  if(auto.checked&&!scrollAsked){scrollAsked=true;
+    requestAnimationFrame(()=>{scrollAsked=false;log.scrollTop=log.scrollHeight;});}
+}
+function clear(){while(log.firstChild!==cur) log.removeChild(log.firstChild); tail=null;}
+$('clear').onclick=()=>{clear();log.focus();};
+
+// ---- to the radio: one request at a time per kind, so nothing overtakes
+function poster(path){
+  let queue=[],busy=false;
+  async function run(){
+    busy=true;
+    while(queue.length){
+      const body=queue.join(path==='/type'?'':'\n'); queue=[];
+      try{await fetch(path+'?'+q(),{method:'POST',body:body});}catch(e){}
+    }
+    busy=false;
+  }
+  return s=>{if(sid<0) return; queue.push(s); if(!busy) run();};
+}
+const type=poster('/type'),ui=poster('/ui');
+
+log.addEventListener('keydown',e=>{
+  let d=null;
+  if(e.ctrlKey&&!e.altKey){
+    if(e.key==='v'||e.key==='c'&&window.getSelection().toString()) return;
+    if(e.key.length===1) d=String.fromCharCode(e.key.toUpperCase().charCodeAt(0)-64);
+  }
+  else if(e.key==='Enter') d='\r';
+  else if(e.key==='Backspace') d='\x7f';
+  else if(e.key==='Tab') d='\t';
+  else if(e.key==='Escape') d='\x1b';
+  else if(e.key.length===1&&!e.altKey&&!e.metaKey) d=e.key;
+  if(d!==null){e.preventDefault(); type(d);}
+});
+log.addEventListener('paste',e=>{e.preventDefault(); type(e.clipboardData.getData('text').replace(/\r?\n/g,'\r'));});
+
+// ---- keys and dials
+document.querySelectorAll('button[data-k]').forEach(b=>b.onclick=()=>ui('key '+b.dataset.k));
+document.querySelectorAll('button[data-d]').forEach(b=>b.onclick=()=>ui('dial '+b.dataset.d));
+
+// ---- the touch panel: the canvas, in the LCD's pixels
+let down=false,moveAt=0,moveTimer=null,last=null;
+function at(e){const r=scr.getBoundingClientRect();
+  return [Math.max(0,Math.min(479,Math.floor((e.clientX-r.left)*480/r.width))),
+          Math.max(0,Math.min(271,Math.floor((e.clientY-r.top)*272/r.height)))];}
+scr.addEventListener('pointerdown',e=>{scr.setPointerCapture(e.pointerId);down=true;last=at(e);ui('touch down '+last.join(' '));});
+scr.addEventListener('pointermove',e=>{
+  if(!down) return; last=at(e);
+  if(moveTimer) return;                     // at most one move each 40 ms, the newest
+  moveTimer=setTimeout(()=>{moveTimer=null; if(down) ui('touch move '+last.join(' '));},40);
+});
+function up(e){if(!down) return; down=false; last=at(e); ui('touch up '+last.join(' '));}
+scr.addEventListener('pointerup',up); scr.addEventListener('pointercancel',up);
+// the wheel over the screen: the MAIN dial, a step a notch
+let wheel=0;
+scr.addEventListener('wheel',e=>{
+  e.preventDefault();
+  wheel+=e.deltaMode?e.deltaY*40:e.deltaY;
+  const n=Math.trunc(wheel/40);
+  if(n){wheel-=n*40; ui('dial MAIN '+(-n));}
+},{passive:false});
+
+// ---- the screen: the tiles drawn since the last look, as they come
+const img=g.createImageData(32,16),px=img.data;
+function draw(buf){
+  const b=new Uint8Array(buf),v=new DataView(buf);
+  for(let o=0;o+1026<=b.length;o+=1026){
+    const c=b[o],r=b[o+1];
+    for(let i=0;i<512;i++){
+      const w=v.getUint16(o+2+i*2,true);
+      px[i*4]=(w>>8&0xf8)|(w>>13); px[i*4+1]=(w>>3&0xfc)|(w>>9&3); px[i*4+2]=(w<<3&0xf8)|(w>>2&7); px[i*4+3]=255;
+    }
+    g.putImageData(img,c*32,r*16);
+  }
+}
+async function screen(){
+  for(;;){
+    if(sid<0){await sleep(300); continue;}
+    try{
+      const r=await fetch('/screen?'+q());
+      if(r.status===200) draw(await r.arrayBuffer());
+      else if(r.status!==204) await sleep(500);   // 409: a new stream is coming
+    }catch(e){await sleep(1000);}
+  }
+}
+
+// ---- the stream: the console's output; "hello" names this browser
+async function start(){
+  if(es){es.close();es=null;}
+  sid=-1; st.textContent='connecting';
+  for(;;){
+    let r=null;
+    try{r=await fetch('/screen?s=0&t=0&p='+encodeURIComponent(pw));}catch(e){}
+    if(r&&r.status===403){
+      const p=prompt('IC-705 console password:');
+      if(p===null){st.textContent='no password'; return;}
+      pw=p; sessionStorage.setItem('pw',pw); continue;
+    }
+    if(r) break;
+    st.textContent='radio not reachable'; await sleep(2000);
+  }
+  es=new EventSource('/stream?p='+encodeURIComponent(pw));
+  es.addEventListener('hello',e=>{
+    const a=e.data.split(' '); sid=+a[0]; tok=+a[1];
+    clear(); st.textContent='connected'; log.focus();
+  });
+  es.onmessage=e=>rx(e.data.replace(/%([0-9A-F]{2})/g,(m,h)=>String.fromCharCode(parseInt(h,16))));
+  es.onerror=()=>{
+    sid=-1; st.textContent='reconnecting';
+    if(es.readyState===2) setTimeout(start,2000);     // closed for good: from the start
+  };
+}
+start(); screen();
+</script></body></html>

@@ -58,19 +58,21 @@ static int ask_file(const char *name)
     return 0;
 }
 
-/* the inputs "ui touch|key|dial" made: the remote task puts, the gui task
- * takes */
+/* the inputs "ui touch|key|dial" and the web page made: the remote and
+ * the Wi-Fi task put, the gui task takes */
 #define INJECT_N 16
 static struct input_event inject[INJECT_N];
 static volatile unsigned inject_in, inject_out;
 
 static void inject_put(int type, int id, int value, int x, int y)
 {
-    if (inject_in - inject_out >= INJECT_N)
-        return;                         /* full: the gui task is not taking them */
-    inject[inject_in % INJECT_N] = (struct input_event){ type, id, value, x, y };
-    __asm__ volatile("" ::: "memory");  /* the event in place before the count */
-    inject_in++;
+    taskENTER_CRITICAL();               /* two tasks put */
+    if (inject_in - inject_out < INJECT_N) {    /* full: the gui task is not taking them */
+        inject[inject_in % INJECT_N] = (struct input_event){ type, id, value, x, y };
+        __asm__ volatile("" ::: "memory");  /* the event in place before the count */
+        inject_in++;
+    }
+    taskEXIT_CRITICAL();
 }
 
 int ui_inject_get(struct input_event *e)
@@ -137,6 +139,41 @@ static int cmd_inject(int argc, char **argv)
         return 0;
     }
     return 0;
+}
+
+/* a control from the web page (ui_cmd.h): the panel's touch as it goes,
+ * down, moves, up; a key; a dial */
+int ui_remote_input(char *line)
+{
+    static const char *const how[] = { "down", "move", "up" };
+    static const int ids[] = { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP };
+    char *argv[4];
+    int argc = 0;
+
+    for (char *p = line; *p && argc < 4; ) {
+        while (*p == ' ')
+            *p++ = 0;
+        if (!*p)
+            break;
+        argv[argc++] = p;
+        while (*p && *p != ' ')
+            p++;
+    }
+    if (argc == 4 && same_text(argv[0], "touch")) {
+        int ok1, ok2;
+        uint32_t x = parse_number(argv[2], 10, &ok1), y = parse_number(argv[3], 10, &ok2);
+
+        if (!ok1 || !ok2 || x >= LCD_W || y >= LCD_H)
+            return 0;
+        for (int i = 0; i < 3; i++)
+            if (same_text(argv[1], how[i])) {
+                inject_put(INPUT_TOUCH, ids[i], 0, x, y);
+                return 1;
+            }
+        return 0;
+    }
+    return argc && (same_text(argv[0], "key") || same_text(argv[0], "dial")) &&
+           cmd_inject(argc, argv);
 }
 
 static int cmd_ui(int argc, char **argv)

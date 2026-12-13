@@ -86,7 +86,7 @@ static struct link {
      * for part of it. */
     int follow;
     uint32_t followed;
-} links[2] = { { .ops = &usb_link } };
+} links[REMOTE_LINKS] = { { .ops = &usb_link } };
 static struct link *cur = &links[0];    /* where output goes */
 static struct link *xfer;               /* the link a transfer is on */
 
@@ -97,7 +97,11 @@ void remote_init(const struct remote_config *config)
 
 void remote_add_link(const struct remote_link *link)
 {
-    links[1].ops = link;
+    for (int i = 1; i < REMOTE_LINKS; i++)
+        if (!links[i].ops) {
+            links[i].ops = link;
+            return;
+        }
 }
 
 int remote_busy(void)
@@ -454,7 +458,7 @@ void remote_poll(void)
     if (s != last && cfg && cfg->usb_changed)
         cfg->usb_changed();
     last = s;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < REMOTE_LINKS; i++) {
         unsigned session;
 
         if (!links[i].ops)
@@ -469,7 +473,7 @@ void remote_poll(void)
         transfer_poll();
         return;
     }
-    for (int i = 0; i < 2 && !transfer_busy(); i++) {
+    for (int i = 0; i < REMOTE_LINKS && !transfer_busy(); i++) {
         if (!links[i].ops || !links[i].session)
             continue;
         cur = &links[i];
