@@ -32,6 +32,7 @@
                 the ARM's frequency to tx.c (their protocols and
                 vocoders run on the ARM, src/modes)
        tx.c     the transmitter's modulators
+       fcal.c   the carrier's IQ for the ARM's reference calibration
 
    g21k's C: int and float are 32 bits, C89 (declarations first). */
 
@@ -43,6 +44,7 @@
 #include "tx.h"
 #include "status.h"
 #include "armlink.h"
+#include "fcal.h"
 
 /* Read by tools/sharc/test_dsp_boot.py through the build's symbol dump:
    keep their names. */
@@ -292,6 +294,8 @@ static void command(int w)
     bt_gain = (float)(w & 0xFFFF) * (1.0f / 256.0f);
   else if (top == 0x77)
     audio_out = w & 3;          /* ours: speaker, Bluetooth, both */
+  else if (top == 0x72)
+    fcal_command(w);            /* ours: the calibration's IQ (fcal.c) */
   else if (top == 0x73)
     link_rate_word = w;         /* ours: the rates of the modes on the ARM (armlink.h) */
   else if (top == 0x7C) {       /* stream the microphone to the ARM */
@@ -359,6 +363,7 @@ int play_echo;
 int play_audio = 1;             /* the ARM's sound in the digital modes */
 /* the modes on the ARM (armlink.h): their words */
 int link_rate_word = 0x73020602, link_play_word, link_out;
+static int fcal_out;            /* fcal.c's word, when link_out has none */
 
 /* where SPORT5B writes less where SPORT4A does, words */
 int play_skew(void)
@@ -460,7 +465,9 @@ int main(void)
     mic_at = (rd - 8) & (NBUF_M - 1);   /* as buf_sc */
     play_take(rd);
     t = link_out;               /* a mode on the ARM: its sample */
-    link_out = 0;
+    if (!t)
+      t = fcal_out;             /* or the calibration's IQ */
+    link_out = fcal_out = 0;
     buf_t[wr] = play_echo ? play_dbg[3] : probe ? probe_word() : t;
     buf_t[wr + 1] = scope_frame(buf_sc[(rd - 8) & (NBUF - 1)],
                                 buf_sc[(rd - 7) & (NBUF - 1)]);
@@ -478,6 +485,8 @@ int main(void)
     }
     a = transmitting && setup.mode >= RX_DSTAR ? 0.0f : clamp(rx->frame(&f));
     a = play_out(a, setup.mode);
+    if (!transmitting)
+      fcal_out = fcal_frame(&f);
     t = cycles() - t;
     if (t > frame_max)
       frame_max = t;

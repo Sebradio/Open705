@@ -30,6 +30,7 @@
 #include "radio.h"
 #include "bt.h"
 #include "gps.h"
+#include "refcal.h"
 #include "radio_ui.h"
 #include "remote.h"
 #include "remote_task.h"
@@ -291,6 +292,9 @@ static void dsp_task(void *arg)
 
         settings_get(&s);
         gps_set_on(!s.gps_off);
+        if (s.ref_trim)                 /* the reference's calibrated trim, before */
+            radio_ref_trim(s.ref_trim - 1);  /* radio_init() starts its PWM with it */
+
     }
     if (dsp_start(fpga, prog) == DSP_OK) {
         struct settings s;
@@ -372,6 +376,7 @@ int main(void)
     xTaskCreate(power_task, "power", 512, 0, 3, 0);
     xTaskCreate(dsp_task, "dsp", 1024, 0, 1, 0);
     voc_start();                        /* the vocoders' task (voc_cmd.c) */
+    refcal_init();                      /* the reference's calibration (refcal.c) */
     remote_task_extend(ui_commands, ui_n_commands, card_ready);
     remote_task_poll(card_poll);
     remote_task_start(APP_NAME, info);

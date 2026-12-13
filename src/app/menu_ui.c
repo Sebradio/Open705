@@ -9,6 +9,8 @@
 #include "call_ui.h"
 #include "dials.h"
 #include "gps_ui.h"
+#include "radio.h"
+#include "refcal_ui.h"
 #include "keys.h"
 #include "menu_ui.h"
 #include "popup.h"
@@ -246,14 +248,16 @@ static const struct tile_def menu_tiles[2][10] = {
       { "SET", I_SET, A_SET } },
 };
 
-/* stock's SET groups, in its order; of their settings only Time Set's UTC
- * offset is here yet (P_TIME) */
+/* stock's SET groups, in its order; of their settings only Function's
+ * REF Adjust (P_FUNC, P_REF) and Time Set's UTC offset (P_TIME) are here
+ * yet */
 static const char *const set_groups[] = {
     "Tone Control/TBW", "Function", "My Station", "DV Set", "DV Repeater Monitor Set", "QSO/RX Log",
     "Connectors", "Display", "Time Set", "Bluetooth Set", "WLAN Set", "SD Card", "Others",
 };
 #define N_SET ((int)(sizeof set_groups / sizeof set_groups[0]))
 
+#define SET_FUNC 1                      /* "Function": its page (P_FUNC) */
 #define SET_TIME 8                      /* "Time Set": its page (P_TIME) */
 
 /* the QUICK MENU's items */
@@ -261,7 +265,9 @@ enum { Q_HISTORY, Q_CALL, Q_N };
 
 /* ------------------------------------------------------------ the pages */
 
-enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME };
+enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME, P_FUNC, P_REF };
+/* the pages that are lists */
+#define IS_LIST(p) ((p) == P_SET || (p) == P_QUICK || (p) == P_TIME || (p) == P_FUNC)
 #define ROWS 4
 
 static struct {
@@ -333,7 +339,7 @@ static void on_page_no(lv_event_t *e)
 static void on_return(lv_event_t *e)
 {
     (void)e;
-    if (pg.at == P_TIME)
+    if (pg.at == P_TIME || pg.at == P_FUNC)
         want(P_SET);
     else if (pg.at == P_SET)
         want(P_MENU1);
@@ -384,6 +390,18 @@ static void build_gps(void)
 {
     pg.root = frame(0, "GPS");
     gps_ui_build(pg.root, BAR_H, gps_exit);
+}
+
+/* the REF ADJUST page's return: back to FUNCTION */
+static void ref_exit(void)
+{
+    want(P_FUNC);
+}
+
+static void build_ref(void)
+{
+    pg.root = frame(0, "REF ADJUST");
+    refcal_ui_build(pg.root, BAR_H, ref_exit);
 }
 
 static void build_menu(int second)
@@ -446,10 +464,14 @@ static void list_open(int i)
         pg.edit = !pg.edit;
         return;
     }
+    if (pg.at == P_FUNC) {              /* REF Adjust */
+        want(P_REF);
+        return;
+    }
     if (pg.at == P_SET) {
-        if (i == SET_TIME) {
+        if (i == SET_TIME || i == SET_FUNC) {
             pg.sel = pg.top = 0;
-            want(P_TIME);
+            want(i == SET_TIME ? P_TIME : P_FUNC);
             return;
         }
         lv_snprintf(t, sizeof t, "%s: not yet", set_groups[i]);
@@ -494,8 +516,9 @@ static void build_list(enum page p)
     lv_obj_t *k;
 
     pg.list_x = x;
-    pg.root = frame(x, p == P_QUICK ? "QUICK MENU" : p == P_TIME ? "TIME SET" : "SET");
-    pg.n = p == P_QUICK ? (pg.dv ? Q_N : 0) : p == P_TIME ? 1 : N_SET;
+    pg.root = frame(x, p == P_QUICK ? "QUICK MENU" : p == P_TIME ? "TIME SET"
+                       : p == P_FUNC ? "FUNCTION" : "SET");
+    pg.n = p == P_QUICK ? (pg.dv ? Q_N : 0) : p == P_TIME || p == P_FUNC ? 1 : N_SET;
     for (int r = 0; r < ROWS; r++) {
         lv_obj_t *b = ui_box(pg.root, 0, BAR_H + r * rh, w, rh);
 
@@ -563,6 +586,10 @@ static void list_update(void)
                 name = "UTC Offset";
                 offset_text(t, sizeof t, utc_offset());
                 value = t;
+            } else if (pg.at == P_FUNC) {
+                name = "REF Adjust";    /* the reference's trim */
+                lv_snprintf(t, sizeof t, "%03X", radio_ref);
+                value = t;
             } else if (pg.at == P_SET) {
                 name = set_groups[i];
             } else {
@@ -623,6 +650,8 @@ int menu_ui_input(const struct input_event *e)
                 want(counts > 0 ? P_MENU2 : P_MENU1);
             else if (pg.at == P_TIME && pg.edit)
                 offset_move(counts / 4);
+            else if (pg.at == P_REF)
+                refcal_ui_dial(counts / 4);
             else if (pg.at != P_GPS)
                 list_move(counts / 4);
         }
@@ -639,8 +668,10 @@ int menu_ui_input(const struct input_event *e)
     case KEY_EXIT:
         if (pg.at == P_TIME && pg.edit)
             pg.edit = 0;
-        else if (pg.at == P_TIME)
+        else if (pg.at == P_TIME || pg.at == P_FUNC)
             want(P_SET);
+        else if (pg.at == P_REF)
+            want(P_FUNC);
         else if (pg.at == P_GPS)
             want(P_MENU2);
         else if (pg.at == P_SET)
@@ -658,7 +689,7 @@ int menu_ui_input(const struct input_event *e)
         menu_ui_quick();
         return 1;
     case KEY_MULTI_PUSH:                /* MULTI pushed: the choice opens, as a second touch */
-        if ((pg.at == P_SET || pg.at == P_QUICK || pg.at == P_TIME) && pg.sel < pg.n)
+        if (IS_LIST(pg.at) && pg.sel < pg.n)
             list_open(pg.sel);
         return 1;
     default:
@@ -678,6 +709,8 @@ void menu_ui_update(int dv)
             lv_obj_delete(pg.root);
         if (pg.at == P_GPS)
             gps_ui_closed();
+        if (pg.at == P_REF)
+            refcal_ui_closed();
         pg.root = 0;
         pg.at = P_NONE;
         pg.edit = 0;
@@ -689,14 +722,18 @@ void menu_ui_update(int dv)
                 build_menu(pg.at == P_MENU2);
             else if (pg.at == P_GPS)
                 build_gps();
+            else if (pg.at == P_REF)
+                build_ref();
             else
                 build_list(pg.at);
         }
         pg.close = 0;
         pg.want = P_NONE;
     }
-    if (pg.at == P_SET || pg.at == P_QUICK || pg.at == P_TIME)
+    if (IS_LIST(pg.at))
         list_update();
     if (pg.at == P_GPS)
         gps_ui_update();
+    if (pg.at == P_REF)
+        refcal_ui_update();
 }
