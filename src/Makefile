@@ -7,7 +7,9 @@
 #   make clean
 # Copy BOOT.BIN and APP.BIN to \IC-705 on the card once (the hook, ../hook,
 # loads BOOT.BIN); after that tools/ic705_update.py sends them over USB.
-# FreeRTOS and LVGL are fetched into third_party/ at fixed tags.
+# FreeRTOS and LVGL are fetched into third_party/ at fixed tags, TI's
+# SimpleLink Wi-Fi host driver (BSD-3) from Zephyr's hal_ti at a fixed
+# commit.
 
 CROSS   ?= arm-none-eabi-
 CC      := $(CROSS)gcc
@@ -21,9 +23,21 @@ PORT         := $(FREERTOS)/portable/GCC/ARM_CA9
 LVGL_TAG     := v9.2.2
 LVGL         := third_party/lvgl
 
+SIMPLELINK_SHA := ea2fbe6f88d702191df43b2f42f3a6b674bdcb17
+SIMPLELINK     := third_party/simplelink
+SL_SRC         := $(SIMPLELINK)/ti/drivers/net/wifi/source
+
 fetch = git -c advice.detachedHead=false clone -q --depth 1 --branch $(1) $(2) $(3)
 $(if $(wildcard $(FREERTOS)/tasks.c),,$(shell $(call fetch,$(FREERTOS_TAG),https://github.com/FreeRTOS/FreeRTOS-Kernel.git,$(FREERTOS)) >&2))
 $(if $(wildcard $(LVGL)/lvgl.h),,$(shell $(call fetch,$(LVGL_TAG),https://github.com/lvgl/lvgl.git,$(LVGL)) >&2))
+# only the driver's folder; TI's porting/ goes: ours is wifi/port
+fetch_sl = rm -rf $(SIMPLELINK) $(SIMPLELINK).tmp && \
+    git clone -q --filter=blob:none --no-checkout https://github.com/zephyrproject-rtos/hal_ti.git $(SIMPLELINK).tmp && \
+    git -C $(SIMPLELINK).tmp sparse-checkout set simplelink/source/ti/drivers/net/wifi && \
+    git -C $(SIMPLELINK).tmp -c advice.detachedHead=false checkout -q $(SIMPLELINK_SHA) && \
+    mkdir -p $(SIMPLELINK) && cp -r $(SIMPLELINK).tmp/simplelink/source/ti $(SIMPLELINK)/ && \
+    rm -rf $(SIMPLELINK)/ti/drivers/net/wifi/porting $(SIMPLELINK).tmp
+$(if $(wildcard $(SL_SRC)/driver.c),,$(shell $(fetch_sl) >&2))
 
 # -mno-unaligned-access: with the MMU off every access is strongly ordered
 # and an unaligned one faults, so GCC must not merge byte loads
@@ -33,7 +47,7 @@ CFLAGS := -mcpu=cortex-a9 -marm -O2 -ffreestanding -nostdlib \
           -Wall -Wextra -Wno-unused-parameter -MMD -MP \
           -Iinclude -Ilib -Idrivers -Ifs -Iremote \
           -Irtos -I$(FREERTOS)/include -I$(PORT) \
-          -Igui -Iui -I$(LVGL) -DLV_CONF_INCLUDE_SIMPLE
+          -Igui -Iui -I$(LVGL) -DLV_CONF_INCLUDE_SIMPLE -Iwifi
 LDLIBS := -Wl,--gc-sections -lgcc
 
 LIB     := lib/lib.c lib/draw.c lib/log.c lib/mmu.c lib/json.c lib/mmu_off.S
@@ -66,7 +80,11 @@ MODES      := modes/m17.c modes/m17_core.c modes/m17_demod.c modes/fsk4.c modes/
               modes/p25.c modes/p25_demod.c modes/p25_frame.c modes/p25_fec.c modes/p25_tsbk.c \
               modes/ysf.c modes/ysf_core.c modes/nxdn.c modes/nxdn_core.c \
               modes/dstar.c modes/dstar_core.c modes/dstar_demod.c
-APP_SRC    := app/main.c app/radio_ui.c app/ui_cmd.c app/dsp_files.c app/ids.c app/call_log.c app/call_ui.c app/menu_ui.c app/gps_ui.c app/refcal.c app/refcal_ui.c app/voc_cmd.c $(VOCODER) $(MODES) $(GUI) $(RTOS) $(COMMON)
+# Wi-Fi: the module's port and task, and TI's host driver
+WIFI       := wifi/nwp.c wifi/wifi.c \
+              $(addprefix $(SL_SRC)/,device.c driver.c flowcont.c fs.c netapp.c netcfg.c netutil.c nonos.c \
+                                     sl_socket.c wlan.c)
+APP_SRC    := app/main.c app/radio_ui.c app/ui_cmd.c app/dsp_files.c app/ids.c app/call_log.c app/call_ui.c app/menu_ui.c app/gps_ui.c app/refcal.c app/refcal_ui.c app/wifi_ui.c app/voc_cmd.c $(WIFI) $(VOCODER) $(MODES) $(GUI) $(RTOS) $(COMMON)
 
 objs = $(patsubst %,$(OUT)/obj/%.o,$(basename $(1)))
 
@@ -87,6 +105,8 @@ $(eval $(call image,app/APP.BIN,$(call objs,$(APP_SRC)),rtos/app.ld,0x20100000))
 
 # others' code as it is, without our warnings
 $(OUT)/obj/third_party/%.o: CFLAGS += -w
+# the host driver's headers, with our porting/user.h before TI's tree
+$(call objs,$(WIFI)): CFLAGS += -Iwifi/port -I$(SIMPLELINK)
 # the port saves the VFP registers of tasks that ask for it
 $(OUT)/obj/$(PORT)/port.o: CFLAGS += -mfloat-abi=softfp -mfpu=vfpv3-d16
 # The VFP for the vocoders: the soft-float calling convention, as the rest

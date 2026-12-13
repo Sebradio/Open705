@@ -51,6 +51,7 @@
 #include "task.h"
 #include "dials.h"
 #include "dsp.h"
+#include "errors.h"
 #include "freq.h"
 #include "func_popup.h"
 #include "gps.h"
@@ -67,12 +68,15 @@
 #include "popup.h"
 #include "radio.h"
 #include "radio_ui.h"
+#include "remote.h"
 #include "settings.h"
 #include "scope.h"
 #include "scope_rx.h"
 #include "smeter.h"
 #include "status_bar.h"
 #include "theme.h"
+#include "usb.h"
+#include "wifi.h"
 
 #define FM_LO   76000000
 #define FM_HI   108000000
@@ -953,6 +957,29 @@ static int local_minutes(void)
     return ((m + s.utc_offset_q * 15) % 1440 + 1440) % 1440;
 }
 
+/* the status bar's four icons (status_bar.h) */
+static void icon_states(struct ui_status *st)
+{
+    static struct wifi_status w;        /* static: it holds the scan list */
+    enum usb_state u = usb_state();
+
+    st->gps = !gps.on ? UI_GPS_OFF : gps.fix ? UI_GPS_FIX : UI_GPS_NO_FIX;
+    wifi_status(&w);
+    switch (w.state) {
+    case WIFI_OFF:       st->wifi = UI_WIFI_OFF; break;
+    case WIFI_CONNECTED: st->wifi = UI_WIFI_CONNECTED; break;
+    case WIFI_FAILED:    st->wifi = UI_WIFI_FAILED; break;
+    default:             st->wifi = UI_WIFI_JOINING; break;
+    }
+    st->wifi_bars = w.rssi >= -60 ? 3 : w.rssi >= -75 ? 2 : 1;
+    st->usb = u == USB_NO_CABLE ? UI_USB_NONE :
+              u >= USB_CONFIGURED ? UI_USB_CONNECTED : UI_USB_ATTACHING;
+    if (ic705_dir)
+        st->sd = remote_busy() ? UI_SD_BUSY : UI_SD_OK;
+    else
+        st->sd = card_result > 0 || card_result == E_NOCARD ? UI_SD_NONE : UI_SD_ERROR;
+}
+
 static void get(int bind, struct ui_value *v)
 {
     static char text[32];               /* shown (copied) before the next call */
@@ -972,8 +999,9 @@ static void get(int bind, struct ui_value *v)
                     radio.nr && radio_func_ok(RADIO_FUNC_NR, radio.mode),
                     hf && radio.preamp == RADIO_ATT, radio.rx, false },
             .volts_x10 = radio_vd_mv < 0 ? -1 : (radio_vd_mv + 50) / 100,
-            .minutes = local_minutes(), .gps = gps.fix,
+            .minutes = local_minutes(),
         };
+        icon_states(&status);
         v->ptr = &status;
         break;
     }

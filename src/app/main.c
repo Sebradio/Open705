@@ -47,6 +47,7 @@
 #include "sublink.h"
 #include "usb.h"
 #include "watchdog.h"
+#include "wifi.h"
 
 #define APP_NAME "IC-705 LVGL 0.2 (FreeRTOS " tskKERNEL_VERSION_NUMBER ", LVGL 9.2.2)"
 
@@ -244,10 +245,13 @@ void app_switch_off(void)
 {
     gps_off_wait(6000);                 /* the GNSS receiver stopped and saved, as stock */
     bt_off_wait(2500);                  /* the BT module told and off first, as stock */
+    wifi_off_wait(3000);                /* the Wi-Fi module stopped (sl_Stop), as stock */
     vTaskSuspendAll();                  /* nobody else draws or touches USB now */
     watchdog_stop();                    /* the remote task stops too; POWER may stay held */
-    if (!remote_busy())                 /* not with the card mid-write */
+    if (!remote_busy()) {               /* not with the card mid-write */
         settings_save();
+        wifi_file_poll();               /* a Wi-Fi change not yet on the card */
+    }
     for (int i = 0; i < LCD_W * LCD_H; i++)
         FB[i] = 0;
     usb_stop();
@@ -286,6 +290,7 @@ static void dsp_task(void *arg)
     bt_init();                          /* Bluetooth: its task, at the same time as */
     bt_start();                         /* the DSP's start (it needs nothing of it) */
     gps_init();                         /* the GNSS receiver: the same */
+    wifi_init();                        /* Wi-Fi: as WIFI.TXT says, once the card is read */
     dsp_files_wait(5000, &fpga, &prog);  /* FPGA.BIN, DSPPROG.BIN if on the card */
     {
         struct settings s;              /* the card is read: GPS on or off as left */
@@ -352,6 +357,7 @@ static void card_ready(void)
     dsp_files_load();                   /* first: the dsp task waits for it */
     ui_cmd_started();
     call_log_load();
+    wifi_file_load();
 }
 
 /* the remote task's turn, as the card's owner: ID lookups, the RX HISTORY */
@@ -359,6 +365,7 @@ static void card_poll(void)
 {
     ids_poll();
     call_log_poll();
+    wifi_file_poll();
 }
 
 

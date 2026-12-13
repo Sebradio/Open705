@@ -27,6 +27,7 @@
 #include "voc_cmd.h"
 #include "radio.h"
 #include "refcal.h"
+#include "wifi.h"
 
 #define LAYOUT_FILE "LAYOUT.JSN"
 
@@ -277,12 +278,30 @@ static int cmd_smeter(int argc, char **argv)
     return CMD_OK;
 }
 
+/* "wifi": the Wi-Fi's state; on, off, a scan, a network to join */
+static int cmd_wifi(int argc, char **argv)
+{
+    if (argc == 1 && same_text(argv[0], "on"))
+        wifi_set_on(1);
+    else if (argc == 1 && same_text(argv[0], "off"))
+        wifi_set_on(0);
+    else if (argc == 1 && same_text(argv[0], "scan"))
+        wifi_scan();
+    else if ((argc == 2 || argc == 3) && same_text(argv[0], "join"))
+        wifi_set_network(argv[1], argc == 3 ? argv[2] : "");
+    else if (argc)
+        return CMD_USAGE;
+    wifi_say_status();
+    return CMD_OK;
+}
+
 const struct remote_command ui_commands[] = {
     { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|touch X Y|key NAME|dial NAME N", 1,
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
     { "call", "[show OFF|LINE|CARD]", 0, "the digital voice call now, or the last (drivers/call_rx.c); how it shows", cmd_call },
     { "refcal", "[start|stop|meas]", 0, "the reference's calibration; meas: a carrier near here, measured (refcal.c)", cmd_refcal },
     { "smeter", "", 0, "the S-meter: the DSP's field, stock's S value, dB over S9 (radio.c)", cmd_smeter },
+    { "wifi", "[on|off|scan|join SSID [PASSWORD]]", 0, "Wi-Fi: its state; on or off, a scan, a network to join (wifi/wifi.c)", cmd_wifi },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };
