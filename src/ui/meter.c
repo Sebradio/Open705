@@ -10,7 +10,7 @@
 #define W      UI_METER_WIDTH
 #define H      UI_METER_HEIGHT
 #define BX0    24                       /* the bars' left end (the tag before it) */
-#define BX1    (W - 6)                  /* ... and right end */
+#define BX1(a) (lv_area_get_width(a) - 6)  /* ... and right end (the width is the layout's) */
 #define ROW_H  14                       /* a row of figures */
 #define BAR_H  4
 #define Y_UP   0                        /* the upper scale's figures, its bar under them */
@@ -106,7 +106,7 @@ static int lower_pos(int k, const struct ui_meter *m)
 
 static int bar_x(const lv_area_t *a, int p)
 {
-    return a->x1 + BX0 + (BX1 - BX0) * p / 1000;
+    return a->x1 + BX0 + (BX1(a) - BX0) * p / 1000;
 }
 
 static void draw_scale(lv_layer_t *layer, const lv_area_t *a, int y, const struct scale *s, int pos)

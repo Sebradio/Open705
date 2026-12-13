@@ -37,6 +37,7 @@ struct list {
     struct { char id[16]; lv_obj_t *obj; } ids[MAX_IDS];
     int n_ids;
     int key_action[UI_SOFTKEYS_MAX];    /* the soft keys' taps, -1 none */
+    int key_hold[UI_SOFTKEYS_MAX];      /* ... and holds */
 };
 
 static char text_copy[UI_LAYOUT_MAX_TEXT + 1];
@@ -129,6 +130,7 @@ static const lv_font_t *font(const struct json *j, const lv_font_t *dflt)
     static const struct { const char *name; const lv_font_t *f; } fonts[] = {
         { "semi_12", &ui_font_semi_12 }, { "semi_14", &ui_font_semi_14 },
         { "bold_16", &ui_font_bold_16 }, { "bold_18", &ui_font_bold_18 },
+        { "bold_28", &ui_font_bold_28 }, { "freq_36", &ui_font_freq_36 },  /* freq_36: digits and '.' only */
     };
     const char *s = json_str(j, 0);
 
@@ -204,6 +206,14 @@ static void tap(lv_obj_t *obj, const struct json *n)
 static void on_softkey(int i)
 {
     int action = live->key_action[i];
+
+    if (action >= 0 && app && app->act)
+        app->act(action);
+}
+
+static void on_softkey_hold(int i)
+{
+    int action = live->key_hold[i];
 
     if (action >= 0 && app && app->act)
         app->act(action);
@@ -316,6 +326,10 @@ static void build_softkeys(lv_obj_t *parent, const struct json *n)
         ui_softkeys_set(o, i, name, json_str(json_get(k, "text"), ""), false);
         building->key_action[i] = json_get(k, "tap")
             ? lookup(json_get(k, "tap"), app->actions, app->n_actions, "unknown tap") : -1;
+        building->key_hold[i] = json_get(k, "hold")
+            ? lookup(json_get(k, "hold"), app->actions, app->n_actions, "unknown hold") : -1;
+        if (building->key_hold[i] >= 0)
+            ui_softkeys_hold(o, i, on_softkey_hold);
         if (json_get(k, "bind"))
             bind(o, K_KEY, k, i, name);
     }
@@ -351,6 +365,8 @@ static void build(lv_obj_t *parent, const struct json *n)
         bind(o, K_SMETER, n, 0, 0);
     } else if (same(type, "meter")) {
         o = ui_meter_create(parent, 0, 0);
+        if (json_get(n, "w"))
+            lv_obj_set_width(o, json_int(json_get(n, "w"), UI_METER_WIDTH));
         bind(o, K_METER, n, 0, 0);
     } else if (same(type, "freq")) {
         o = ui_freq_create(parent, 0, 0);
@@ -364,6 +380,15 @@ static void build(lv_obj_t *parent, const struct json *n)
             return;
         }
         o = ui_scope_create(parent, 0);
+        /* it places itself: its top and height, and its top enlarged */
+        ui_scope_set_geometry(o, json_int(json_get(n, "y"), 0),
+                              json_int(json_get(n, "h"), UI_SCOPE_HEIGHT),
+                              json_int(json_get(n, "expd_y"), 0));
+        if (json_get(n, "id") && building->n_ids < MAX_IDS) {
+            lv_strlcpy(building->ids[building->n_ids].id, json_str(json_get(n, "id"), ""), 16);
+            building->ids[building->n_ids++].obj = o;
+        }
+        return;
     } else {
         error(n, "unknown type", type);
         return;
@@ -401,7 +426,7 @@ lv_obj_t *ui_layout_build(const char *text, const struct ui_layout_app *a, char 
     building = live == &lists[0] ? &lists[1] : &lists[0];
     memset(building, 0, sizeof *building);
     for (int i = 0; i < UI_SOFTKEYS_MAX; i++)
-        building->key_action[i] = -1;
+        building->key_action[i] = building->key_hold[i] = -1;
     b.colours = json_get(root, "colors");
     b.styles = json_get(root, "styles");
     b.err = err, b.err_size = err_size, b.failed = 0, b.scopes = 0;

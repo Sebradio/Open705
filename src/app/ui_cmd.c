@@ -98,17 +98,21 @@ static int same_name(const char *typed, const char *name)
     return !*typed && !*name;
 }
 
-/* "ui touch X Y", "ui key NAME", "ui dial NAME STEPS": 1 if it was one */
+/* "ui touch X Y [MS]" (MS: held that long), "ui key NAME", "ui dial NAME
+ * STEPS": 1 if it was one */
 static int cmd_inject(int argc, char **argv)
 {
     int ok1, ok2;
 
-    if (same_text(argv[0], "touch") && argc == 3) {
+    if (same_text(argv[0], "touch") && (argc == 3 || argc == 4)) {
         uint32_t x = parse_number(argv[1], 10, &ok1), y = parse_number(argv[2], 10, &ok2);
+        uint32_t ms = argc == 4 ? parse_number(argv[3], 10, &ok1) : 0;
 
-        if (!ok1 || !ok2 || x >= LCD_W || y >= LCD_H)
+        if (!ok1 || !ok2 || x >= LCD_W || y >= LCD_H || ms > 5000)
             return 0;
         inject_put(INPUT_TOUCH, TOUCH_DOWN, 0, x, y);
+        if (ms)
+            vTaskDelay(pdMS_TO_TICKS(ms));
         inject_put(INPUT_TOUCH, TOUCH_UP, 0, x, y);
         return 1;
     }
@@ -296,7 +300,7 @@ static int cmd_wifi(int argc, char **argv)
 }
 
 const struct remote_command ui_commands[] = {
-    { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|touch X Y|key NAME|dial NAME N", 1,
+    { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|touch X Y [MS]|key NAME|dial NAME N", 1,
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
     { "call", "[show OFF|LINE|CARD]", 0, "the digital voice call now, or the last (drivers/call_rx.c); how it shows", cmd_call },
     { "refcal", "[start|stop|meas]", 0, "the reference's calibration; meas: a carrier near here, measured (refcal.c)", cmd_refcal },

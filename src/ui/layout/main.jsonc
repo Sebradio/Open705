@@ -1,21 +1,24 @@
-// The main screen, in the stock IC-705's arrangement (design B). Built
-// into APP.BIN as the default; a copy at \IC-705\LAYOUT.JSN on the card
-// replaces it at start-up, and "ui reload" on the console reads that file
-// again. See README.md.
+// The main screen, in the stock IC-705's arrangement. Built into APP.BIN
+// as the default; a copy at \IC-705\LAYOUT.JSN on the card replaces it at
+// start-up, and "ui reload" on the console reads that file again. See
+// README.md.
 //
-//     0  status bar
-//    26  mode and filter keys | frequency
-//    56  bar meter: S (Po while transmitting), and a scale a touch changes
-//    97  while transmitting, the meters in figures: Po SWR ID Vd ALC
-//   117  scope: spectrum, band plan, waterfall
+//     0  status bar: supply, GPS Wi-Fi BT, USB SD, clock
+//    25  mode and filter keys, the functions that are on (P.AMP1 NB ...)
+//    41  frequency (60 px digits), VFO and tuning step on the right
+//   108  bar meter: S (Po while transmitting) over a scale a touch changes;
+//        while transmitting, the meters in figures beside it
+//   150  scope: spectrum, waterfall (enlarged, EXPD: from 86, over the
+//        frequency and the meter, which then show on one line)
 //   234  soft keys
 {
     "colors": {
-        "rule": "edge",
         "key_text": "amber",
     },
 
     "styles": {
+        "tag": { "font": "semi_14", "color": "fg" },
+        "side": { "font": "semi_14", "color": "dim" },
         "key": { "font": "semi_14", "color": "key_text" },
         "value": { "font": "bold_16", "color": "fg" },
     },
@@ -23,46 +26,71 @@
     "main": [
         { "type": "status_bar", "bind": "status" },
 
-        // the mode (a touch: the mode popup) and the filter (the filter popup)
-        { "type": "chip", "font": "bold_18", "radius": 5, "x": 3, "y": 26, "w": 62, "h": 26,
+        // the mode (a touch: the mode popup) and the filter (the filter
+        // popup), as large as stock's keys: they are touched often
+        { "type": "chip", "font": "bold_18", "radius": 5, "x": 3, "y": 24, "w": 80, "h": 28,
           "look": "cyan", "bind": "key_mode", "tap": "mode" },
-        { "type": "chip", "font": "semi_14", "radius": 5, "x": 69, "y": 26, "w": 94, "h": 26,
+        { "type": "chip", "font": "semi_14", "radius": 5, "x": 88, "y": 24, "w": 96, "h": 28,
           "look": "outline", "bind": "filter", "tap": "filter" },
 
-        { "type": "meter", "x": 3, "y": 56, "bind": "meter" },
-
-        // 60 px digits, as on the stock screen; the bar under them shows
-        // the tuning step
-        { "type": "freq", "id": "freq", "align": "top_right", "x": -2, "y": 24, "bind": "freq" },
+        // the functions that are on, each in its own place, as stock
+        { "type": "label", "style": "tag", "x": 192, "y": 29, "bind": "tag_pamp" },
+        { "type": "label", "style": "tag", "x": 248, "y": 29, "bind": "tag_nb" },
+        { "type": "label", "style": "tag", "x": 276, "y": 29, "bind": "tag_nr" },
+        { "type": "label", "style": "tag", "x": 304, "y": 29, "bind": "tag_att" },
+        { "type": "label", "style": "tag", "x": 338, "y": 29, "bind": "tag_agc" },
+        { "type": "label", "style": "tag", "x": 386, "y": 29, "bind": "tag_split" },
         { "type": "label", "font": "semi_14", "color": "amber", "align": "top_right",
-          "x": -6, "y": 80, "bind": "rit" },
+          "x": -6, "y": 29, "bind": "rit" },
 
-        // while transmitting: the meters in figures
-        { "type": "panel", "x": 0, "y": 97, "w": 480, "h": 20, "bg": "none", "bind": "tx_row",
+        // the scope at its normal size: the frequency and the meter
+        { "type": "panel", "x": 0, "y": 41, "w": 480, "h": 108, "bg": "none", "bind": "scope_normal",
           "children": [
-            { "type": "panel", "x": 3, "y": 0, "w": 474, "h": 1, "bg": "rule" },
-            { "type": "label", "style": "key",   "x": 6,   "y": 2, "text": "Po" },
-            { "type": "label", "style": "value", "x": 30,  "y": 1, "bind": "m_po" },
-            { "type": "label", "style": "key",   "x": 102, "y": 2, "text": "SWR" },
-            { "type": "label", "style": "value", "x": 142, "y": 1, "bind": "m_swr" },
-            { "type": "label", "style": "key",   "x": 198, "y": 2, "text": "ID" },
-            { "type": "label", "style": "value", "x": 220, "y": 1, "bind": "m_id" },
-            { "type": "label", "style": "key",   "x": 294, "y": 2, "text": "Vd" },
-            { "type": "label", "style": "value", "x": 320, "y": 1, "bind": "m_vd" },
-            { "type": "label", "style": "key",   "x": 390, "y": 2, "text": "ALC" },
-            { "type": "label", "style": "value", "x": 426, "y": 1, "bind": "m_alc" },
+            { "type": "label", "style": "side", "x": 6, "y": 22, "bind": "band" },
+            // 60 px digits, as on the stock screen; the bar under them
+            // shows the tuning step
+            { "type": "freq", "id": "freq", "align": "top_right", "x": -82, "y": 0, "bind": "freq" },
+            { "type": "label", "font": "bold_16", "color": "fg", "align": "top_right",
+              "x": -6, "y": 16, "bind": "vfo" },
+            { "type": "label", "style": "side", "align": "top_right", "x": -6, "y": 38, "bind": "step" },
+
+            { "type": "meter", "x": 3, "y": 67, "w": 300, "bind": "meter" },
+
+            // while transmitting: the meters in figures, beside the meter
+            { "type": "panel", "x": 312, "y": 66, "w": 168, "h": 42, "bg": "none", "bind": "tx_row",
+              "children": [
+                { "type": "label", "style": "key",   "x": 0,   "y": 1,  "text": "Po" },
+                { "type": "label", "style": "value", "x": 24,  "y": 0,  "bind": "m_po" },
+                { "type": "label", "style": "key",   "x": 96,  "y": 1,  "text": "SWR" },
+                { "type": "label", "style": "value", "x": 134, "y": 0,  "bind": "m_swr" },
+                { "type": "label", "style": "key",   "x": 0,   "y": 21, "text": "ID" },
+                { "type": "label", "style": "value", "x": 24,  "y": 20, "bind": "m_id" },
+                { "type": "label", "style": "key",   "x": 96,  "y": 21, "text": "ALC" },
+                { "type": "label", "style": "value", "x": 134, "y": 20, "bind": "m_alc" },
+              ] },
           ] },
 
-        { "type": "scope", "id": "scope", "y": 117 },
+        // the scope enlarged: the signal and the frequency on one line
+        { "type": "panel", "x": 0, "y": 52, "w": 480, "h": 34, "bg": "none", "bind": "scope_expd",
+          "children": [
+            { "type": "label", "font": "bold_18", "color": "green", "x": 6, "y": 7, "bind": "s_text" },
+            { "type": "label", "font": "freq_36", "color": "fg", "x": 150, "y": -6, "bind": "freq_text" },
+            { "type": "label", "font": "bold_16", "color": "fg", "align": "top_right",
+              "x": -6, "y": 2, "bind": "vfo" },
+            { "type": "label", "style": "side", "align": "top_right", "x": -6, "y": 18, "bind": "step" },
+          ] },
+
+        { "type": "scope", "id": "scope", "y": 150, "h": 84, "expd_y": 86 },
 
         { "type": "softkeys", "y": 234, "keys": [
             { "name": "MODE",    "bind": "key_mode",   "tap": "mode" },
             { "name": "FILTER",  "bind": "key_filter", "tap": "filter" },
             { "name": "AGC",     "bind": "key_agc",    "tap": "agc" },
             { "name": "SPAN",    "bind": "key_span",   "tap": "span" },
-            // the scope's window: on the station, or fixed (stock CENT/FIX);
-            // the VFO key's place until there is a second VFO
-            { "name": "CENT/FIX", "bind": "key_scope", "tap": "scope_mode" },
+            // stock's EXPD/SET: a touch enlarges the scope or not; held,
+            // both pictures -> the spectrum -> the waterfall
+            // (CENTER / FIX: the chip in the scope's header)
+            { "name": "EXPD/SET", "bind": "key_scope_view", "tap": "scope_expd", "hold": "scope_view" },
         ] },
     ],
 }

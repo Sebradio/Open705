@@ -1,22 +1,24 @@
-/* The status bar: a row of chips on the left; on the right four state icons
- * (GPS, Wi-Fi, USB, SD card), the supply voltage and the clock (local time, no
- * label: as on the stock screen). The chips are laid out again (left to right,
- * each as wide as its text) whenever a tag's text changes. The icons are
- * shapes drawn when the object is drawn; a state change only invalidates it. */
-#include "chip.h"
+/* The status bar: the supply voltage on the left; the GPS, Wi-Fi and
+ * Bluetooth icons in the middle and the USB and SD card ones before the
+ * clock (local time, no label) on the right, as the stock screen places
+ * its icons. The icons are shapes drawn when their object is drawn; a
+ * state change only invalidates it. */
 #include "status_bar.h"
 #include "theme.h"
 
-#define GAP 3
+enum icon { I_GPS, I_WIFI, I_BT, I_USB, I_SD, I_COUNT };
 
-struct bar {
-    lv_obj_t *vfo, *tag[UI_TAG_COUNT];
-    lv_obj_t *icon[4], *volts, *clock;
-    struct ui_status shown;
-    bool first;
+/* each icon's box: x on the bar, width (all 18 high, from y 2) */
+static const struct { int x, w; } boxes[I_COUNT] = {
+    [I_GPS] = { 202, 16 }, [I_WIFI] = { 222, 18 }, [I_BT] = { 244, 10 },
+    [I_USB] = { 380, 12 }, [I_SD] = { 396, 12 },
 };
 
-enum icon { I_GPS, I_WIFI, I_USB, I_SD };
+struct bar {
+    lv_obj_t *icon[I_COUNT], *volts, *clock;
+    struct ui_status shown;             /* what the icons draw from */
+    bool first;
+};
 
 /* ---------------------------------------------------------- the icons */
 
@@ -26,14 +28,15 @@ static lv_layer_t *ilayer;
 static int ix, iy;
 static lv_color_t icol;
 
-static void ln(int x1, int y1, int x2, int y2)
+/* a line @w wide; @round: round ends, else square (a rotated box) */
+static void ln(int x1, int y1, int x2, int y2, int w, int round)
 {
     lv_draw_line_dsc_t d;
 
     lv_draw_line_dsc_init(&d);
     d.color = icol;
-    d.width = 2;
-    d.round_start = d.round_end = 1;
+    d.width = w;
+    d.round_start = d.round_end = round;
     d.p1.x = ix + x1;
     d.p1.y = iy + y1;
     d.p2.x = ix + x2;
@@ -68,20 +71,33 @@ static void arc(int cx, int cy, int r, int a0, int a1)
     lv_draw_arc(ilayer, &d);
 }
 
-/* Each icon fits a 12 x 18 box (Wi-Fi: 18 x 18) */
+static void triangle(int x0, int y0, int x1, int y1, int x2, int y2)
+{
+    lv_draw_triangle_dsc_t d;
+
+    lv_draw_triangle_dsc_init(&d);
+    d.bg_color = icol;
+    d.p[0].x = ix + x0, d.p[0].y = iy + y0;
+    d.p[1].x = ix + x1, d.p[1].y = iy + y1;
+    d.p[2].x = ix + x2, d.p[2].y = iy + y2;
+    lv_draw_triangle(ilayer, &d);
+}
+
 static void draw(enum icon which, const struct ui_status *s)
 {
     static const uint32_t gps_c[] = { UI_FAINT, UI_AMBER, UI_GREEN };
     static const uint32_t wifi_c[] = { UI_FAINT, UI_AMBER, UI_GREEN, UI_RED };
+    static const uint32_t bt_c[] = { UI_FAINT, UI_AMBER, UI_GREEN };
     static const uint32_t usb_c[] = { UI_FAINT, UI_AMBER, UI_GREEN };
     static const uint32_t sd_c[] = { UI_FAINT, UI_GREEN, UI_AMBER, UI_RED };
 
     switch (which) {
-    case I_GPS:                         /* a map pin */
+    case I_GPS:                         /* stock's satellite: two panels, the body, the dish */
         icol = ui_c(gps_c[s->gps]);
-        arc(6, 7, 4, 0, 360);
-        ln(2, 9, 6, 15);
-        ln(10, 9, 6, 15);
+        ln(2, 3, 5, 6, 4, 0);
+        ln(7, 11, 10, 8, 4, 0);
+        ln(12, 13, 15, 16, 4, 0);
+        triangle(1, 13, 5, 17, 6, 11);
         break;
     case I_WIFI: {                      /* a dot and three arcs; the missing bars faint */
         int lit = s->wifi == UI_WIFI_CONNECTED ? s->wifi_bars : 3;
@@ -95,25 +111,35 @@ static void draw(enum icon which, const struct ui_status *s)
         }
         break;
     }
+    case I_BT:                          /* the Bluetooth rune */
+        icol = ui_c(bt_c[s->bt]);
+        ln(2, 6, 8, 12, 2, 1);
+        ln(8, 12, 5, 15, 2, 1);
+        ln(5, 15, 5, 3, 2, 1);
+        ln(5, 3, 8, 6, 2, 1);
+        ln(8, 6, 2, 12, 2, 1);
+        break;
     case I_USB:                         /* the USB trident */
         icol = ui_c(usb_c[s->usb]);
-        ln(6, 2, 6, 16);
-        ln(6, 2, 3, 5);
-        ln(6, 2, 9, 5);
-        ln(6, 13, 2, 10);
-        ln(2, 10, 2, 8);
-        ln(6, 11, 10, 8);
+        ln(6, 2, 6, 16, 2, 1);
+        ln(6, 2, 3, 5, 2, 1);
+        ln(6, 2, 9, 5, 2, 1);
+        ln(6, 13, 2, 10, 2, 1);
+        ln(2, 10, 2, 8, 2, 1);
+        ln(6, 11, 10, 8, 2, 1);
         dot(9, 6, 3, 3);
         break;
     case I_SD:                          /* a card with a clipped corner and contacts */
         icol = ui_c(sd_c[s->sd]);
-        ln(1, 16, 11, 16);
-        ln(11, 16, 11, 2);
-        ln(11, 2, 5, 2);
-        ln(5, 2, 1, 6);
-        ln(1, 6, 1, 16);
-        ln(5, 6, 5, 8);
-        ln(8, 6, 8, 8);
+        ln(1, 16, 11, 16, 2, 1);
+        ln(11, 16, 11, 2, 2, 1);
+        ln(11, 2, 5, 2, 2, 1);
+        ln(5, 2, 1, 6, 2, 1);
+        ln(1, 6, 1, 16, 2, 1);
+        ln(5, 6, 5, 8, 2, 1);
+        ln(8, 6, 8, 8, 2, 1);
+        break;
+    default:
         break;
     }
 }
@@ -145,69 +171,23 @@ lv_obj_t *ui_status_bar_create(lv_obj_t *parent)
 
     lv_obj_set_user_data(o, b);
     lv_obj_add_event_cb(o, on_delete, LV_EVENT_DELETE, b);
-    b->vfo = ui_chip_create(o, &ui_font_semi_12, 4, 2, 0, 18, "VFO A");
-    ui_chip_set_look(b->vfo, UI_CHIP_CYAN);
-    for (int i = 0; i < UI_TAG_COUNT; i++)
-        b->tag[i] = ui_chip_create(o, &ui_font_semi_12, 0, 2, 0, 18, "");
-    b->clock = ui_text(o, &ui_font_semi_14, UI_FG, "--:--");
-    lv_obj_align(b->clock, LV_ALIGN_TOP_RIGHT, -4, 2);
     b->volts = ui_text(o, &ui_font_semi_14, UI_GREEN, "--.-V");
-    lv_obj_align(b->volts, LV_ALIGN_TOP_RIGHT, -52, 2);
-    /* right to left: SD, USB, Wi-Fi, GPS, ending left of the voltage */
-    for (int i = 3, right = -93; i >= 0; i--) {
-        int w = i == I_WIFI ? 18 : 12;
-
-        b->icon[i] = ui_box(o, 0, 0, w, 18);
-        lv_obj_align(b->icon[i], LV_ALIGN_TOP_RIGHT, right, 2);
-        lv_obj_add_event_cb(b->icon[i], on_icon_draw, LV_EVENT_DRAW_MAIN_END,
-                            (void *)(intptr_t)i);
-        right -= w + 3;
+    lv_obj_set_pos(b->volts, 6, 2);
+    b->clock = ui_text(o, &ui_font_bold_16, UI_FG, "--:--");
+    lv_obj_align(b->clock, LV_ALIGN_TOP_RIGHT, -6, 1);
+    for (int i = 0; i < I_COUNT; i++) {
+        b->icon[i] = ui_box(o, boxes[i].x, 2, boxes[i].w, 18);
+        lv_obj_add_event_cb(b->icon[i], on_icon_draw, LV_EVENT_DRAW_MAIN_END, (void *)(intptr_t)i);
     }
     b->first = true;
     return o;
-}
-
-/* the chips left to right, each after the last */
-static void layout(struct bar *b)
-{
-    int x;
-
-    lv_obj_update_layout(b->vfo);
-    x = 4 + lv_obj_get_width(b->vfo) + GAP;
-    for (int i = 0; i < UI_TAG_COUNT; i++) {
-        lv_obj_update_layout(b->tag[i]);
-        lv_obj_set_x(b->tag[i], x);
-        x += lv_obj_get_width(b->tag[i]) + GAP;
-    }
 }
 
 void ui_status_bar_set(lv_obj_t *o, const struct ui_status *s)
 {
     struct bar *b = lv_obj_get_user_data(o);
     struct ui_status *was = &b->shown;
-    bool relayout = b->first;
-    char text[16];
 
-    if (b->first || s->vfo != was->vfo || s->memory != was->memory) {
-        if (s->vfo)
-            lv_snprintf(text, sizeof text, "VFO %c", s->vfo);
-        else
-            lv_snprintf(text, sizeof text, "MEM %u", s->memory);
-        ui_chip_set_text(b->vfo, text);
-        relayout = true;
-    }
-    for (int i = 0; i < UI_TAG_COUNT; i++) {
-        const char *t = s->tag[i] ? s->tag[i] : "";
-
-        if (b->first || lv_strcmp(lv_label_get_text(b->tag[i]), t)) {
-            lv_label_set_text(b->tag[i], t);
-            relayout = true;
-        }
-        if (b->first || s->on[i] != was->on[i])
-            ui_chip_set_look(b->tag[i], s->on[i] ? UI_CHIP_ON : UI_CHIP_OFF);
-    }
-    if (relayout)
-        layout(b);
     if (b->first || s->volts_x10 != was->volts_x10) {
         if (s->volts_x10 < 0)
             lv_label_set_text(b->volts, "--.-V");
@@ -224,10 +204,12 @@ void ui_status_bar_set(lv_obj_t *o, const struct ui_status *s)
         lv_obj_invalidate(b->icon[I_GPS]);
     if (b->first || s->wifi != was->wifi || s->wifi_bars != was->wifi_bars)
         lv_obj_invalidate(b->icon[I_WIFI]);
+    if (b->first || s->bt != was->bt)
+        lv_obj_invalidate(b->icon[I_BT]);
     if (b->first || s->usb != was->usb)
         lv_obj_invalidate(b->icon[I_USB]);
     if (b->first || s->sd != was->sd)
         lv_obj_invalidate(b->icon[I_SD]);
-    *was = *s;                          /* what the icons draw from */
+    *was = *s;
     b->first = false;
 }

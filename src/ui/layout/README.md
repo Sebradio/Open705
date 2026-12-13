@@ -52,12 +52,12 @@ A widget is an object with a `"type"`. Widgets inside a `panel` go in its
 | `chip` | `w`, `h`, `text`, `font`, `look`, `radius`, `bind`, `tap` | a small rounded tag; hidden while its bound text is empty |
 | `freq` | `bind` | the large frequency readout with the step bar |
 | `smeter` | `bind` | the S-meter arc, 124 × 74 |
-| `meter` | `bind` | the stock-style bar meter, 160 × 40: S (Po while transmitting) over a scale a touch moves on (Po, SWR, ALC, COMP, VD, ID) |
-| `status_bar` | `bind` | the top line, 480 × 22 |
-| `scope` | `id` | spectrum, band plan and waterfall, 480 × 117; one at most |
-| `softkeys` | `y`, `keys`: up to 8 of `{ "name", "text", "bind", "tap" }` | the row of keys at the bottom |
+| `meter` | `bind`, `w` | the stock-style bar meter, 160 (or `w`) × 40: S (Po while transmitting) over a scale a touch moves on (Po, SWR, ALC, COMP, VD, ID) |
+| `status_bar` | `bind` | the top line, 480 × 22: supply, GPS / Wi-Fi / Bluetooth / USB / SD icons, clock |
+| `scope` | `id`, `y`, `h`, `expd_y` | spectrum and waterfall, 480 × `h` (117 if not given) from `y`; enlarged (EXPD) from `expd_y` to the same bottom. One at most |
+| `softkeys` | `y`, `keys`: up to 8 of `{ "name", "text", "bind", "tap", "hold" }` | the row of keys at the bottom; `hold`: what holding the key does |
 
-Fonts: `semi_12`, `semi_14`, `bold_16`, `bold_18`. Nothing is smaller than 12 px: that is the
+Fonts: `semi_12`, `semi_14`, `bold_16`, `bold_18`, `bold_28`, and `freq_36` (digits and `.` only). Nothing is smaller than 12 px: that is the
 size of the stock firmware's smallest text (its meter scales).
 
 Chip looks: `off`, `on`, `cyan`, `green`, `outline`, `grey`.
@@ -73,7 +73,13 @@ Colours: `"#RRGGBB"`, a name from `"colors"`, or one of the theme's:
 
 | bind | for | shows |
 |---|---|---|
-| `status` | status_bar | VFO, tags, voltage, clock |
+| `status` | status_bar | voltage, the icons, clock |
+| `vfo` | label | "VFO A" |
+| `tag_pamp`, `tag_nb`, `tag_nr`, `tag_att`, `tag_agc`, `tag_split` | label | the function's tag ("P.AMP1", "AGC-M") while it is on; empty when off |
+| `band`, `mode_name` | label | the band key's name; the mode |
+| `freq_text`, `s_text` | label | the frequency on one line, "438.500.00"; the signal, "S9+20" |
+| `scope_normal`, `scope_expd` | panel | on while the scope is at its normal size (or hidden), or enlarged |
+| `key_scope_view` | softkeys | the scope's pictures: "SP+WF", "SPEC", "WF"; on (cyan) while enlarged |
 | `smeter` | smeter | the signal level |
 | `meter` | meter | the signal, and while transmitting the meter readings |
 | `tx_row` | panel | on while transmitting |
@@ -94,5 +100,7 @@ Colours: `"#RRGGBB"`, a name from `"colors"`, or one of the theme's:
 | `func` | opens the FUNC popup: P.AMP/ATT, NB, NR, NOTCH; in the digital voice modes P.AMP, CALL, HISTORY |
 | `scope_mode` | the scope's window: CENTER (on the station) or FIX (moved a span at a time) |
 | `span` | the scope's next span, as the stock SPAN key: ±2.5k, ±5k, ±10k, ±25k, ±50k, ±100k, ±250k, ±500k, then round again |
+| `scope_expd` | the scope enlarged or back to normal (stock's EXPD), kept in the settings |
+| `scope_view` | the scope's pictures: both, the spectrum alone, the waterfall alone, then round again; kept in the settings |
 
 The popups (mode, band, FUNC, MULTI) are still laid out in C.

@@ -160,7 +160,7 @@ static void fill_list(const struct wifi_status *s)
         format(t, sizeof t, "%d dBm", s->scan[i].rssi);
         l = ui_text(r, &ui_font_semi_14, s->scan[i].rssi > -60 ? UI_GREEN : s->scan[i].rssi > -75
                     ? UI_FG : UI_DIM, t);
-        lv_obj_align(l, LV_ALIGN_RIGHT_MID, -44, 0);
+        lv_obj_align(l, LV_ALIGN_RIGHT_MID, -56, 0);
         l = ui_text(r, &ui_font_semi_14, UI_DIM, s->scan[i].secure ? "WPA" : "open");
         lv_obj_align(l, LV_ALIGN_RIGHT_MID, -10, 0);
     }
