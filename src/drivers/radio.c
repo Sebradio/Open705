@@ -87,8 +87,10 @@ static void stock_outputs(void)
  * not decode (its 9 kHz wide signal half outside the receiver's channel
  * filter). High: about 6 ppm high. With 0xFF: within about 0.4 kHz at
  * 438.5 MHz, and M17 decodes on UHF and VHF. Where stock keeps this
- * radio's own trim (an EEPROM calibration) is open; radio_ref_trim()
- * sets it by hand (console "tx ref"). */
+ * radio's own trim (an EEPROM calibration) is open; ours comes from
+ * SET > Function > REF Adjust (app/refcal.c: against CHU or WWV), kept in
+ * SETTINGS.BIN and set at the start (main.c), or by hand (console "tx
+ * ref"). [HW: this radio 0xD4, 0.73 ppm high at 0xFF.] */
 #define STBCR3_     REG8(0xFCFE0420)    /* bit 0: the PWM timer stopped */
 #define PWM_BASE    0xFCFF5000
 #define PWBTCR      REG8(PWM_BASE + 0x06)
@@ -1142,6 +1144,7 @@ volatile int radio_want_filter = -1;
 volatile int radio_want_agc = -1;
 volatile int radio_want_preamp = -1;
 volatile int radio_want_nb = -1, radio_want_nr = -1, radio_want_notch = -1;
+volatile int radio_want_fcal = -1;
 
 /* ------------------------------------------------------------ transmit */
 
@@ -1781,6 +1784,10 @@ void radio_poll(void)
 
         radio_want_nb = radio_want_nr = radio_want_notch = -1;
         radio_funcs(nb, nr, notch);
+    }
+    if ((v = radio_want_fcal) >= 0) {   /* ours: the calibration's IQ (src/dsp/fcal.c) */
+        radio_want_fcal = -1;
+        cmd(0x72000000u | (uint32_t)(v & 1));
     }
     if (radio.rx && radio_status_on) {
         status_words();
