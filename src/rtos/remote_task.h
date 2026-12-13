@@ -22,4 +22,8 @@ int remote_note(char *text, int size);
 /* the program provides it: switch off, from any task ("off") */
 void __attribute__((noreturn)) app_switch_off(void);
 
+/* the program provides it: its own modules stopped before BOOT.BIN starts
+ * again ("boot", "restart"), in the remote task */
+void app_leaving(void);
+
 #endif

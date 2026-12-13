@@ -1335,6 +1335,7 @@ volatile int radio_want_agc = -1;
 volatile int radio_want_preamp = -1;
 volatile int radio_want_nb = -1, radio_want_nr = -1, radio_want_notch = -1;
 volatile int radio_want_fcal = -1;
+volatile int radio_want_audio = -1;
 
 /* ------------------------------------------------------------ transmit */
 
@@ -1978,6 +1979,10 @@ void radio_poll(void)
     if ((v = radio_want_fcal) >= 0) {   /* ours: the calibration's IQ (src/dsp/fcal.c) */
         radio_want_fcal = -1;
         cmd(0x72000000u | (uint32_t)(v & 1));
+    }
+    if ((v = radio_want_audio) >= 0) {  /* ours: the web page's audio, 48 kHz / 3 */
+        radio_want_audio = -1;
+        cmd(0x7F000000u | (v ? 3u : 0u));
     }
     if (radio.rx && radio_status_on) {
         status_words();

@@ -305,6 +305,8 @@ static void command(int w)
     tx_test(w);                 /* ours: the transmit test signal (tx.c) */
   else if (top == 0x7D)
     tx_tone(w);                 /* and its tone */
+  else if (top == 0x7F)
+    link_audio_word(w);         /* ours: the remote audio (armlink.h) */
   else if (top == 0x00) {
     transmitting = (w >> 23) & 1;
     rf_txrx(w);
@@ -468,6 +470,10 @@ int main(void)
     if (!t)
       t = fcal_out;             /* or the calibration's IQ */
     link_out = fcal_out = 0;
+    if (!t) {
+      t = link_audio_out;       /* or the remote audio, in a frame they left free */
+      link_audio_out = 0;
+    }
     buf_t[wr] = play_echo ? play_dbg[3] : probe ? probe_word() : t;
     buf_t[wr + 1] = scope_frame(buf_sc[(rd - 8) & (NBUF - 1)],
                                 buf_sc[(rd - 7) & (NBUF - 1)]);
@@ -493,6 +499,7 @@ int main(void)
     status_frame(rx->power());  /* the S-meter */
     if (!squelch_open)
       a = 0.0f;
+    link_audio(a);              /* the web page's (armlink.h) */
 
     /* both slots the same (mono): the USB codec plays the right one, the
        speaker codec the left */

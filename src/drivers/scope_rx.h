@@ -44,5 +44,9 @@ extern void (*scope_rx_sample)(int tag, int16_t s);
 #define SCOPE_TAG_FCAL_I 0x1B
 #define SCOPE_TAG_FCAL_Q 0x1C
 extern void (*scope_fcal_sample)(int tag, int16_t s);
+/* The receive audio for the web page (src/dsp/armlink.h, the 7F word;
+ * radio_want_audio), 16 kHz: handed to scope_audio_sample if set. */
+#define SCOPE_TAG_AUDIO 0x1A
+extern void (*scope_audio_sample)(int16_t s);
 
 #endif

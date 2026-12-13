@@ -16,7 +16,6 @@
 #include "fat.h"
 #include "lib.h"
 #include "remote.h"
-#include "usb.h"
 
 #define GIVE_UP  (5 * TICKS_PER_SEC)    /* no data for this long: the host left */
 #define DEFAULT_DATE 0x5B87             /* 2025-12-07, for a put without one */
@@ -83,6 +82,23 @@ static int good_name(const char *s)
             ext++;
     }
     return base >= 1 && base <= 8 && ext <= 3 && ext != 0;
+}
+
+int cmd_rm(int argc, char **argv)
+{
+    int r;
+
+    if (!good_name(argv[0]))
+        return CMD_USAGE;
+    if (!ic705_dir && card_open()) {
+        say("error: card: %s\n", card_info);
+        return CMD_OK;
+    }
+    if ((r = fat_delete(ic705_dir, argv[0])))
+        say("error: %s: %s\n", argv[0], error_name(r));
+    else
+        say("ok %s deleted\n", argv[0]);
+    return CMD_OK;
 }
 
 int cmd_put(int argc, char **argv)
@@ -225,7 +241,7 @@ static void receive(void)
 
     if (rx.big && want > PIECE - rx.fill)
         want = PIECE - rx.fill;
-    k = usb_read(rx.big ? STAGE + rx.fill : rx.dest + rx.got, want);
+    k = remote_read(rx.big ? STAGE + rx.fill : rx.dest + rx.got, want);
     if (k) {
         rx.got += k;
         rx.fill += k;
@@ -234,7 +250,7 @@ static void receive(void)
             say(PROMPT);
             return;
         }
-    } else if (ticks() - rx.last > GIVE_UP || usb_state() != USB_OPEN) {
+    } else if (ticks() - rx.last > GIVE_UP || !remote_open()) {
         rx.active = 0;
         if (rx.big)
             fat_stream_cancel(&rx.stream);
@@ -273,7 +289,7 @@ static void send(void)
         tx.p += k;
         tx.left -= k;
         tx.last = ticks();
-    } else if (usb_state() != USB_OPEN || ticks() - tx.last > GIVE_UP) {
+    } else if (!remote_open() || ticks() - tx.last > GIVE_UP) {
         tx.left = 0;
     }
     if (!tx.left)

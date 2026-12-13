@@ -48,6 +48,8 @@
 #include "usb.h"
 #include "watchdog.h"
 #include "wifi.h"
+#include "netcon.h"
+#include "web.h"
 
 #define APP_NAME "IC-705 LVGL 0.2 (FreeRTOS " tskKERNEL_VERSION_NUMBER ", LVGL 9.2.2)"
 
@@ -258,6 +260,15 @@ void app_switch_off(void)
     power_off();
 }
 
+/* "boot", "restart" (remote task): the Wi-Fi module stopped, left
+ * powered for the next program (wifi.c, stop); a network client hears
+ * what was said until then */
+void app_leaving(void)
+{
+    wifi_leave_wait(3000);
+    wifi_file_poll();
+}
+
 static void power_task(void *arg)
 {
     TickType_t held = 0;
@@ -386,6 +397,11 @@ int main(void)
     refcal_init();                      /* the reference's calibration (refcal.c) */
     remote_task_extend(ui_commands, ui_n_commands, card_ready);
     remote_task_poll(card_poll);
+    remote_add_link(&netcon_link);      /* the command line on the network too */
+    for (int i = 0; i < WEB_BROWSERS; i++)
+        remote_add_link(&web_links[i]); /* and on the web page */
+    web_set_input(ui_remote_input);
+    scope_audio_sample = web_audio_sample;  /* the receive audio for it */
     remote_task_start(APP_NAME, info);
     vTaskStartScheduler();
     vAssertCalled(__FILE__, __LINE__);

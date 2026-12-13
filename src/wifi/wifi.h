@@ -1,5 +1,5 @@
-/* Wi-Fi: the module joins a network as a station (wifi.c). For now it
- * connects and shows how; nothing uses the network yet.
+/* Wi-Fi: the module joins a network as a station (wifi.c), and serves the
+ * command line on TCP port 7050 (netcon.c).
  *
  * What the user set is in \IC-705\WIFI.TXT on the card, a text file to
  * edit on a PC as well:
@@ -7,8 +7,17 @@
  *     WLAN=ON
  *     SSID=MyHome
  *     PASSWORD=secret
+ *     CONSOLE=ON
+ *     CONSOLE_PASSWORD=
+ *     NAME=IC705
+ *     POWER_SAVE=OFF
  *
- * WLAN is ON or OFF, PASSWORD empty for an open network. The radio
+ * WLAN is ON or OFF, PASSWORD empty for an open network. CONSOLE (ON if
+ * the line is missing) serves the command line on the network, asking
+ * for CONSOLE_PASSWORD first unless it is empty. NAME (IC705 if missing)
+ * is the radio's name on the network: NAME.local (mDNS) finds it.
+ * POWER_SAVE (OFF if missing) lets the module sleep between the AP's
+ * beacons: less current, but slower, and NAME.local is not found. The radio
  * rewrites the file when they are changed on it (SET > WLAN Set). The
  * Wi-Fi module's own flash is never written: no profile, no policy, no
  * role is saved there, so stock's Wi-Fi settings stay as they were. */
@@ -20,6 +29,8 @@
 #define WIFI_FILE       "WIFI.TXT"
 #define WIFI_SSID_MAX   32
 #define WIFI_PASS_MAX   63
+#define WIFI_NAME_MAX   32
+#define WIFI_NAME       "IC705"         /* NAME's default */
 #define WIFI_SCAN_MAX   20
 
 enum wifi_state {
@@ -54,6 +65,12 @@ struct wifi_status {
     int scanning;
     int scan_n;                         /* -1 no scan yet */
     struct wifi_net scan[WIFI_SCAN_MAX];
+    int console_on;                     /* CONSOLE */
+    int console_has_pass;               /* CONSOLE_PASSWORD set */
+    char name[WIFI_NAME_MAX + 1];       /* NAME: NAME.local */
+    int power_save;                     /* POWER_SAVE */
+    int console_listening;              /* the server socket is open */
+    uint32_t console_client;            /* the client's address, host order; 0 none */
     uint32_t changes;                   /* counts every change: the page redraws on one */
 };
 
@@ -64,12 +81,17 @@ void wifi_status(struct wifi_status *s);        /* any task: a copy */
 void wifi_set_on(int on);
 void wifi_set_network(const char *ssid, const char *pass);     /* and joins it */
 void wifi_scan(void);
+int wifi_scanning(void);                /* a scan asked for or under way */
+int wifi_scan_possible(void);           /* the module running or starting */
+void wifi_set_console(int on, const char *pass);    /* pass 0: kept */
+void wifi_set_power_save(int on);
 
 /* the remote task, the card's owner */
 void wifi_file_load(void);              /* once the card is open */
 void wifi_file_poll(void);              /* a change on the radio into the file */
 
 void wifi_off_wait(uint32_t ms);        /* switching off: the module stopped, as stock */
+void wifi_leave_wait(uint32_t ms);      /* "boot", "restart": stopped, left powered */
 
 /* the console's "wifi" (ui_cmd.c) */
 void wifi_say_status(void);

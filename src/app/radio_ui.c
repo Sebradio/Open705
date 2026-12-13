@@ -842,6 +842,38 @@ static void on_freq(lv_event_t *e)
     }
 }
 
+/* the same on the one-line frequency (EXPD), "438.500.00": up to the
+ * first dot the MHz, up to the second the kHz */
+static void on_freq_line(lv_event_t *e)
+{
+    lv_obj_t *l = lv_event_get_target(e);
+    const char *text = lv_label_get_text(l);
+    int held = lv_event_get_code(e) == LV_EVENT_LONG_PRESSED, dots = 0;
+    lv_point_t p;
+    uint32_t at;
+
+    lv_area_t a;
+
+    lv_indev_get_point(lv_indev_active(), &p);
+    lv_obj_get_coords(l, &a);
+    p.x -= a.x1;                        /* the label's own coordinates */
+    p.y = lv_area_get_height(&a) / 2;   /* its line, though touched just above or below */
+    at = lv_label_get_letter_on(l, &p, false);
+    for (uint32_t i = 0; text[i] && i < at; i++)
+        dots += text[i] == '.';
+    if (dots == 0) {
+        if (!held)
+            open_band_popup();
+    } else if (dots == 1) {
+        if (held) {
+            open_ts_popup();
+        } else {
+            ts_toggle();
+            radio_ui_update();
+        }
+    }
+}
+
 /* the CENT/FIX key or the scope's CENTER chip: the other one (from what
  * was just asked, if the radio task has not taken it yet) */
 static void scope_mode_tapped(void)
@@ -1249,6 +1281,12 @@ static void setup_scope(void)
         lv_obj_add_flag(f, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(f, on_freq, LV_EVENT_SHORT_CLICKED, 0);    /* not after a hold */
         lv_obj_add_event_cb(f, on_freq, LV_EVENT_LONG_PRESSED, 0);
+    }
+    if ((f = ui_layout_find("freq_line"))) {   /* the scope enlarged: the same */
+        lv_obj_add_flag(f, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_ext_click_area(f, 6);
+        lv_obj_add_event_cb(f, on_freq_line, LV_EVENT_SHORT_CLICKED, 0);
+        lv_obj_add_event_cb(f, on_freq_line, LV_EVENT_LONG_PRESSED, 0);
     }
     if (!(scope = ui_layout_find("scope")))
         return;

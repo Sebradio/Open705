@@ -27,6 +27,7 @@
 #include "voc_cmd.h"
 #include "radio.h"
 #include "refcal.h"
+#include "watchdog.h"
 #include "wifi.h"
 
 #define LAYOUT_FILE "LAYOUT.JSN"
@@ -57,19 +58,21 @@ static int ask_file(const char *name)
     return 0;
 }
 
-/* the inputs "ui touch|key|dial" made: the remote task puts, the gui task
- * takes */
+/* the inputs "ui touch|key|dial" and the web page made: the remote and
+ * the Wi-Fi task put, the gui task takes */
 #define INJECT_N 16
 static struct input_event inject[INJECT_N];
 static volatile unsigned inject_in, inject_out;
 
 static void inject_put(int type, int id, int value, int x, int y)
 {
-    if (inject_in - inject_out >= INJECT_N)
-        return;                         /* full: the gui task is not taking them */
-    inject[inject_in % INJECT_N] = (struct input_event){ type, id, value, x, y };
-    __asm__ volatile("" ::: "memory");  /* the event in place before the count */
-    inject_in++;
+    taskENTER_CRITICAL();               /* two tasks put */
+    if (inject_in - inject_out < INJECT_N) {    /* full: the gui task is not taking them */
+        inject[inject_in % INJECT_N] = (struct input_event){ type, id, value, x, y };
+        __asm__ volatile("" ::: "memory");  /* the event in place before the count */
+        inject_in++;
+    }
+    taskEXIT_CRITICAL();
 }
 
 int ui_inject_get(struct input_event *e)
@@ -136,6 +139,41 @@ static int cmd_inject(int argc, char **argv)
         return 0;
     }
     return 0;
+}
+
+/* a control from the web page (ui_cmd.h): the panel's touch as it goes,
+ * down, moves, up; a key; a dial */
+int ui_remote_input(char *line)
+{
+    static const char *const how[] = { "down", "move", "up" };
+    static const int ids[] = { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP };
+    char *argv[4];
+    int argc = 0;
+
+    for (char *p = line; *p && argc < 4; ) {
+        while (*p == ' ')
+            *p++ = 0;
+        if (!*p)
+            break;
+        argv[argc++] = p;
+        while (*p && *p != ' ')
+            p++;
+    }
+    if (argc == 4 && same_text(argv[0], "touch")) {
+        int ok1, ok2;
+        uint32_t x = parse_number(argv[2], 10, &ok1), y = parse_number(argv[3], 10, &ok2);
+
+        if (!ok1 || !ok2 || x >= LCD_W || y >= LCD_H)
+            return 0;
+        for (int i = 0; i < 3; i++)
+            if (same_text(argv[1], how[i])) {
+                inject_put(INPUT_TOUCH, ids[i], 0, x, y);
+                return 1;
+            }
+        return 0;
+    }
+    return argc && (same_text(argv[0], "key") || same_text(argv[0], "dial")) &&
+           cmd_inject(argc, argv);
 }
 
 static int cmd_ui(int argc, char **argv)
@@ -282,7 +320,25 @@ static int cmd_smeter(int argc, char **argv)
     return CMD_OK;
 }
 
-/* "wifi": the Wi-Fi's state; on, off, a scan, a network to join */
+/* a scan, and its list once there: some seconds, the watchdog fed (this
+ * is the remote task) */
+static void scan_wait(void)
+{
+    if (!wifi_scan_possible()) {
+        say("the module is not running: wifi on first\n");
+        return;
+    }
+    wifi_scan();
+    say("scanning...\n");
+    for (int i = 0; i < 100 && wifi_scanning(); i++) {     /* at most 10 s */
+        watchdog_feed();
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}
+
+/* "wifi": the Wi-Fi's state; on, off, a scan, a network to join; the
+ * network command line on or off, its password (none given: none);
+ * 802.11 power save on or off */
 static int cmd_wifi(int argc, char **argv)
 {
     if (argc == 1 && same_text(argv[0], "on"))
@@ -290,9 +346,18 @@ static int cmd_wifi(int argc, char **argv)
     else if (argc == 1 && same_text(argv[0], "off"))
         wifi_set_on(0);
     else if (argc == 1 && same_text(argv[0], "scan"))
-        wifi_scan();
+        scan_wait();
     else if ((argc == 2 || argc == 3) && same_text(argv[0], "join"))
         wifi_set_network(argv[1], argc == 3 ? argv[2] : "");
+    else if (argc == 2 && same_text(argv[0], "console") &&
+             (same_text(argv[1], "on") || same_text(argv[1], "off")))
+        wifi_set_console(same_text(argv[1], "on"), 0);
+    else if ((argc == 2 || argc == 3) && same_text(argv[0], "console") &&
+             same_text(argv[1], "pass"))
+        wifi_set_console(1, argc == 3 ? argv[2] : "");
+    else if (argc == 2 && same_text(argv[0], "powersave") &&
+             (same_text(argv[1], "on") || same_text(argv[1], "off")))
+        wifi_set_power_save(same_text(argv[1], "on"));
     else if (argc)
         return CMD_USAGE;
     wifi_say_status();
@@ -305,7 +370,7 @@ const struct remote_command ui_commands[] = {
     { "call", "[show OFF|LINE|CARD]", 0, "the digital voice call now, or the last (drivers/call_rx.c); how it shows", cmd_call },
     { "refcal", "[start|stop|meas]", 0, "the reference's calibration; meas: a carrier near here, measured (refcal.c)", cmd_refcal },
     { "smeter", "", 0, "the S-meter: the DSP's field, stock's S value, dB over S9 (radio.c)", cmd_smeter },
-    { "wifi", "[on|off|scan|join SSID [PASSWORD]]", 0, "Wi-Fi: its state; on or off, a scan, a network to join (wifi/wifi.c)", cmd_wifi },
+    { "wifi", "[on|off|scan|join SSID [PW]|console on|off|pass [PW]|powersave on|off]", 0, "Wi-Fi: its state; on or off, a scan, a network to join; the command line on TCP port 7050, its password; 802.11 power save (wifi/wifi.c)", cmd_wifi },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };

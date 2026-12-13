@@ -12,6 +12,8 @@
  *     computer (the console hub) opens the port too, wanting nothing;
  *   - started again by "boot", or by APP.BIN that stopped (REMOTE_STAY):
  *     remote mode, at once, with why it stopped on the screen;
+ *   - started again by APP.BIN's "restart" (REMOTE_RUN_MAGIC): APP.BIN
+ *     again, at once, whatever the cable;
  *   - APP.BIN missing or damaged: remote mode, with why on the screen.
  *
  * APP.BIN gets the radio to itself, always in the same state: USB stopped,
@@ -218,6 +220,7 @@ static void __attribute__((noreturn)) remote_mode(int auto_run)
 int main(void)
 {
     int stay = REMOTE_STAY == REMOTE_STAY_MAGIC;
+    int run = REMOTE_STAY == REMOTE_RUN_MAGIC;
 
     if (stay)                           /* from APP.BIN's watchdog or a fault */
         for (int i = 0; i < REMOTE_WHY_SIZE - 1 && REMOTE_WHY[i]; i++) {
@@ -231,8 +234,9 @@ int main(void)
     ticks_start();
     /* the log first: a new one after power-on; after a restart ("boot", a
      * crash, the watchdog) the old one goes on, with what led to it */
-    log_init(!stay);
-    LOGI("BOOT.BIN %s", stay ? "started again" : "after power-on");
+    log_init(!stay && !run);
+    LOGI("BOOT.BIN %s", stay ? "started again" : run ? "started again, for APP.BIN" :
+         "after power-on");
     power_on = ticks();
     power_init();
     usb_init();
@@ -244,7 +248,15 @@ int main(void)
         usb_poll();                     /* the cable, its VBUS input settled */
     int auto_run = 0;
 
-    if (stay && app_stopped[0]) {
+    if (run) {
+        /* the LCD is still on from APP.BIN: on here too, so that
+         * start_app() leaves it off, as the hand-over wants */
+        screen_on();
+        screen_note(C_GREEN, "Restarting APP.BIN");
+        usb_stop();
+        start_app();                    /* returns only if it cannot */
+        usb_init();
+    } else if (stay && app_stopped[0]) {
         screen_note(C_RED, "APP.BIN stopped: %s", app_stopped);
     } else if (stay) {
         screen_note(C_GREEN, "Remote mode: BOOT.BIN started again");

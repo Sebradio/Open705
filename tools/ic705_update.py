@@ -16,9 +16,20 @@ when it is. Without a computer it starts APP.BIN.
                                                           code into RAM, call it
     python3 tools/ic705_update.py --cmd "md fcff770c 4"   any command, its answer
 
-The port is found by its USB ID (1209:0001) unless --port names it; with
---port socket://127.0.0.1:4520 it talks to the emulator (ic705_emu.py --usb
-4520). Needs pyserial (pip install pyserial).
+Over Wi-Fi, to APP.BIN's command line on TCP port 7050 (the radio's
+address is on its WLAN Set page):
+
+    python3 tools/ic705_update.py --host 192.168.1.50 APP.BIN --restart
+    python3 tools/ic705_update.py --host 192.168.1.50 --shot screen.png
+
+--restart starts the new APP.BIN at once, the network back some seconds
+later; --run and --boot need the USB cable. --password (or the
+environment's IC705_CONSOLE_PASSWORD) answers CONSOLE_PASSWORD in
+WIFI.TXT.
+
+The port is found by its USB ID (1209:0001) unless --port or --host names
+it; with --port socket://127.0.0.1:4520 it talks to the emulator
+(ic705_emu.py --usb 4520). Needs pyserial (pip install pyserial).
 """
 import argparse
 import os
@@ -33,6 +44,7 @@ import serial.tools.list_ports
 
 VID, PID = 0x1209, 0x0001
 PROMPT = b"ic705> "
+NET_PORT = 7050                         # APP.BIN's command line over Wi-Fi (src/wifi/netcon.c)
 
 
 def find_port(wait):
@@ -62,6 +74,13 @@ class Radio:
         self.s.dtr = True               # what makes the boot stage talk
         self.buf = b""
 
+    def login(self, password):
+        """The network console asks for its password first, if it has one."""
+        if password is None:
+            return
+        self.until(b"password: ", timeout=5)
+        self.s.write(password.encode() + b"\r")
+
     def until(self, *marks, timeout=5.0):
         """Read until one of @marks has arrived; returns all read up to and
         including it."""
@@ -83,11 +102,22 @@ class Radio:
         answer to an echo of something unique, then its prompt."""
         mark = b"SYNC%08X" % random.getrandbits(32)
         self.s.write(b"\x15echo " + mark + b"\r")   # Ctrl-U: half typed goes
-        self.until(b"\n" + mark + b"\r\n")          # the answer, not the echo
+        try:
+            self.until(b"\n" + mark + b"\r\n")      # the answer, not the echo
+        except TimeoutError:
+            if b"password" in self.buf:
+                sys.exit("the radio wants its console password (--password)")
+            raise
         self.until(PROMPT)
         # no log lines as they come (the console's "log on"): one between a
-        # command and its answer would end up in the answer
+        # command and its answer would end up in the answer. Lines already
+        # on their way end with a prompt of their own, which could be taken
+        # for this one's (over the network the session's whole log comes
+        # just as this starts): synced once more after it
         self.s.write(b"log off\r")
+        mark = b"SYNC%08X" % random.getrandbits(32)
+        self.s.write(b"echo " + mark + b"\r")
+        self.until(b"\n" + mark + b"\r\n")
         self.until(PROMPT)
 
     def command(self, line, timeout=5.0):
@@ -110,8 +140,9 @@ class Radio:
         for i in range(0, len(data), 4096):
             self.s.write(data[i:i + 4096])
         self.s.flush()
-        out = self.until(PROMPT, timeout=30).decode(errors="replace").replace("\r", "")
-        out = out[:-len(PROMPT)].strip()
+        # USB takes a MB in a few seconds; Wi-Fi may take longer
+        out = self.until(PROMPT, timeout=30 + len(data) / 20000).decode(errors="replace")
+        out = out.replace("\r", "")[:-len(PROMPT)].strip()
         print("%s: %s (%.1f s)" % (name, out, time.time() - start))
         if not out.startswith("ok "):
             sys.exit(1)
@@ -224,19 +255,27 @@ def hub_release(on):
 
 
 def main():
-    if hub_release(True):
+    a = args()
+    # the hub shares the USB port; over the network nothing needs it
+    if not a.port.startswith("socket://") and hub_release(True):
         try:
-            run()
+            run(a)
         finally:
             hub_release(False)
     else:
-        run()
+        run(a)
 
 
-def run():
+def args():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("files", nargs="*", help="FILE or FILE=NAME (an 8.3 name in \\IC-705)")
     ap.add_argument("--port", help="serial port or pyserial URL; found by USB ID if not given")
+    ap.add_argument("--host", help="the radio's IP address: its command line over Wi-Fi, "
+                    "TCP port %d" % NET_PORT)
+    ap.add_argument("--password", default=os.environ.get("IC705_CONSOLE_PASSWORD"),
+                    help="the network console's password, if WIFI.TXT sets one")
+    ap.add_argument("--restart", action="store_true",
+                    help="APP.BIN again from the card afterwards (USB or network)")
     ap.add_argument("--wait", type=float, default=30, help="seconds to wait for the port")
     ap.add_argument("--ls", action="store_true", help="list \\IC-705")
     ap.add_argument("--run", action="store_true", help="hand the radio over to APP.BIN afterwards")
@@ -250,8 +289,20 @@ def run():
                     help="any command (md, mw, info, ...); its answer is printed")
     ap.add_argument("--timeout", type=float, default=10, help="seconds to wait for --go and --cmd")
     a = ap.parse_args()
+    if a.host:
+        host = a.host if ":" in a.host else "%s:%d" % (a.host, NET_PORT)
+        a.port = "socket://" + host
+    if a.port and not a.port.startswith("socket://"):
+        a.password = None               # USB asks for none
+    a.port = a.port or ""
+    return a
+
+
+def run(a):
     sys.stdout.reconfigure(errors="replace")    # whatever the radio sends
     r = Radio(a.port or find_port(a.wait))
+    if a.port.startswith("socket://") and a.password is not None:
+        r.login(a.password)
     r.sync()
     for f in a.files:
         path, _, name = f.partition("=")
@@ -266,6 +317,9 @@ def run():
         print(r.command("go " + a.go, timeout=a.timeout), end="")
     if a.shot:
         shot(r, a.shot)
+    if a.restart:
+        last_words(r, b"restart")       # "restarting: ...", then the link goes
+        return
     if a.run or a.boot:
         # "starting ...", then the port goes away (or "error: ...")
         start = time.time()

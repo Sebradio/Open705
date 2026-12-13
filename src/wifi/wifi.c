@@ -11,7 +11,8 @@
  * changed.
  *
  * The SimpleLink events come in this task too, from inside the driver
- * (nwp_sync_wait, nwp_poll): they only note what happened. */
+ * (nwp_sync_wait, nwp_poll): they only note what happened. The network
+ * command line's sockets (netcon.c) are driven from this task as well. */
 #define LOG_TAG "wifi"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -20,6 +21,8 @@
 #include "lib.h"
 #include "log.h"
 #include "remote.h"
+#include "netcon.h"
+#include "web.h"
 #include "nwp.h"
 #include "wifi.h"
 #include <ti/drivers/net/wifi/simplelink.h>
@@ -36,16 +39,25 @@ static struct {
     int on;
     char ssid[WIFI_SSID_MAX + 1];
     char pass[WIFI_PASS_MAX + 1];
-} cfg;
+    int console;
+    char console_pass[WIFI_PASS_MAX + 1];
+    char name[WIFI_NAME_MAX + 1];
+    int power_save;
+} cfg = { .console = 1, .name = WIFI_NAME };
 static volatile int file_dirty;         /* cfg changed on the radio: to the card */
-static volatile int connect_asked, scan_asked, off_asked;
+static volatile int connect_asked, scan_asked;
+static volatile int off_asked;          /* 1: off for good (switching off); 2: the same,
+                                         * the module left powered (restart) */
 
 /* the task's own */
 static int running;                     /* sl_Start done */
+static int ps_set = -1;                 /* the power policy the module has; -1 TI's own */
 static int restart_needed;              /* a fatal event: stop and start again */
 static uint32_t lost_at;                /* when to join again: 0 not waiting */
-static uint32_t rssi_at;
+static uint32_t rssi_at, check_at;
 static int rx_stat_on;
+static int con_listening;               /* the network console as last shown */
+static uint32_t con_client;
 
 static uint32_t now_ms(void)
 {
@@ -169,13 +181,20 @@ void wifi_fatal_event(SlDeviceFatal_t *e)
 
 /* ------------------------------------------------------------ the task */
 
-static void stop(void)
+/* @keep_power: the module stopped but left powered, for a program that
+ * starts right after (restart): powered again within a second or two of
+ * going off, it failed its calibration [radio, 2026-12-13]; the next
+ * program's nwp_power(1) resets it */
+static void stop(int keep_power)
 {
     if (running) {
+        netcon_stop();                  /* the client hears the last words */
         sl_Stop(200);
         running = 0;
     }
-    nwp_power(0);
+    netcon_lost();
+    if (!keep_power)
+        nwp_power(0);
     rx_stat_on = 0;
     lost_at = 0;
     set_state(WIFI_OFF);
@@ -215,6 +234,38 @@ static void join(void)
     }
 }
 
+/* 802.11 power save (POWER_SAVE), off unless asked for. Asleep between
+ * the AP's beacons, the module misses mDNS queries (NAME.local is not
+ * found) and takes what is sent to it two to three times as slowly; awake
+ * it draws more current. Not persistent, as everything here. */
+static void set_power_save(int on)
+{
+    int r = sl_WlanPolicySet(SL_WLAN_POLICY_PM,
+                             on ? SL_WLAN_NORMAL_POLICY : SL_WLAN_ALWAYS_ON_POLICY, NULL, 0);
+
+    if (r < 0)
+        LOGW("power save %s: %d", on ? "on" : "off", r);
+    ps_set = on;                        /* not again and again if it failed */
+}
+
+/* NAME.local: the NWP's own mDNS answers for its device name (the URN,
+ * TI's default "mysimplelink"); not persistent, as everything here */
+static void name_on_network(void)
+{
+    char name[WIFI_NAME_MAX + 1];
+    int r;
+
+    taskENTER_CRITICAL();
+    memcpy(name, cfg.name, sizeof name);
+    taskEXIT_CRITICAL();
+    r = sl_NetAppSet(SL_NETAPP_DEVICE_ID, SL_NETAPP_DEVICE_URN, (_u8)strlen(name), (_u8 *)name);
+    if (r < 0)
+        LOGW("device name %s: %d", name, r);
+    r = sl_NetAppStart(SL_NETAPP_MDNS_ID);
+    if (r < 0 && r != SL_ERROR_NET_APP_MDNS_ALREADY_STARTED)
+        LOGW("mDNS: %d", r);
+}
+
 static void start(void)
 {
     SlDeviceVersion_t v;
@@ -223,19 +274,38 @@ static void start(void)
     int role;
 
     set_state(WIFI_STARTING);
-    nwp_power(1);
-    role = sl_Start(0, 0, 0);
-    if (role < 0) {
+    for (int tries = 0;; tries++) {
+        nwp_power(1);
+        role = sl_Start(0, 0, 0);
+        if (role >= 0)
+            break;
+        sl_Stop(0);                     /* the driver's state too: else "already started" */
         nwp_power(0);
-        set_state(WIFI_FAILED);
-        say_msg("the module did not start (%d)", role);
-        return;
+        if (role != SL_ERROR_CALIB_FAIL || tries) {
+            set_state(WIFI_FAILED);
+            say_msg("the module did not start (%d)", role);
+            return;
+        }
+        /* off too short a time before (see stop): off a while, once more */
+        LOGW("the module's calibration failed: off 3 s, then again");
+        vTaskDelay(pdMS_TO_TICKS(3000));
     }
     running = 1;
     restart_needed = 0;
     /* first of all: nothing from here on into the module's flash */
     if (sl_DeviceSet(SL_DEVICE_GENERAL, SL_DEVICE_GENERAL_PERSISTENT, 1, &persistent) < 0)
         LOGW("could not make the settings non-persistent");
+    ps_set = -1;                        /* the task sets POWER_SAVE */
+    /* every event to us: a mask left in the NWP's flash would hide the
+     * joining's (cleared until the next start only: not persistent) */
+    for (_u8 c = SL_DEVICE_EVENT_CLASS_DEVICE; c <= SL_DEVICE_EVENT_CLASS_NETUTIL; c++) {
+        _u32 mask = 0;
+
+        if (sl_DeviceEventMaskGet(c, &mask) >= 0 && mask) {
+            LOGI("event class %d was masked: %08lx", c, (unsigned long)mask);
+            sl_DeviceEventMaskSet(c, 0);
+        }
+    }
     opt8 = SL_DEVICE_GENERAL_VERSION;
     len = sizeof v;
     memset(&v, 0, sizeof v);
@@ -256,7 +326,34 @@ static void start(void)
         say_msg("the module is an access point (stock's WLAN Set): not changed");
         return;
     }
+    name_on_network();
     join();
+}
+
+/* joining, and no word for a while: does the NWP have an address all the
+ * same? (if an event was lost) */
+static void check_address(void)
+{
+    SlNetCfgIpV4Args_t a;
+    SlWlanConnStatusParam_t c;
+    _u16 len = sizeof c, dhcp = 0;
+
+    memset(&c, 0, sizeof c);
+    if (sl_WlanGet(SL_WLAN_CONNECTION_INFO, 0, &len, (_u8 *)&c) >= 0)
+        LOGD("the NWP says: connection %u, security %u", c.ConnStatus, c.SecType);
+    len = sizeof a;
+    memset(&a, 0, sizeof a);
+    if (sl_NetCfgGet(SL_NETCFG_IPV4_STA_ADDR_MODE, &dhcp, &len, (_u8 *)&a) < 0 || !a.Ip)
+        return;
+    LOGW("an address with no event: %lu.%lu.%lu.%lu", a.Ip >> 24 & 255, a.Ip >> 16 & 255,
+         a.Ip >> 8 & 255, a.Ip & 255);
+    set_state(WIFI_CONNECTED);
+    taskENTER_CRITICAL();
+    st.ip = a.Ip;
+    st.gateway = a.IpGateway;
+    st.dns = a.IpDnsServer;
+    changed();
+    taskEXIT_CRITICAL();
 }
 
 static void read_rssi(void)
@@ -288,11 +385,13 @@ static void scan(void)
     st.scanning = 1;
     changed();
     taskEXIT_CRITICAL();
-    for (int tries = 0; tries < 8; tries++) {
+    /* the first ask starts a scan and says EAGAIN: asked again every
+     * 250 ms, the list comes as soon as the NWP has it (some seconds) */
+    for (int tries = 0; tries < 32; tries++) {
         n = sl_WlanGetNetworkList(0, WIFI_SCAN_MAX, e);
         if (n != SL_ERROR_WLAN_GET_NETWORK_LIST_EAGAIN)
             break;
-        for (uint32_t t0 = now_ms(); now_ms() - t0 < 1000;) {      /* the NWP scans */
+        for (uint32_t t0 = now_ms(); now_ms() - t0 < 250;) {       /* the NWP scans */
             nwp_poll();
             vTaskDelay(pdMS_TO_TICKS(20));
         }
@@ -307,6 +406,18 @@ static void scan(void)
 
         if (!e[i].SsidLen || !e[i].Ssid[0])
             continue;                   /* a hidden network */
+        {
+            char name[WIFI_SSID_MAX + 1];
+            unsigned sec = (uint16_t)e[i].SecurityInfo;
+
+            copy_ssid(name, e[i].Ssid, e[i].SsidLen);
+            /* wlan.h's SL_WLAN_SCAN_RESULT_*: type 0 open, 1 WEP, 2 WPA,
+             * 4 WPA2, 5 WPA3, 6 WPA/WPA2; keys 0 PSK256, 1 802.1X, 2 PSK,
+             * 3 SAE; ciphers 4 TKIP, 8 CCMP */
+            LOGD("scan: %s ch %d %d dBm: type %u, keys %u, group %u, pairwise %u, PMF %u/%u",
+                 name, e[i].Channel, e[i].Rssi, sec >> 8 & 7, sec >> 11 & 3, sec & 15,
+                 sec >> 4 & 15, sec >> 14 & 1, sec >> 15 & 1);
+        }
         copy_ssid(w.ssid, e[i].Ssid, e[i].SsidLen);
         w.rssi = e[i].Rssi;
         w.secure = SL_WLAN_SCAN_RESULT_SEC_TYPE_BITMAP(e[i].SecurityInfo) != 0;
@@ -340,16 +451,17 @@ static void wifi_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(50));
     cfg.loaded = 1;
     for (;;) {
-        int want = cfg.on && !off_asked;
+        int want = cfg.on && !off_asked, busy;
 
         if (want && !running && st.state != WIFI_FAILED)
             start();
         if ((!want || restart_needed) && (running || st.state != WIFI_OFF)) {
-            stop();
+            stop(off_asked == 2);
             restart_needed = 0;
         }
         if (!running) {
             connect_asked = scan_asked = 0;
+            st.scanning = 0;                /* none will come */
             vTaskDelay(pdMS_TO_TICKS(50));
             continue;
         }
@@ -368,8 +480,28 @@ static void wifi_task(void *arg)
             rssi_at = now_ms();
             read_rssi();
         }
+        if ((st.state == WIFI_CONNECTING || st.state == WIFI_NO_IP) &&
+            now_ms() - check_at > 5000) {
+            check_at = now_ms();
+            check_address();
+        }
+        taskENTER_CRITICAL();
+        netcon_config(cfg.console, cfg.console_pass);
+        taskEXIT_CRITICAL();
+        if (running && cfg.power_save != ps_set)
+            set_power_save(cfg.power_save);
+        /* serving the network console: its sl_Select is the wait */
+        busy = netcon_poll(st.state == WIFI_CONNECTED);
+        if (netcon_listening() != con_listening || netcon_client() != con_client) {
+            con_listening = netcon_listening();     /* for the WLAN page */
+            con_client = netcon_client();
+            taskENTER_CRITICAL();
+            changed();
+            taskEXIT_CRITICAL();
+        }
         nwp_poll();
-        vTaskDelay(pdMS_TO_TICKS(10));
+        if (!busy)
+            nwp_wait(10);               /* the NWP or another task wakes it */
     }
 }
 
@@ -388,6 +520,12 @@ void wifi_status(struct wifi_status *s)
     taskENTER_CRITICAL();
     *s = st;
     s->on = cfg.on;
+    s->console_on = cfg.console;
+    s->console_has_pass = cfg.console_pass[0] != 0;
+    memcpy(s->name, cfg.name, sizeof s->name);
+    s->power_save = cfg.power_save;
+    s->console_listening = netcon_listening();
+    s->console_client = netcon_client();
     taskEXIT_CRITICAL();
 }
 
@@ -420,14 +558,57 @@ void wifi_set_network(const char *ssid, const char *pass)
 
 void wifi_scan(void)
 {
+    taskENTER_CRITICAL();
     scan_asked = 1;
+    st.scanning = 1;                    /* from now: a wifi_scan_wait sees it at once */
+    taskEXIT_CRITICAL();
+}
+
+int wifi_scanning(void)
+{
+    return st.scanning;
+}
+
+int wifi_scan_possible(void)
+{
+    return cfg.on && !off_asked && st.state != WIFI_FAILED && st.state != WIFI_OFF;
+}
+
+void wifi_set_console(int on, const char *pass)
+{
+    taskENTER_CRITICAL();
+    cfg.console = !!on;
+    if (pass)
+        format(cfg.console_pass, sizeof cfg.console_pass, "%s", pass);
+    file_dirty = 1;
+    changed();
+    taskEXIT_CRITICAL();
+}
+
+void wifi_set_power_save(int on)
+{
+    taskENTER_CRITICAL();
+    cfg.power_save = !!on;
+    file_dirty = 1;
+    changed();
+    taskEXIT_CRITICAL();
+}
+
+static void off_wait(int how, uint32_t ms)
+{
+    off_asked = how;
+    for (uint32_t t0 = now_ms(); (running || st.state != WIFI_OFF) && now_ms() - t0 < ms;)
+        vTaskDelay(pdMS_TO_TICKS(20));
 }
 
 void wifi_off_wait(uint32_t ms)
 {
-    off_asked = 1;
-    for (uint32_t t0 = now_ms(); (running || st.state != WIFI_OFF) && now_ms() - t0 < ms;)
-        vTaskDelay(pdMS_TO_TICKS(20));
+    off_wait(1, ms);
+}
+
+void wifi_leave_wait(uint32_t ms)
+{
+    off_wait(2, ms);
 }
 
 /* ------------------------------------------------------------ WIFI.TXT */
@@ -444,11 +625,25 @@ static const char *value_of(const char *line, const char *key)
     return line + n + 1;
 }
 
+/* a host name mDNS can carry: letters, digits and '-' */
+static int good_name(const char *s)
+{
+    int n = 0;
+
+    for (; *s; s++, n++)
+        if (!((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z') ||
+              (*s >= '0' && *s <= '9') || *s == '-'))
+            return 0;
+    return n >= 1 && n <= WIFI_NAME_MAX;
+}
+
 void wifi_file_load(void)
 {
     uint32_t cluster, size;
-    int on = 0;
+    int on = 0, console = 1;
     char ssid[WIFI_SSID_MAX + 1] = "", pass[WIFI_PASS_MAX + 1] = "";
+    char cpass[WIFI_PASS_MAX + 1] = "", name[WIFI_NAME_MAX + 1] = WIFI_NAME;
+    int power_save = 0;
 
     if (ic705_dir && !fat_find_in(ic705_dir, WIFI_FILE, 0, &cluster, &size) &&
         size < sizeof text && !fat_load(cluster, size, text, sizeof text)) {
@@ -473,9 +668,18 @@ void wifi_file_load(void)
                 format(ssid, sizeof ssid, "%s", v);
             else if ((v = value_of(line, "PASSWORD")))
                 format(pass, sizeof pass, "%s", v);
+            else if ((v = value_of(line, "CONSOLE")))
+                console = strcmp(v, "OFF") != 0;
+            else if ((v = value_of(line, "CONSOLE_PASSWORD")))
+                format(cpass, sizeof cpass, "%s", v);
+            else if ((v = value_of(line, "POWER_SAVE")))
+                power_save = !strcmp(v, "ON");
+            else if ((v = value_of(line, "NAME")) && good_name(v))
+                format(name, sizeof name, "%s", v);
         }
-        LOGI("%s: WLAN %s, SSID \"%s\"%s", WIFI_FILE, on ? "ON" : "OFF", ssid,
-             pass[0] ? ", with a password" : "");
+        LOGI("%s: WLAN %s, SSID \"%s\"%s; console %s%s", WIFI_FILE, on ? "ON" : "OFF", ssid,
+             pass[0] ? ", with a password" : "", console ? "ON" : "OFF",
+             cpass[0] ? ", with a password" : "");
     } else {
         LOGI("no %s: Wi-Fi off", WIFI_FILE);
     }
@@ -483,6 +687,10 @@ void wifi_file_load(void)
     cfg.on = on;
     memcpy(cfg.ssid, ssid, sizeof ssid);
     memcpy(cfg.pass, pass, sizeof pass);
+    cfg.console = console;
+    memcpy(cfg.console_pass, cpass, sizeof cpass);
+    memcpy(cfg.name, name, sizeof name);
+    cfg.power_save = power_save;
     st.have_pass = pass[0] != 0;
     memcpy(st.ssid, ssid, sizeof ssid);
     cfg.loaded = 1;
@@ -500,9 +708,16 @@ void wifi_file_poll(void)
     file_dirty = 0;
     n = format((char *)text, sizeof text,
                "# Open705 Wi-Fi. WLAN ON or OFF; PASSWORD empty for an open network.\r\n"
+               "# CONSOLE ON or OFF: the command line on TCP port %d;\r\n"
+               "# CONSOLE_PASSWORD empty: none asked for.\r\n"
+               "# NAME: the radio on the network is NAME.local (letters, digits, '-').\r\n"
+               "# POWER_SAVE ON: less current, but slower and NAME.local not found.\r\n"
                "# The radio rewrites this file when they are changed on it.\r\n"
-               "WLAN=%s\r\nSSID=%s\r\nPASSWORD=%s\r\n",
-               cfg.on ? "ON" : "OFF", cfg.ssid, cfg.pass);
+               "WLAN=%s\r\nSSID=%s\r\nPASSWORD=%s\r\nCONSOLE=%s\r\nCONSOLE_PASSWORD=%s\r\n"
+               "NAME=%s\r\nPOWER_SAVE=%s\r\n",
+               NETCON_PORT, cfg.on ? "ON" : "OFF", cfg.ssid, cfg.pass,
+               cfg.console ? "ON" : "OFF", cfg.console_pass, cfg.name,
+               cfg.power_save ? "ON" : "OFF");
     taskEXIT_CRITICAL();
     if ((r = fat_write(ic705_dir, WIFI_FILE, text, n, FILE_DATE, 0)))
         LOGW("%s not saved: %s", WIFI_FILE, error_name(r));
@@ -510,32 +725,64 @@ void wifi_file_poll(void)
 
 /* ------------------------------------------------------------ console */
 
+/* what each state means for the user: connected or not, and why */
 static const char *const state_names[] = {
-    "off", "starting", "on, no network chosen", "joining", "joined, no address yet",
-    "connected", "failed",
+    "off",
+    "starting the module; not connected",
+    "not connected: no network chosen (wifi scan; wifi join SSID PASSWORD)",
+    "joining the network; not connected yet",
+    "joined, waiting for an address from DHCP; not connected yet",
+    "connected",
+    "the module failed; not connected (wifi on: try again)",
 };
+
+static void say_ip(const char *before, uint32_t ip, const char *after)
+{
+    say("%s%lu.%lu.%lu.%lu%s", before, ip >> 24 & 255, ip >> 16 & 255, ip >> 8 & 255, ip & 255,
+        after);
+}
 
 void wifi_say_status(void)
 {
     struct wifi_status s;
 
     wifi_status(&s);
-    say("Wi-Fi %s: %s; SSID \"%s\"%s; IRQ line %d\n", s.on ? "ON" : "OFF",
-        state_names[s.state], s.ssid, s.have_pass ? ", password set" : "", nwp_irq_line());
+    say("Wi-Fi switch %s: %s\n", s.on ? "ON" : "OFF", state_names[s.state]);
+    if (s.ssid[0])
+        say("network \"%s\"%s\n", s.ssid, s.have_pass ? ", with a password" : ", open");
+    if (s.ip) {
+        say_ip("IP ", s.ip, "");
+        say_ip(", gateway ", s.gateway, "");
+        say(", RSSI %d dBm\n", s.rssi);
+        say("name %s.local; power save %s\n", s.name, s.power_save ? "on" : "off");
+    }
+    if (!s.console_on)
+        say("console: off\n");
+    else if (s.console_client)
+        say_ip("console: a client from ", s.console_client, " is in\n");
+    else if (s.console_listening)
+        say_ip("console: waiting for a client at ", s.ip, ":7050\n");
+    else
+        say("console: on, port %d once connected%s\n", NETCON_PORT,
+            s.console_has_pass ? ", password set" : "");
+    if (s.console_on && s.console_listening)
+        say("web page: http://%s.local/ or http://%lu.%lu.%lu.%lu/, %d browser(s)\n", s.name,
+            s.ip >> 24 & 255, s.ip >> 16 & 255, s.ip >> 8 & 255, s.ip & 255, web_browsers());
     if (s.version[0])
-        say("%s\n", s.version);
+        say("module: %s", s.version);
     if (s.have_mac)
-        say("MAC %02x:%02x:%02x:%02x:%02x:%02x\n", s.mac[0], s.mac[1], s.mac[2], s.mac[3],
+        say(", MAC %02x:%02x:%02x:%02x:%02x:%02x", s.mac[0], s.mac[1], s.mac[2], s.mac[3],
             s.mac[4], s.mac[5]);
-    if (s.ip)
-        say("IP %lu.%lu.%lu.%lu, gateway %lu.%lu.%lu.%lu, RSSI %d dBm\n",
-            s.ip >> 24 & 255, s.ip >> 16 & 255, s.ip >> 8 & 255, s.ip & 255,
-            s.gateway >> 24 & 255, s.gateway >> 16 & 255, s.gateway >> 8 & 255,
-            s.gateway & 255, s.rssi);
+    if (s.version[0] || s.have_mac)
+        say("\n");
     if (s.msg[0])
         say("last: %s\n", s.msg);
     if (s.scanning)
-        say("scanning\n");
+        say("scanning...\n");
+    else if (s.scan_n == 0)
+        say("no networks found\n");
+    else if (s.scan_n > 0)
+        say("networks:\n");
     for (int i = 0; i < s.scan_n; i++)
         say("  %s, %d dBm, channel %d, %s\n", s.scan[i].ssid, s.scan[i].rssi, s.scan[i].channel,
             s.scan[i].secure ? "locked" : "open");

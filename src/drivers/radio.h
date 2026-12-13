@@ -103,6 +103,9 @@ extern volatile int radio_want_nb, radio_want_nr, radio_want_notch;
 /* ours: 1 has the DSP send the carrier's IQ for the reference calibration
  * (src/dsp/fcal.c; scope_rx.h SCOPE_TAG_FCAL_*), 0 stops it */
 extern volatile int radio_want_fcal;
+/* ours: 1 has the DSP send the receive audio at 16 kHz for the web page
+ * (src/dsp/armlink.h, the 7F word; scope_rx.h SCOPE_TAG_AUDIO), 0 stops it */
+extern volatile int radio_want_audio;
 /* every 10 ms or so: the requests above, the DSP's status words (the
  * S-meter), the squelch */
 void radio_poll(void);

@@ -15,6 +15,8 @@ int fat_load(uint32_t cluster, uint32_t size, uint8_t *dest, uint32_t room);
  * @data 4-byte aligned. */
 int fat_write(uint32_t dir, const char *name, const uint8_t *data, uint32_t size,
               uint16_t date, uint16_t time);
+/* Delete file @name from @dir; E_NOFILE if there is none. */
+int fat_delete(uint32_t dir, const char *name);
 /* A file written in parts, bigger than RAM holds: fat_stream_add() each
  * part (4-byte aligned; all but the last a whole number of clusters: a
  * multiple of 64 KB is), then fat_stream_end() names it, replacing a file

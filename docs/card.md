@@ -237,6 +237,7 @@ Any terminal program works too; `help` lists them:
 | `echo TEXT` | print `TEXT` |
 | `ls` | the files in `\IC-705` |
 | `put NAME SIZE CRC [DATE TIME]` | `SIZE` bytes after `ready` to `\IC-705\NAME`, CRC-32 in hex; over 1.5 MB (the staging area) the file goes to the card a megabyte at a time as it arrives, to clusters that become the file only if the CRC is right (`fat_stream_*`) |
+| `rm NAME` | delete `\IC-705\NAME` (`fat_delete`) |
 | `run` | hand the radio over to `APP.BIN` (`BOOT.BIN` only) |
 | `boot` | start `BOOT.BIN` again from the card; it stays in remote mode |
 | `off` | switch off (so does POWER held for 1 s) |
@@ -310,7 +311,7 @@ remote link: `info` shows `settings: SETTINGS.BIN, started N times, saved M`.
 | `LAYOUT.JSN` | the main screen's layout, in place of the built-in one (`src/ui/layout/README.md`) |
 | `IDS.BIN` | the DMR ID database: OpenDMR's ODID format, made with [OpenDMR](https://github.com/va3bpf/OpenDMR)'s `tools/ids/id_db.py build -o IDS.BIN` (RadioID's user list, about 3.2 MB). Read a few sectors at a time, never loaded whole (`src/app/ids.c`). DMR and P25 calls show the caller's callsign, name and place from it; `ids [ID]` on the console looks one up |
 | `CALLLOG.BIN` | the RX HISTORY, the last 100 digital voice calls (`src/app/call_log.c`): `"IC705LOG"`, u16 version, u16 entries, u32 CRC-32, then the entries newest first. Written 10 s after a change |
-| `WIFI.TXT` | the Wi-Fi switch and network (`src/wifi/wifi.c`): text lines `WLAN=ON` or `OFF`, `SSID=`, `PASSWORD=` (WPA/WPA2; empty for an open network); `#` lines are comments. Edit it on a PC, or on the radio (MENU > SET > WLAN Set), which writes it again after a change. The password is stored in plain text. Nothing is written to the Wi-Fi module's own flash |
+| `WIFI.TXT` | the Wi-Fi switch and network (`src/wifi/wifi.c`): text lines `WLAN=ON` or `OFF`, `SSID=`, `PASSWORD=` (WPA/WPA2; empty for an open network), `CONSOLE=ON` or `OFF` (the command line on TCP port 7050, `src/wifi/netcon.c`, and the web page on port 80, `src/wifi/web.c`: the console, the screen as it changes, touch, keys and dials; ON if missing), `CONSOLE_PASSWORD=` (asked for first; empty: none), `NAME=` (the radio's name on the network, found as NAME.local by mDNS; IC705 if missing), `POWER_SAVE=ON` or `OFF` (802.11 power save: less current, but slower and NAME.local is not found; OFF if missing); `#` lines are comments. Edit it on a PC, or on the radio (MENU > SET > WLAN Set), which writes it again after a change. The password is stored in plain text. Nothing is written to the Wi-Fi module's own flash |
 
 ## Source
 
@@ -327,12 +328,15 @@ src/
                card.c (\IC-705, headers), restart.c and tramp.S (boot)
   boot/        BOOT.BIN: main.c (who gets the radio, starting APP.BIN), screen.c
   rtos/        FreeRTOS on this chip: vectors, GIC, tick, hooks, config
-  gui/         LVGL on the LCD: lv_conf.h, lv_port.c
+  gui/         LVGL on the LCD: lv_conf.h, lv_port.c, tiles.c (what changed, for the web page)
   app/         APP.BIN, the radio program: FreeRTOS, LVGL, the gui and power tasks
   ui/          the screens and the layout (ui/layout)
   dsp/         the SHARC program (DSPPROG.BIN)
   modes/       the digital modes; vocoder/ their vocoders
   wifi/        the Wi-Fi module: nwp.c (pins, RSPI1), wifi.c (the task, WIFI.TXT),
+               netcon.c (the command line on TCP port 7050), web.c and
+               web_page.html (the web page on port 80: front panel, screen,
+               receive audio, console),
                port/ (TI's host driver's porting header)
   third_party/ FreeRTOS-Kernel, LVGL, TI SimpleLink host driver, fetched by make
 tools/

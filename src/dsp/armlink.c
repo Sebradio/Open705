@@ -27,6 +27,9 @@ struct dec {
 
 static int k_rx = 2, k_mic = 6, k_tx = 2;     /* M17's, till the ARM says */
 static struct dec d_rx, d_mic;
+static int k_audio;             /* the remote audio's factor, 0 off */
+static struct dec d_audio;
+int link_audio_out;
 static float h_tx[I_TAPS * K_MAX];
 static float x_tx[I_TAPS];      /* the ARM's last samples, [0] the newest */
 static int ph_tx;               /* 48 kHz frames since x_tx[0] came */
@@ -117,6 +120,26 @@ static int sample_word(int tag, float v)
 static int factor(int x)
 {
   return x < 0 || x > K_MAX ? 0 : x;
+}
+
+void link_audio_word(int w)
+{
+  int k = factor(w & 0xFF);
+
+  if (k != k_audio) {
+    k_audio = k;
+    if (k)
+      dec_set(&d_audio, k);
+    link_audio_out = 0;
+  }
+}
+
+void link_audio(float a)
+{
+  float v;
+
+  if (k_audio && dec_put(&d_audio, a * 32768.0f, &v))
+    link_audio_out = sample_word(LINK_TAG_AUDIO, v);
 }
 
 static int rates_seen;
