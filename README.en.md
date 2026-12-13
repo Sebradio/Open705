@@ -10,6 +10,12 @@ without the card.
 This is an independent project. It is not made, supported or endorsed by
 Icom. Using it on your radio is at your own risk.
 
+<p align="center">
+  <img src="docs/images/screen-wfm.png" width="320" alt="FM broadcast with the band scope">
+  <img src="docs/images/screen-mode.png" width="320" alt="Choosing the mode">
+  <img src="docs/images/screen-menu.png" width="320" alt="The menu">
+</p>
+
 ## What it does
 
 - Receive: SSB, CW, RTTY, AM, FM, WFM broadcast, with filters, AGC, NB, NR,
@@ -19,6 +25,18 @@ Icom. Using it on your radio is at your own risk.
 - Transmit: FM, SSB, AM and the digital modes (into a dummy load at low
   power while testing; SSB and AM: see Not yet)
 - Bluetooth headset audio and PTT
+- Wi-Fi: the radio's own web page (port 80): the screen, the receive
+  audio, touch, keys, dials and the console in a browser; and the command
+  line on TCP port 7050. The network is set in `WIFI.TXT` on the card, or
+  at SET > WLAN Set (see `docs/card.md`)
+- GPS: the receiver, its page (sky plot, locator, position), and the
+  status bar's clock from its time, with a UTC offset (SET > Time Set)
+- Charging while switched on, as stock; the RX/TX and CHARGE LEDs; a SET >
+  Battery page with the charger's state, the battery's voltage, the charge
+  and discharge current, and the external supply's voltage, current and
+  kind
+- Reference calibration (SET > Function > REF Adjust, against WWV or CHU);
+  the receiver's calibration read from the EEPROM
 - Touch UI (LVGL), main dial, keys and knobs
 
 ## How it starts
@@ -42,7 +60,9 @@ What is still missing; the menus and keys say "not yet" for these:
 - **Bluetooth pairing**: a new device cannot be paired from Open705 yet. A
   headset paired before under the stock firmware works as it is: it
   connects by itself after start-up, with audio and PTT.
-- **Wi-Fi (WLAN)**: none, network remote control included.
+- **Wi-Fi**: the web page cannot transmit yet (microphone, PTT) or hold
+  a key down; no CI-V over LAN, so the stock RS-BA1 and Icom's apps do not
+  connect.
 - **Transmit**: FM and the digital modes work. SSB (USB/LSB) and AM
   transmit, but have only been tried on V/UHF at low power; still
   missing: power control and ALC (whether the power follows RF POWER
@@ -51,12 +71,30 @@ What is still missing; the menus and keys say "not yet" for these:
   fixed at 300..2700 Hz) and AM over-modulation protection. CW and RTTY
   only send a carrier while PTT is held: no key or keyer, no FSK for
   RTTY.
-- **SET menu**: none of its groups yet.
+- **SET menu**: Function (REF Adjust only), Time Set, WLAN Set and our
+  own Battery; the other groups not yet.
 - **Menu functions**: AUDIO, VOICE, METER, SWR, MEMORY, SCAN, MPAD, RECORD,
-  DV MEMORY, CS, DV A-RPLY, DV GW, PICTURE, GPS, DTMF, PRESET.
+  DV MEMORY, CS, DV A-RPLY, DV GW, PICTURE, DTMF, PRESET.
 - **Keys**: SPEECH, CALL, MPAD, SCAN, TWIN PBT push, the microphone's V/M.
-- **GPS**, **CI-V control**, **USB audio for a computer**: none yet. USB is
-  used only to update the programs.
+- **CI-V control**, **USB audio for a computer**: none yet. USB is used
+  only to update the programs and for the command line.
+- **WFM stereo and RDS**: the stock FPGA gives mono only (see Plans).
+
+## Plans
+
+Larger work than what is under Not yet:
+
+- **Our own FPGA design**: the FPGA (Cyclone 10 LP 10CL025, IC521) is
+  loaded with the stock configuration, whose format is not published: it
+  cannot be read or changed. In WFM it gives only a 48 kHz mono signal,
+  with nothing above the 19 kHz pilot, so there can be no stereo and no
+  RDS (`docs/ic705/DSP.md`, "What SPORT4B carries in WFM"). A design of
+  our own, made with Quartus Prime Lite, could give WFM stereo and RDS,
+  wider or continuous band scope data, and a receive path set as we need.
+  It has to do all the stock design does (the ADC interface,
+  down-conversion and decimation, the band scope, the transmit path, the
+  links to the SHARC and the ARM); the first step is a map of IC521's
+  pins and the parts around it, from the service manual.
 
 ## Building
 
@@ -73,12 +111,13 @@ python3 build.py
   it copies the code onto WSL's own disk (`~/open705`), builds there and
   copies the results back.
 
-The first run fetches and builds, into `src/third_party/` (not in git):
+The first run fetches and builds these. The compilers go into
+`~/.cache/open705/`, once per machine, for every copy of the repository;
+FreeRTOS and LVGL into `src/third_party/` (not in git):
 
 - the ARM compiler: Arm's GNU Arm Embedded Toolchain 9-2020-q2-update
   (about 140 MB, checked by SHA-256), the version the radio is tested with.
-  One of that version already on the PATH is used as it is; the download
-  is kept in `~/.cache/open705/` for next time;
+  One of that version already on the PATH is used as it is;
 - FreeRTOS and LVGL;
 - the SHARC compiler,
   [va3bpf/sharc-toolchain](https://github.com/va3bpf/sharc-toolchain),
@@ -117,6 +156,7 @@ when something goes wrong: `docs/install.md`
 | `src/ui/`, `src/gui/` | the screens; LVGL on the LCD |
 | `src/drivers/`, `src/lib/`, `src/fs/`, `src/remote/`, `src/rtos/` | hardware, helpers, FAT, remote access, FreeRTOS on this chip |
 | `src/modes/`, `src/vocoder/` | the digital voice modes and their vocoders |
+| `src/wifi/` | the Wi-Fi module, the web page and the network command line |
 | `src/dsp/` | the SHARC program, `DSPPROG.BIN` |
 | `src/tests/` | host tests |
 | `decoder/` | reads Icom's `.dat` packages (from sq6emm) |

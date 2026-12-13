@@ -16,7 +16,13 @@
  * the window; where they come from (the main DSP) is not this widget's
  * business. Until the first line, "NO SCOPE DATA" shows.
  *
- * There is one scope: its pixel buffers are static (about 100 KB). */
+ * Its size: the layout gives the normal top and height and the top when
+ * enlarged (EXPD, the bottom stays); in either, the spectrum and the
+ * waterfall share the rows between the header and the axis, or one of
+ * them has them all (ui_scope_set_view).
+ *
+ * There is one scope: its pixel buffers are static (about 300 KB, for the
+ * tallest picture). */
 #ifndef UI_SCOPE_H
 #define UI_SCOPE_H
 
@@ -25,11 +31,12 @@
 #include "lvgl.h"
 
 #define UI_SCOPE_HEAD_H  14             /* the header strip */
-#define UI_SCOPE_SPEC_H  50             /* the spectrum's height */
-#define UI_SCOPE_WF_H    37             /* the waterfall's */
 #define UI_SCOPE_AXIS_H  16             /* the frequency labels */
-#define UI_SCOPE_HEIGHT (UI_SCOPE_HEAD_H + UI_SCOPE_SPEC_H + UI_SCOPE_WF_H + UI_SCOPE_AXIS_H)
+#define UI_SCOPE_HEIGHT  117            /* the height when the layout gives none */
+#define UI_SCOPE_ROWS_MAX 160           /* the most rows a picture can have */
 #define UI_SCOPE_SPOTS   8
+
+enum ui_scope_show { UI_SCOPE_BOTH, UI_SCOPE_SPECTRUM, UI_SCOPE_WATERFALL, UI_SCOPE_SHOWS };
 
 struct ui_spot {                        /* a label over a signal */
     uint32_t hz;
@@ -38,6 +45,11 @@ struct ui_spot {                        /* a label over a signal */
 };
 
 lv_obj_t *ui_scope_create(lv_obj_t *parent, int y);
+/* Where it goes: top @y and height @h normally, top @expd_y enlarged
+ * (the same bottom); @expd_y 0: no larger size */
+void ui_scope_set_geometry(lv_obj_t *scope, int y, int h, int expd_y);
+/* Enlarged or not, and which pictures */
+void ui_scope_set_view(lv_obj_t *scope, bool expd, enum ui_scope_show show);
 /* What the width shows: the window's centre and span, Hz; @fixed: FIX
  * (the corners show the edge frequencies), else CENTER */
 void ui_scope_set_span(lv_obj_t *scope, uint32_t centre, uint32_t span, bool fixed);

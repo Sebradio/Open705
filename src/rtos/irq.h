@@ -20,5 +20,8 @@ void irq_stop(void);                    /* everything off and ended, the GIC off
 /* @fn for interrupt @id from now on, enabled */
 void irq_attach(unsigned id, void (*fn)(void), unsigned prio, enum irq_trigger trigger);
 void irq_detach(unsigned id);
+/* interrupt @id masked or not, its handler kept (a level interrupt whose
+ * source is cleared later, by a task) */
+void irq_enable(unsigned id, int on);
 
 #endif

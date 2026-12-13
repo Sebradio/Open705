@@ -32,6 +32,7 @@
                 the ARM's frequency to tx.c (their protocols and
                 vocoders run on the ARM, src/modes)
        tx.c     the transmitter's modulators
+       fcal.c   the carrier's IQ for the ARM's reference calibration
 
    g21k's C: int and float are 32 bits, C89 (declarations first). */
 
@@ -43,6 +44,7 @@
 #include "tx.h"
 #include "status.h"
 #include "armlink.h"
+#include "fcal.h"
 
 /* Read by tools/sharc/test_dsp_boot.py through the build's symbol dump:
    keep their names. */
@@ -210,8 +212,14 @@ static int transmitting;
    writes hh vvvvvv to the IOP register aaaa; 7C 01 0001 sends the
    transmit audio's source (7B), 7C 00 0001 the microphone's slot 0, a
    sample a frame, in SSIF3's slot 0 ("scope dv N" shows the top 16
-   bits); 7C000000 stops it. */
+   bits); 7C000000 stops it. With PROBE_WFM 1, 7C 02 0001 and 7C 03 0001
+   send SPORT4B's slot 0 and 1 (the FPGA's wide-FM output; DSP.md, "What
+   SPORT4B carries in WFM"). */
+#define PROBE_WFM 0
 static int iop_addr, iop_hi, probe, probe_slot;
+#if PROBE_WFM
+static int probe_b[2];          /* this frame's SPORT4B slots */
+#endif
 /* The word 75 00 00 0L (ours, a test of the digital modes' transmitters):
    L = 1, the transmitter runs while receiving, its IQ the receiver's
    input instead of the FPGA's (nothing goes to the FPGA): the mode's own
@@ -251,7 +259,12 @@ static int probe_word(void)
 
   n++;
   return (int)0xC0000000 | (n & 0x3F) << 24
+#if PROBE_WFM
+    | (((probe_slot >= 2 ? probe_b[probe_slot & 1]
+         : probe_slot ? src_word() : buf_m[mic_at]) >> 16) & 0xFFFF) << 8;
+#else
     | (((probe_slot ? src_word() : buf_m[mic_at]) >> 16) & 0xFFFF) << 8;
+#endif
 }
 
 /* One command word from the ARM: its polls and version requests
@@ -292,15 +305,19 @@ static void command(int w)
     bt_gain = (float)(w & 0xFFFF) * (1.0f / 256.0f);
   else if (top == 0x77)
     audio_out = w & 3;          /* ours: speaker, Bluetooth, both */
+  else if (top == 0x72)
+    fcal_command(w);            /* ours: the calibration's IQ (fcal.c) */
   else if (top == 0x73)
     link_rate_word = w;         /* ours: the rates of the modes on the ARM (armlink.h) */
   else if (top == 0x7C) {       /* stream the microphone to the ARM */
     probe = w & 0xFFFF;
-    probe_slot = (w >> 16) & 1;
+    probe_slot = (w >> 16) & (PROBE_WFM ? 3 : 1);
   } else if (top == 0x7E)
     tx_test(w);                 /* ours: the transmit test signal (tx.c) */
   else if (top == 0x7D)
     tx_tone(w);                 /* and its tone */
+  else if (top == 0x7F)
+    link_audio_word(w);         /* ours: the remote audio (armlink.h) */
   else if (top == 0x00) {
     transmitting = (w >> 23) & 1;
     rf_txrx(w);
@@ -359,6 +376,7 @@ int play_echo;
 int play_audio = 1;             /* the ARM's sound in the digital modes */
 /* the modes on the ARM (armlink.h): their words */
 int link_rate_word = 0x73020602, link_play_word, link_out;
+static int fcal_out;            /* fcal.c's word, when link_out has none */
 
 /* where SPORT5B writes less where SPORT4A does, words */
 int play_skew(void)
@@ -449,6 +467,10 @@ int main(void)
     f.q = buf_a[rd + 1];
     f.fm = buf_b[rd];
     f.fm1 = buf_b[rd + 1];
+#if PROBE_WFM
+    probe_b[0] = f.fm;
+    probe_b[1] = f.fm1;
+#endif
     /* to the ARM (SSIF3): the band scope's words in slot 1; in slot 0 a
        digital mode's sample (armlink.h), a debugging word, or 0.
        Not the WFM signal there, as before: the ARM takes the scope's slot
@@ -460,7 +482,13 @@ int main(void)
     mic_at = (rd - 8) & (NBUF_M - 1);   /* as buf_sc */
     play_take(rd);
     t = link_out;               /* a mode on the ARM: its sample */
-    link_out = 0;
+    if (!t)
+      t = fcal_out;             /* or the calibration's IQ */
+    link_out = fcal_out = 0;
+    if (!t) {
+      t = link_audio_out;       /* or the remote audio, in a frame they left free */
+      link_audio_out = 0;
+    }
     buf_t[wr] = play_echo ? play_dbg[3] : probe ? probe_word() : t;
     buf_t[wr + 1] = scope_frame(buf_sc[(rd - 8) & (NBUF - 1)],
                                 buf_sc[(rd - 7) & (NBUF - 1)]);
@@ -478,12 +506,15 @@ int main(void)
     }
     a = transmitting && setup.mode >= RX_DSTAR ? 0.0f : clamp(rx->frame(&f));
     a = play_out(a, setup.mode);
+    if (!transmitting)
+      fcal_out = fcal_frame(&f);
     t = cycles() - t;
     if (t > frame_max)
       frame_max = t;
     status_frame(rx->power());  /* the S-meter */
     if (!squelch_open)
       a = 0.0f;
+    link_audio(a);              /* the web page's (armlink.h) */
 
     /* both slots the same (mono): the USB codec plays the right one, the
        speaker codec the left */

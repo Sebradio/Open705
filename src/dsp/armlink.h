@@ -22,7 +22,13 @@
    0 between.
 
    One receive machine for all of them (rx_link): the channel 12.5 kHz
-   wide, NXDN48's 6.25. One transmitter: link_tx_start(), link_tx(). */
+   wide, NXDN48's 6.25. One transmitter: link_tx_start(), link_tx().
+
+   Remote audio (ours, for the web page): the word 7F 00 00 kk has the
+   receive audio as the speaker gets it before its gain (squelched; a
+   digital mode's the ARM's own) decimated by k and sent as
+       1A......  the receive audio, Q15
+   in slot 0's frames the others leave free; kk 0 stops it. */
 #ifndef ARMLINK_H
 #define ARMLINK_H
 
@@ -30,6 +36,7 @@
 
 #define LINK_TAG_RX  0x1D
 #define LINK_TAG_MIC 0x1E
+#define LINK_TAG_AUDIO 0x1A
 #define LINK_PLAY_TX 2          /* the DCR_PLAY word's bits 15..8 */
 #define LINK_DEV_FULL 4000.0f   /* Hz at full scale (src/modes/m17.h M17_DEV_FULL) */
 
@@ -38,6 +45,10 @@ extern int link_play_word;              /* this frame's word from the ARM */
 extern int link_out;                    /* the word for the ARM, 0 none: main.c sends it next frame */
 
 extern const struct rx_machine rx_link; /* RX_DSTAR .. RX_NXDN96 */
+
+extern int link_audio_out;              /* the remote audio's word, 0 none: sent in a free frame */
+void link_audio_word(int w);            /* the 7F word */
+void link_audio(float a);               /* every frame: the receive audio, -1..1 */
 
 void link_tx_start(void);
 /* every frame while transmitting: a 48 kHz sample of the transmit audio

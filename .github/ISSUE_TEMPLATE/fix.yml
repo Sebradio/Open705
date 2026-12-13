@@ -1,0 +1,41 @@
+name: Proposed fix
+description: You found the cause of a problem and have a fix to suggest (from you or an AI assistant). We build it in.
+labels: [proposed fix]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sending it. An issue with a sample fix is the fastest way in: we build it in, test it on our radios and credit you. No pull request needed.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release you installed, or the `develop` commit you read the code at.
+      placeholder: "v0.1.0"
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What goes wrong, and how to make it happen.
+  - type: textarea
+    id: cause
+    attributes:
+      label: The cause
+      description: What you found, with file and line where you can.
+  - type: textarea
+    id: fix
+    attributes:
+      label: Sample fix
+      description: A small diff or the changed code. It doesn't have to be final.
+      render: diff
+  - type: textarea
+    id: tested
+    attributes:
+      label: How you checked it
+      description: For example a radio and which build, the emulator, or the host tests.
+  - type: checkboxes
+    id: clean
+    attributes:
+      label: Clean to use
+      options:
+        - label: Nothing here comes from Icom's firmware or from code with an incompatible licence, it writes neither the radio's flash nor its EEPROM, and it's mine (or my AI assistant's) to give.

@@ -49,6 +49,10 @@ struct radio_state {
 };
 extern struct radio_state radio;
 
+/* the S-meter field @m (radio.smeter) as stock's S value for the band the
+ * receiver is on: 0 S0, 8191 S9, 16383 S9+60 dB (the radio's calibration) */
+int radio_smeter_scaled(int m);
+int radio_smeter_db(int m);             /* @m in dB over S9, -54 (S0) .. +60, as stock draws it */
 void radio_init(void);                  /* after dsp_start(): the stock firmware's next words */
 /* @hz in @mode (radio_mode_ok); -1 if the radio cannot. From the task that
  * owns RSPI3; other tasks use radio_request(). */
@@ -96,10 +100,17 @@ extern volatile int radio_want_rit;         /* the offset, Hz; RADIO_RIT_NONE no
 /* taken by radio_poll() once, then -1 again */
 extern volatile int radio_want_filter, radio_want_agc, radio_want_preamp;
 extern volatile int radio_want_nb, radio_want_nr, radio_want_notch;
+/* ours: 1 has the DSP send the carrier's IQ for the reference calibration
+ * (src/dsp/fcal.c; scope_rx.h SCOPE_TAG_FCAL_*), 0 stops it */
+extern volatile int radio_want_fcal;
+/* ours: 1 has the DSP send the receive audio at 16 kHz for the web page
+ * (src/dsp/armlink.h, the 7F word; scope_rx.h SCOPE_TAG_AUDIO), 0 stops it */
+extern volatile int radio_want_audio;
 /* every 10 ms or so: the requests above, the DSP's status words (the
  * S-meter), the squelch */
 void radio_poll(void);
 void radio_sub2_send(void);           /* sub-CPU register 2, if it changed (any task) */
+int radio_rx_led(void);                /* 1: the RX LED on (squelch open, or a digital call) */
 
 /* Transmit (radio.c, "transmit"): radio_want_tx = seconds (at most 30) to
  * transmit, 0 to stop; radio_poll() carries it out. radio_want_dsp_flash

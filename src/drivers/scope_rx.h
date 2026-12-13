@@ -38,5 +38,15 @@ extern volatile int scope_dv_n;
 #define SCOPE_TAG_RX  0x1D
 #define SCOPE_TAG_MIC 0x1E
 extern void (*scope_rx_sample)(int tag, int16_t s);
+/* The same kind of words from src/dsp/fcal.c while the reference
+ * calibration runs (radio_want_fcal): the carrier's I, then its Q, 1000
+ * pairs a second. Handed to scope_fcal_sample if set. */
+#define SCOPE_TAG_FCAL_I 0x1B
+#define SCOPE_TAG_FCAL_Q 0x1C
+extern void (*scope_fcal_sample)(int tag, int16_t s);
+/* The receive audio for the web page (src/dsp/armlink.h, the 7F word;
+ * radio_want_audio), 16 kHz: handed to scope_audio_sample if set. */
+#define SCOPE_TAG_AUDIO 0x1A
+extern void (*scope_audio_sample)(int16_t s);
 
 #endif

@@ -184,6 +184,21 @@ python3 tools/ic705_update.py --run
 
 （见 `docs/card.md` 的 remote mode。）电台的 flash 不会再被改动。
 
+电台连上 Wi-Fi 之后（MENU > SET > WLAN Set，或在 USB 控制台输入 `wifi join
+SSID 密码`），也可以不接线，通过网络更新：`--host` 填电台的名字 `ic705.local`
+（mDNS；`WIFI.TXT` 里的 `NAME`），或 WLAN Set 页面上显示的地址，`--restart` 让新的
+`APP.BIN` 立即启动。
+
+```sh
+python3 tools/ic705_update.py --host ic705.local src/build/app/APP.BIN --restart
+```
+
+如果 `WIFI.TXT` 里设了 `CONSOLE_PASSWORD`，再加上 `--password`。
+
+用浏览器打开 `http://ic705.local/`，就是电台自己的网页：按 IC-705 前面板排布，有实时更新的
+屏幕（用鼠标点击、拖动即触摸，滚轮转主旋钮）、按键和旋钮（拖动或滚轮旋转，单击按下）、
+接收音频（喇叭格栅里的 AUDIO），下方是控制台（先显示日志，之后可像 USB 一样输入命令）。
+
 ## 恢复原厂
 
 用 SET > SD Card > Firmware Update 安装官方固件包（`705E140.dat`，或 Icom 更新的

@@ -1,0 +1,42 @@
+name: Bug report
+description: Something on the radio doesn't work as the README says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. We fix bugs in the official releases: a bug seen only on another build (your own, or someone else's changed one) is closed unless it also happens on an official release. Things listed under "Not yet" in the README are known to be missing.
+  - type: input
+    id: radio
+    attributes:
+      label: Radio
+      description: The radio's version (E, J, ...) and its stock firmware version, from SET → Others → Information → Version under the stock firmware.
+      placeholder: "IC-705 E, stock firmware 1.40"
+  - type: input
+    id: version
+    attributes:
+      label: Open705 version
+      description: The release you installed, or the commit you built.
+      placeholder: "v0.1.0"
+  - type: dropdown
+    id: official
+    attributes:
+      label: Official or other build
+      options:
+        - An official release (GitHub Releases)
+        - Another build (my own, a develop build, or someone else's)
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what happened, what you expected. The keys and dials you used help most; every time or only sometimes?
+      placeholder: |
+        1. MODE → USB, tune to 14.200
+        2. Turn the AF gain up
+
+        Expected the noise to get louder. No sound at all, every time.
+  - type: textarea
+    id: files
+    attributes:
+      label: Anything else
+      description: A screenshot (`tools/ic705_update.py --shot screen.png`) or a photo of the screen, the console's output, the antenna or second radio involved.

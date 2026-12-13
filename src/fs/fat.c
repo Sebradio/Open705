@@ -551,6 +551,41 @@ fail:
     return r;
 }
 
+/* Delete file @name from @dir: its entry (and the long-name parts just
+ * before it in the same sector) marked free, then its chain given back.
+ * Power lost in between leaves only lost clusters. */
+int fat_delete(uint32_t dir, const char *name)
+{
+    char n83[11];
+    uint32_t lba, first;
+    int index, found, r;
+    uint8_t *e;
+
+    name83(name, n83);
+    if ((r = dir_slot(dir, n83, &lba, &index, &found)))
+        return r;
+    if (!found)
+        return E_NOFILE;
+    if ((r = read_sector(lba)))
+        return r;
+    e = sec + 32 * index;
+    first = le16(e + 26) | (v.fat32 ? le16(e + 20) << 16 : 0);
+    e[0] = 0xE5;
+    for (int i = index - 1; i >= 0 && (sec[32 * i + 11] & 0x0F) == 0x0F; i--)
+        sec[32 * i] = 0xE5;             /* its long name */
+    dirty = 1;
+    if ((r = write_back()))
+        return r;
+    if (first && (r = free_chain(first)))
+        return r;
+    if (v.fsinfo_lba && !(r = read_sector(v.fsinfo_lba)) &&
+        le32(sec) == 0x41615252u && le32(sec + 484) == 0x61417272u) {
+        put32(sec + 488, 0xFFFFFFFFu);  /* free count: unknown */
+        dirty = 1;
+    }
+    return write_back();
+}
+
 int fat_write(uint32_t dir, const char *name, const uint8_t *data, uint32_t size,
               uint16_t date, uint16_t time)
 {

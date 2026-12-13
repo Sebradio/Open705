@@ -3,15 +3,16 @@
 
     python3 build.py [--test] [--system-gcc] [--distro NAME]
 
-Fetches what it needs the first time, into src/third_party/ (not in git):
+Fetches what it needs the first time. The compilers go into
+~/.cache/open705, once per machine, for every copy of the repository:
 
   - the ARM compiler: Arm's GNU Arm Embedded Toolchain 9-2020-q2-update,
     the version the radio is tested with, checked by its SHA-256 (one of
-    that version on the PATH is used instead; the download is kept in
-    ~/.cache/open705);
-  - FreeRTOS and LVGL (src/Makefile does that);
+    that version on the PATH is used instead);
   - the SHARC compiler, github.com/va3bpf/sharc-toolchain, cloned at a
     fixed commit and built (tools/sharc/build_dsp.py).
+
+FreeRTOS and LVGL go into src/third_party/ (src/Makefile fetches them).
 
 Then builds BOOT.BIN and APP.BIN (src/Makefile) and DSPPROG.BIN, and puts
 them in build/card/IC-705/, ready to copy to the card. With an official
@@ -44,7 +45,6 @@ import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
-THIRD = REPO / "src" / "third_party"
 CARD = REPO / "build" / "card" / "IC-705"
 
 GCC_NAME = "gcc-arm-none-eabi-9-2020-q2-update"
@@ -88,9 +88,10 @@ def download(url, dest):
 
 def arm_gcc():
     """The bin/ directory of the pinned ARM compiler: one already on the PATH
-    when it is that version, else our own, fetched the first time. The
-    download is kept in ~/.cache/open705, for other copies of the repo."""
-    home = THIRD / GCC_NAME
+    when it is that version, else our own, fetched and unpacked once into
+    ~/.cache/open705, for every copy of the repository."""
+    cache = Path.home() / ".cache" / "open705"
+    home = cache / GCC_NAME
     if (home / "bin" / "arm-none-eabi-gcc").exists():
         return home / "bin"
     on_path = shutil.which("arm-none-eabi-gcc")
@@ -104,7 +105,6 @@ def arm_gcc():
         sys.exit(f"build: no ARM compiler download for {machine}; install arm-none-eabi-gcc "
                  "and use --system-gcc")
     arch, sha = GCC_SHA256[machine]
-    cache = Path.home() / ".cache" / "open705"
     cache.mkdir(parents=True, exist_ok=True)
     tar = cache / f"{GCC_NAME}-{arch}.tar.bz2"
     if not tar.exists():
@@ -117,9 +117,9 @@ def arm_gcc():
         tar.unlink()
         sys.exit(f"build: {tar.name}: SHA-256 {h.hexdigest()}, expected {sha}; deleted, run again")
     print(f"+ unpack {tar.name}", flush=True)
-    THIRD.mkdir(parents=True, exist_ok=True)
     with tarfile.open(tar) as t:
-        t.extractall(THIRD)
+        t.extractall(cache)
+    tar.unlink()
     return home / "bin"
 
 

@@ -1,0 +1,19 @@
+name: Question or something else
+description: Installation, compatibility, how to use it, or anything else
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [README](https://github.com/va3bpf/Open705/blob/develop/README.en.md) and the [installation guide](https://github.com/va3bpf/Open705/blob/develop/docs/install.md) answer many questions.
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like to ask or share?
+      description: Add your radio's version (E, J, ...) if it matters.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Optional. The Open705 release you installed, or the stock firmware version.
+      placeholder: "v0.1.0"

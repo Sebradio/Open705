@@ -18,6 +18,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "board.h"
+#include "charger.h"
 #include "dials.h"
 #include "dsp.h"
 #include "input.h"
@@ -29,6 +30,8 @@
 #include "power.h"
 #include "radio.h"
 #include "bt.h"
+#include "gps.h"
+#include "refcal.h"
 #include "radio_ui.h"
 #include "remote.h"
 #include "remote_task.h"
@@ -45,6 +48,9 @@
 #include "sublink.h"
 #include "usb.h"
 #include "watchdog.h"
+#include "wifi.h"
+#include "netcon.h"
+#include "web.h"
 
 #define APP_NAME "IC-705 LVGL 0.2 (FreeRTOS " tskKERNEL_VERSION_NUMBER ", LVGL 9.2.2)"
 
@@ -180,6 +186,11 @@ static void gui_task(void *arg)
             }
             if (++tenths % 10 == 0) {
                 uint32_t s = xTaskGetTickCount() / configTICK_RATE_HZ;
+                struct settings set;
+
+                settings_get(&set);     /* charging while on, as SET (or "charger") says */
+                charger.enabled = !set.charge_off;
+                charger_poll();         /* the source, the charger's limits, the CHARGE LED */
 
                 lv_label_set_text_fmt(uptime, "Uptime:  %02u:%02u:%02u",
                                       (unsigned)(s / 3600 % 100), (unsigned)(s / 60 % 60),
@@ -240,15 +251,29 @@ static void info(void)
 
 void app_switch_off(void)
 {
+    gps_off_wait(6000);                 /* the GNSS receiver stopped and saved, as stock */
     bt_off_wait(2500);                  /* the BT module told and off first, as stock */
+    wifi_off_wait(3000);                /* the Wi-Fi module stopped (sl_Stop), as stock */
     vTaskSuspendAll();                  /* nobody else draws or touches USB now */
+    charger_switch_off();               /* the CHARGE LED off; the charger goes on as set */
     watchdog_stop();                    /* the remote task stops too; POWER may stay held */
-    if (!remote_busy())                 /* not with the card mid-write */
+    if (!remote_busy()) {               /* not with the card mid-write */
         settings_save();
+        wifi_file_poll();               /* a Wi-Fi change not yet on the card */
+    }
     for (int i = 0; i < LCD_W * LCD_H; i++)
         FB[i] = 0;
     usb_stop();
     power_off();
+}
+
+/* "boot", "restart" (remote task): the Wi-Fi module stopped, left
+ * powered for the next program (wifi.c, stop); a network client hears
+ * what was said until then */
+void app_leaving(void)
+{
+    wifi_leave_wait(3000);
+    wifi_file_poll();
 }
 
 static void power_task(void *arg)
@@ -282,7 +307,18 @@ static void dsp_task(void *arg)
 
     bt_init();                          /* Bluetooth: its task, at the same time as */
     bt_start();                         /* the DSP's start (it needs nothing of it) */
+    gps_init();                         /* the GNSS receiver: the same */
+    wifi_init();                        /* Wi-Fi: as WIFI.TXT says, once the card is read */
     dsp_files_wait(5000, &fpga, &prog);  /* FPGA.BIN, DSPPROG.BIN if on the card */
+    {
+        struct settings s;              /* the card is read: GPS on or off as left */
+
+        settings_get(&s);
+        gps_set_on(!s.gps_off);
+        if (s.ref_trim)                 /* the reference's calibrated trim, before */
+            radio_ref_trim(s.ref_trim - 1);  /* radio_init() starts its PWM with it */
+
+    }
     if (dsp_start(fpga, prog) == DSP_OK) {
         struct settings s;
 
@@ -339,6 +375,7 @@ static void card_ready(void)
     dsp_files_load();                   /* first: the dsp task waits for it */
     ui_cmd_started();
     call_log_load();
+    wifi_file_load();
 }
 
 /* the remote task's turn, as the card's owner: ID lookups, the RX HISTORY */
@@ -346,6 +383,7 @@ static void card_poll(void)
 {
     ids_poll();
     call_log_poll();
+    wifi_file_poll();
 }
 
 
@@ -363,8 +401,14 @@ int main(void)
     xTaskCreate(power_task, "power", 512, 0, 3, 0);
     xTaskCreate(dsp_task, "dsp", 1024, 0, 1, 0);
     voc_start();                        /* the vocoders' task (voc_cmd.c) */
+    refcal_init();                      /* the reference's calibration (refcal.c) */
     remote_task_extend(ui_commands, ui_n_commands, card_ready);
     remote_task_poll(card_poll);
+    remote_add_link(&netcon_link);      /* the command line on the network too */
+    for (int i = 0; i < WEB_BROWSERS; i++)
+        remote_add_link(&web_links[i]); /* and on the web page */
+    web_set_input(ui_remote_input);
+    scope_audio_sample = web_audio_sample;  /* the receive audio for it */
     remote_task_start(APP_NAME, info);
     vTaskStartScheduler();
     vAssertCalled(__FILE__, __LINE__);
