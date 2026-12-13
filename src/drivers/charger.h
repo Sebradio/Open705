@@ -16,8 +16,12 @@ struct charger_state {
     int ichg_ma, idchg_ma;              /* its ADC: into the battery, out of it */
     int vbat_mv, vsys_mv, vbus_mv;      /* its ADC */
     int iin_ma;                         /* its ADC: from the source */
-    uint16_t status;                    /* ChargerStatus as last read */
+    uint16_t status;                    /* ChargerStatus as last read: CHARGER_* */
+    unsigned polls;                     /* charger_poll()s so far: a new reading */
 };
+#define CHARGER_FAST    (1u << 10)      /* IN_FCHRG: fast charge */
+#define CHARGER_PRE     (1u << 9)       /* IN_PCHRG: pre-charge */
+#define CHARGER_LIMITED (3u << 11)      /* IN_VINDPM, IN_IINDPM: the source at its limit */
 extern struct charger_state charger;
 
 /* once a second, from one task: the source looked at, the charger set as

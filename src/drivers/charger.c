@@ -160,4 +160,5 @@ void charger_poll(void)
 
     charger.charging = want && (st & ST_CHARGING);
     led(charger.charging);
+    charger.polls++;
 }
