@@ -25,6 +25,8 @@
 #include "call_log.h"
 #include "call_ui.h"
 #include "voc_cmd.h"
+#include "radio.h"
+#include "refcal.h"
 
 #define LAYOUT_FILE "LAYOUT.JSN"
 
@@ -237,10 +239,32 @@ static int cmd_ids(int argc, char **argv)
     return CMD_OK;
 }
 
+/* "refcal": the reference's calibration (refcal.h) */
+static int cmd_refcal(int argc, char **argv)
+{
+    if (argc && same_text(argv[0], "start")) {
+        refcal_start();
+    } else if (argc && same_text(argv[0], "stop")) {
+        refcal_stop();
+    } else if (argc && same_text(argv[0], "meas")) {
+        refcal_measure();               /* about 15 s: "refcal" then shows it (the
+                                           remote task must not wait: the watchdog) */
+    } else if (argc) {
+        return CMD_USAGE;
+    }
+    say("state %d, %s; at %lu Hz, trim %03x\n", refcal.state, refcal.msg, (unsigned long)radio.hz, radio_ref);
+    if (refcal.have)
+        say("carrier %d mHz, %d ppb, SNR %d dB; lines -200 %d, -100 %d, +100 %d, +200 %d dB\n",
+            refcal.off_mhz, refcal.err_ppb, refcal.snr_db,
+            refcal.line_db[0], refcal.line_db[1], refcal.line_db[2], refcal.line_db[3]);
+    return CMD_OK;
+}
+
 const struct remote_command ui_commands[] = {
     { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|touch X Y|key NAME|dial NAME N", 1,
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
     { "call", "[show OFF|LINE|CARD]", 0, "the digital voice call now, or the last (drivers/call_rx.c); how it shows", cmd_call },
+    { "refcal", "[start|stop|meas]", 0, "the reference's calibration; meas: a carrier near here, measured (refcal.c)", cmd_refcal },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };

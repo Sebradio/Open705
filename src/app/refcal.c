@@ -2,7 +2,7 @@
  *
  * The carrier's IQ: src/dsp/fcal.c sums the receiver's baseband (centred
  * on the tuned frequency, a station above it at a positive frequency) over
- * 48 frames and sends the sums, 1000 a second, as two slot-0 words each;
+ * 40 frames and sends the sums, 1200 a second, as two slot-0 words each;
  * scope_rx.c hands them to on_sample() in the radio task, which keeps
  * them in a ring. This task does the rest, with the VFP (built with the
  * modes' FPU flags, src/Makefile).
@@ -12,9 +12,11 @@
  *     powers summed; the strongest bin within +-COARSE_HZ, its neighbours'
  *     parabola for the fraction of a bin: about 0.1 Hz. The peak against
  *     the mean of the bins round it is the carrier's SNR, which says if
- *     the station is good enough;
+ *     the station is good enough. The same spectra show the station's
+ *     mark (refcal.h): the strongest bin within MARK_BINS of 100 and
+ *     200 Hz either side of the carrier, against the median bin;
  *   - fine: FINE_N samples mixed down by the coarse frequency and summed
- *     in blocks of 100 (10 a second: the station's tones and ticks, 100 Hz
+ *     in blocks of 120 (10 a second: the station's tones and ticks, 100 Hz
  *     and more from the carrier, are gone), then the mean phase step
  *     between blocks: the rest of the offset, to a few mHz over 10 s
  *     (the ionosphere's Doppler moves HF carriers by about that much).
@@ -42,21 +44,27 @@
 #include "refcal.h"
 
 const struct refcal_station refcal_stations[REFCAL_STATIONS] = {
-    { 3330000, "CHU 3.330" }, { 7850000, "CHU 7.850" }, { 14670000, "CHU 14.670" },
-    { 2500000, "WWV 2.5" }, { 5000000, "WWV 5" }, { 10000000, "WWV 10" },
-    { 15000000, "WWV 15" }, { 20000000, "WWV 20" }, { 25000000, "WWV 25" },
+    /* CHU: upper sideband with its carrier, so its 1 kHz ticks come on one
+     * side (which, depends on how the IQ is turned: either is taken) */
+    { 3330000, "CHU 3.330", 200, 0 }, { 7850000, "CHU 7.850", 200, 0 },
+    { 14670000, "CHU 14.670", 200, 0 },
+    /* WWV and WWVH: AM, the 100 Hz time code on both sides */
+    { 2500000, "WWV 2.5", 100, 1 }, { 5000000, "WWV 5", 100, 1 },
+    { 10000000, "WWV 10", 100, 1 }, { 15000000, "WWV 15", 100, 1 },
+    { 20000000, "WWV 20", 100, 1 }, { 25000000, "WWV 25", 100, 1 },
 };
 
 struct refcal_state refcal = { .scan_at = -1, .station = -1 };
 
 #define PI 3.14159265f
-#define RATE 1000.0f                    /* IQ samples a second (fcal.c) */
-#define RING 16384                      /* 16 s of them */
-#define NFFT 1024
+#define RATE 1200.0f                    /* IQ samples a second (fcal.c) */
+#define RING 16384                      /* 13.6 s of them */
+#define NFFT 1024                       /* bins of 1.17 Hz */
 #define COARSE_BLOCKS 4
 #define COARSE_HZ 400                   /* the carrier searched for within this */
-#define FINE_N 10000                    /* 10 s */
-#define FINE_BLOCK 100                  /* 0.1 s */
+#define MARK_BINS 3                     /* a mark looked for this far round its place */
+#define FINE_N 12000                    /* 10 s */
+#define FINE_BLOCK 120                  /* 0.1 s */
 #define MIN_SNR_DB 15                   /* a carrier this far above the noise, or not used */
 #define PPM_A_STEP 0.017f               /* the trim's step near 0xFF, measured */
 #define ROUNDS 5
@@ -196,6 +204,38 @@ static float db10(float r)              /* 10 log10(r) */
     return r > 0.0f ? 3.0103f * log2f_(r) : -99.0f;
 }
 
+/* the median of @a[0..n-1], which it reorders (Hoare's selection) */
+static float median(float *a, int n)
+{
+    int lo = 0, hi = n - 1, k = n / 2;
+
+    if (n <= 0)
+        return 0.0f;
+    while (lo < hi) {
+        float p = a[(lo + hi) / 2];
+        int i = lo, j = hi;
+
+        while (i <= j) {
+            while (a[i] < p)
+                i++;
+            while (a[j] > p)
+                j--;
+            if (i <= j) {
+                float t = a[i]; a[i] = a[j]; a[j] = t;
+                i++;
+                j--;
+            }
+        }
+        if (k <= j)
+            hi = j;
+        else if (k >= i)
+            lo = i;
+        else
+            break;
+    }
+    return a[k];
+}
+
 /* the carrier: Hz from the tuned frequency, and its SNR in dB; -1 stopped */
 static int coarse(float *hz, int *snr_db)
 {
@@ -242,7 +282,37 @@ static int coarse(float *hz, int *snr_db)
         frac = 0.0f;
     *hz = ((float)peak + frac) * RATE / (float)NFFT;
     *snr_db = (int)db10(n_sum && sum > 0.0f ? best / (sum / (float)n_sum) : 1.0f);
+
+    /* the marks: against the median bin of the search range, the carrier
+     * left out (fre is free now), which modulation moves less than the mean */
+    int n_med = 0;
+    for (int k = -range; k <= range; k++)
+        if (k < peak - 4 || k > peak + 4)
+            fre[n_med++] = power[(k + NFFT) % NFFT];
+    float noise = median(fre, n_med);
+    static const int line_hz[4] = { -200, -100, 100, 200 };
+
+    for (int l = 0; l < 4; l++) {
+        float at = (float)peak + (float)line_hz[l] * (float)NFFT / RATE, top = 0.0f;
+        int c = (int)(at + (at < 0 ? -0.5f : 0.5f));
+
+        for (int k = c - MARK_BINS; k <= c + MARK_BINS; k++)
+            if (power[(k + NFFT) % NFFT] > top)
+                top = power[(k + NFFT) % NFFT];
+        refcal.line_db[l] = noise > 0.0f ? (int)db10(top / noise) : 0;
+    }
     return 0;
+}
+
+/* the station @st's mark in the last coarse(): 1 there, 0 not */
+static int mark_ok(int st)
+{
+    int i = refcal_stations[st].mark_hz == 100 ? 1 : 0;    /* line_db[]: -200 -100 +100 +200 */
+    int lo = refcal.line_db[i], hi = refcal.line_db[3 - i];
+
+    if (refcal_stations[st].both)
+        return lo >= REFCAL_MARK_DB && hi >= REFCAL_MARK_DB;
+    return lo >= REFCAL_MARK_ONE_DB || hi >= REFCAL_MARK_ONE_DB;
 }
 
 /* the carrier's offset to a few mHz, from the coarse @f0; -1 stopped */
@@ -318,8 +388,9 @@ static int scan(void)
     return 0;
 }
 
-/* the station to use, strongest first, whose carrier stands clear; its
- * coarse frequency in @f0. -1 none, -2 stopped */
+/* the station to use, strongest first, whose carrier stands clear with
+ * the station's mark beside it; its coarse frequency in @f0. -1 none,
+ * -2 stopped */
 static int choose(float *f0)
 {
     int tried[REFCAL_STATIONS] = { 0 };
@@ -338,10 +409,13 @@ static int choose(float *f0)
             return -2;
         refcal.snr_db = snr;
         changed();
-        LOGI("%s: S %d, carrier %d mHz, %d dB", refcal_stations[best].name, refcal.level[best],
-             (int)(*f0 * 1000.0f), snr);
-        if (snr >= MIN_SNR_DB)
+        LOGI("%s: S %d, carrier %d mHz, %d dB; lines -200 %d, -100 %d, +100 %d, +200 %d dB",
+             refcal_stations[best].name, refcal.level[best], (int)(*f0 * 1000.0f), snr,
+             refcal.line_db[0], refcal.line_db[1], refcal.line_db[2], refcal.line_db[3]);
+        if (snr >= MIN_SNR_DB && mark_ok(best))
             return best;
+        if (snr >= MIN_SNR_DB)
+            LOGI("%s: a carrier without the station's mark, not taken", refcal_stations[best].name);
         refcal.progress = 30 + k * 2;
     }
     return -1;
@@ -368,8 +442,8 @@ static int calibrate(int st, float f0)
             return -1;
         if (r) {
             refcal.snr_db = snr;
-            if (snr < MIN_SNR_DB) {
-                message("The carrier faded", 0);
+            if (snr < MIN_SNR_DB || !mark_ok(st)) {
+                message("The station faded", 0);
                 return -2;
             }
         }
@@ -424,7 +498,7 @@ static void run(void)
         radio_want_fcal = 1;
         st = choose(&f0);
         if (st == -1) {
-            message("No station clear enough", 0);
+            message("No time station heard clearly", 0);
             r = -2;
         } else if (st < 0) {
             r = -1;
@@ -452,6 +526,41 @@ static void run(void)
     changed();
 }
 
+static volatile int measure_only;      /* refcal_measure(): no scan, no trim */
+
+/* a carrier near the frequency the radio is on, measured as it is */
+static void measure_here(void)
+{
+    float f0, off;
+    int snr, r;
+
+    refcal.station = -1;
+    refcal.have = 0;
+    refcal.progress = 0;
+    refcal.trim_old = refcal.trim_new = radio_ref;  /* the page shows it unchanged */
+    message("Measuring here", 0);
+    radio_want_fcal = 1;
+    r = wait_ms(IQ_SETTLE_MS);
+    if (!r)
+        r = coarse(&f0, &snr);
+    if (!r) {
+        refcal.snr_db = snr;
+        r = fine(f0, &off);
+    }
+    radio_want_fcal = 0;
+    if (!r) {
+        refcal.have = 1;
+        refcal.off_mhz = (int)(off * 1000.0f + (off < 0 ? -0.5f : 0.5f));
+        refcal.err_ppb = radio.hz ? (int)(-off / (float)radio.hz * 1e9f) : 0;
+        refcal.progress = 100;
+        message("Measured", 0);
+        LOGI("at %lu Hz, trim %03x: carrier %d mHz, %d dB, %d ppb", (unsigned long)radio.hz,
+             radio_ref, refcal.off_mhz, snr, refcal.err_ppb);
+    }
+    refcal.state = r ? REFCAL_FAILED : REFCAL_DONE;
+    changed();
+}
+
 static void refcal_task(void *arg)
 {
     (void)arg;
@@ -459,7 +568,11 @@ static void refcal_task(void *arg)
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         stop_asked = 0;
-        run();
+        if (measure_only)
+            measure_here();
+        else
+            run();
+        measure_only = 0;
     }
 }
 
@@ -481,6 +594,16 @@ void refcal_start(void)
     if (!task || refcal_busy())
         return;
     refcal.state = REFCAL_SCAN;         /* busy at once, for the page */
+    message("Starting", 0);
+    xTaskNotifyGive(task);
+}
+
+void refcal_measure(void)
+{
+    if (!task || refcal_busy())
+        return;
+    measure_only = 1;
+    refcal.state = REFCAL_MEASURE;
     message("Starting", 0);
     xTaskNotifyGive(task);
 }
