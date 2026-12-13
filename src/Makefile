@@ -40,7 +40,7 @@ LIB     := lib/lib.c lib/draw.c lib/log.c lib/mmu.c lib/json.c lib/mmu_off.S
 DRIVERS := drivers/sd.c drivers/usb.c drivers/lcd.c drivers/power.c drivers/sublink.c \
            drivers/keys.c drivers/dials.c drivers/adc.c drivers/touch.c \
            drivers/eeprom.c drivers/input.c drivers/dsp.c drivers/rf.c drivers/radio.c \
-           drivers/scope_rx.c drivers/call_rx.c drivers/bt.c \
+           drivers/scope_rx.c drivers/call_rx.c drivers/bt.c drivers/gps.c \
            drivers/play_tx.c
 FS      := fs/fat.c
 REMOTE  := remote/console.c remote/transfer.c remote/debug.c remote/card.c \
@@ -66,7 +66,7 @@ MODES      := modes/m17.c modes/m17_core.c modes/m17_demod.c modes/fsk4.c modes/
               modes/p25.c modes/p25_demod.c modes/p25_frame.c modes/p25_fec.c modes/p25_tsbk.c \
               modes/ysf.c modes/ysf_core.c modes/nxdn.c modes/nxdn_core.c \
               modes/dstar.c modes/dstar_core.c modes/dstar_demod.c
-APP_SRC    := app/main.c app/radio_ui.c app/ui_cmd.c app/dsp_files.c app/ids.c app/call_log.c app/call_ui.c app/menu_ui.c app/voc_cmd.c $(VOCODER) $(MODES) $(GUI) $(RTOS) $(COMMON)
+APP_SRC    := app/main.c app/radio_ui.c app/ui_cmd.c app/dsp_files.c app/ids.c app/call_log.c app/call_ui.c app/menu_ui.c app/gps_ui.c app/voc_cmd.c $(VOCODER) $(MODES) $(GUI) $(RTOS) $(COMMON)
 
 objs = $(patsubst %,$(OUT)/obj/%.o,$(basename $(1)))
 

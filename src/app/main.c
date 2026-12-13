@@ -29,6 +29,7 @@
 #include "power.h"
 #include "radio.h"
 #include "bt.h"
+#include "gps.h"
 #include "radio_ui.h"
 #include "remote.h"
 #include "remote_task.h"
@@ -240,6 +241,7 @@ static void info(void)
 
 void app_switch_off(void)
 {
+    gps_off_wait(6000);                 /* the GNSS receiver stopped and saved, as stock */
     bt_off_wait(2500);                  /* the BT module told and off first, as stock */
     vTaskSuspendAll();                  /* nobody else draws or touches USB now */
     watchdog_stop();                    /* the remote task stops too; POWER may stay held */
@@ -282,7 +284,14 @@ static void dsp_task(void *arg)
 
     bt_init();                          /* Bluetooth: its task, at the same time as */
     bt_start();                         /* the DSP's start (it needs nothing of it) */
+    gps_init();                         /* the GNSS receiver: the same */
     dsp_files_wait(5000, &fpga, &prog);  /* FPGA.BIN, DSPPROG.BIN if on the card */
+    {
+        struct settings s;              /* the card is read: GPS on or off as left */
+
+        settings_get(&s);
+        gps_set_on(!s.gps_off);
+    }
     if (dsp_start(fpga, prog) == DSP_OK) {
         struct settings s;
 
