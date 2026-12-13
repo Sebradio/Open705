@@ -16,8 +16,9 @@
 
 #define W   480
 #define HH  UI_SCOPE_HEAD_H
-#define SH  UI_SCOPE_SPEC_H
-#define WH  UI_SCOPE_WF_H
+#define MAXR UI_SCOPE_ROWS_MAX
+#define SH  (s->sh)                     /* the spectrum's rows now (0: not shown) */
+#define WH  (s->wh)                     /* the waterfall's */
 #define SY  HH                          /* the spectrum's top */
 #define WY  (HH + SH)                   /* the waterfall's */
 #define AY  (HH + SH + WH)              /* the axis' */
@@ -40,12 +41,12 @@
 #define C_MARK_F 0x30D050               /* the station, FIX (stock: green, dashed) */
 #define C_HEAD   0x1C1C20               /* the header strip */
 
-static uint16_t spec_px[W * SH] __attribute__((aligned(4)));
-static uint16_t wf_px[W * WH] __attribute__((aligned(4)));
+static uint16_t spec_px[W * MAXR] __attribute__((aligned(4)));
+static uint16_t wf_px[W * MAXR] __attribute__((aligned(4)));
 
 struct scope {
     lv_obj_t *spec, *wf, *note, *marker_wf, *spot[UI_SCOPE_SPOTS];
-    lv_obj_t *mode, *grid, *edge[2], *axis[COLS - 1];
+    lv_obj_t *mode, *grid, *edge[2], *axis[COLS - 1], *tick[COLS - 1];
     void (*mode_cb)(void);
     uint32_t centre, span, tuned;
     bool fixed;
@@ -55,6 +56,10 @@ struct scope {
     uint8_t peak[W], hold[W];           /* the peak hold; lines left before it sinks */
     int have_data;
     uint16_t lut[256];                  /* waterfall: level -> colour */
+    int sh, wh;                         /* the pictures' rows now */
+    int y, h, expd_y;                   /* the geometry (ui_scope_set_geometry) */
+    bool expd;
+    enum ui_scope_show show;
 };
 
 /* ------------------------------------------------------------ colours */
@@ -106,7 +111,7 @@ static int x_of(const struct scope *s, uint32_t hz)
 }
 
 /* the row of a level 0..255: 0 the bottom row, 255 the top */
-static int y_of(int level)
+static int y_of(const struct scope *s, int level)
 {
     return SH - 1 - level * (SH - 1) / 255;
 }
@@ -114,7 +119,7 @@ static int y_of(int level)
 /* --------------------------------------------------------------- drawing */
 
 /* a thin line from row @a to row @b in column @x (inclusive, any order) */
-static void column(int x, int a, int b, uint16_t c)
+static void column(const struct scope *s, int x, int a, int b, uint16_t c)
 {
     if (a > b) {
         int t = a;
@@ -133,7 +138,7 @@ static void draw_spectrum(struct scope *s)
     int mx = x_of(s, s->tuned), prev = -1;
 
     for (int x = 0; x < W; x++) {
-        int t = s->have_data ? y_of(s->last[x]) : SH;
+        int t = s->have_data ? y_of(s, s->last[x]) : SH;
         int gx = x && x % (W / COLS) == 0;
         uint16_t *p = &spec_px[x];
 
@@ -156,9 +161,9 @@ static void draw_spectrum(struct scope *s)
     /* the peak hold over it all, joined from column to column */
     if (s->have_data)
         for (int x = 0; x < W; x++) {
-            int y = y_of(s->peak[x]);
+            int y = y_of(s, s->peak[x]);
 
-            column(x, prev < 0 ? y : prev, y, peak);
+            column(s, x, prev < 0 ? y : prev, y, peak);
             prev = y;
         }
     lv_obj_invalidate(s->spec);
@@ -207,7 +212,7 @@ static void place_spots(struct scope *s)
         }
         lv_obj_update_layout(s->spot[i]);
         w = lv_obj_get_width(s->spot[i]);
-        y = SY + y_of(s->have_data ? s->last[x] : 0) - 17;
+        y = SH ? SY + y_of(s, s->have_data ? s->last[x] : 0) - 17 : WY + 1;
         if (y < SY + 1)
             y = SY + 1;
         lv_obj_set_pos(s->spot[i], x - w / 2 < 0 ? 0 : x - w / 2 > W - w ? W - w : x - w / 2, y);
@@ -319,6 +324,56 @@ static lv_obj_t *label(lv_obj_t *parent, uint32_t colour, const char *text)
     return ui_text(parent, &ui_font_semi_12, colour, text);
 }
 
+/* Size and place everything for s->y/h/expd_y, s->expd and s->show: the
+ * rows between the header and the axis go to the spectrum and the
+ * waterfall (both: the spectrum a little more, as before: 50 to 37), or
+ * all to one of them */
+static void relayout(lv_obj_t *o, struct scope *s)
+{
+    int top = s->expd && s->expd_y ? s->expd_y : s->y;
+    int h = s->y + s->h - top, rows = h - HH - UI_SCOPE_AXIS_H;
+
+    if (rows > 2 * MAXR)
+        rows = 2 * MAXR;
+    if (rows < 2)
+        rows = 2;
+    s->sh = s->show == UI_SCOPE_WATERFALL ? 0 : s->show == UI_SCOPE_SPECTRUM ? rows : rows * 57 / 100;
+    s->wh = rows - s->sh;
+    if (s->sh > MAXR)
+        s->sh = MAXR;
+    if (s->wh > MAXR)
+        s->wh = MAXR;
+    lv_obj_set_pos(o, 0, top);
+    lv_obj_set_size(o, W, HH + SH + WH + UI_SCOPE_AXIS_H);
+
+    /* the canvases keep their buffers' stride, W: a new height only shows
+     * more or fewer of the same rows (the waterfall keeps its history) */
+    lv_canvas_set_buffer(s->spec, spec_px, W, SH ? SH : 1, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_y(s->spec, SY);
+    if (SH)
+        lv_obj_remove_flag(s->spec, LV_OBJ_FLAG_HIDDEN);
+    else
+        lv_obj_add_flag(s->spec, LV_OBJ_FLAG_HIDDEN);
+    lv_canvas_set_buffer(s->wf, wf_px, W, WH ? WH : 1, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_y(s->wf, WY);
+    if (WH)
+        lv_obj_remove_flag(s->wf, LV_OBJ_FLAG_HIDDEN);
+    else
+        lv_obj_add_flag(s->wf, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_y(s->marker_wf, WY);
+    lv_obj_set_height(s->marker_wf, WH ? WH : 1);
+    lv_obj_set_y(s->edge[0], SY);
+    lv_obj_align(s->edge[1], LV_ALIGN_TOP_RIGHT, -3, SY);
+    for (int k = 0; k < COLS - 1; k++) {
+        lv_obj_set_y(s->tick[k], AY);
+        lv_obj_set_y(s->axis[k], AY + 2);
+    }
+    lv_obj_align(s->note, LV_ALIGN_TOP_MID, 0, HH + (SH + WH) / 2 - 8);
+    place_marker(s);
+    place_spots(s);
+    draw_spectrum(s);
+}
+
 lv_obj_t *ui_scope_create(lv_obj_t *parent, int y)
 {
     lv_obj_t *o = ui_box(parent, 0, y, W, UI_SCOPE_HEIGHT);
@@ -354,8 +409,10 @@ lv_obj_t *ui_scope_create(lv_obj_t *parent, int y)
     s->grid = label(h, UI_FG, "");
     lv_obj_align(s->grid, LV_ALIGN_RIGHT_MID, -4, 0);
 
-    s->spec = canvas(o, SY, spec_px, SH);
-    s->wf = canvas(o, WY, wf_px, WH);
+    s->y = y, s->h = UI_SCOPE_HEIGHT;
+    s->sh = s->wh = 1;                  /* until relayout() */
+    s->spec = canvas(o, SY, spec_px, 1);
+    s->wf = canvas(o, WY, wf_px, 1);
     s->edge[0] = label(o, UI_FG, "");
     lv_obj_set_pos(s->edge[0], 3, SY);
     s->edge[1] = label(o, UI_FG, "");
@@ -366,7 +423,7 @@ lv_obj_t *ui_scope_create(lv_obj_t *parent, int y)
 
     /* the axis: a tick and a frequency under each grid line */
     for (int k = 0; k < COLS - 1; k++) {
-        lv_obj_t *t = ui_box(o, W * (k + 1) / COLS, AY, 1, 3);
+        lv_obj_t *t = s->tick[k] = ui_box(o, W * (k + 1) / COLS, AY, 1, 3);
 
         lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(t, ui_c(0xA0A0A0), 0);
@@ -382,9 +439,30 @@ lv_obj_t *ui_scope_create(lv_obj_t *parent, int y)
         lv_obj_add_flag(s->spot[i], LV_OBJ_FLAG_HIDDEN);
     }
     s->note = ui_text(o, &ui_font_semi_14, 0xB4C8FF, "");
+    for (int i = 0; i < W * MAXR; i++)
+        wf_px[i] = s->lut[0];
     place_labels(s);
+    relayout(o, s);
     ui_scope_clear(o, 0);
     return o;
+}
+
+void ui_scope_set_geometry(lv_obj_t *o, int y, int h, int expd_y)
+{
+    struct scope *s = lv_obj_get_user_data(o);
+
+    s->y = y, s->h = h, s->expd_y = expd_y;
+    relayout(o, s);
+}
+
+void ui_scope_set_view(lv_obj_t *o, bool expd, enum ui_scope_show show)
+{
+    struct scope *s = lv_obj_get_user_data(o);
+
+    if (expd == s->expd && show == s->show)
+        return;
+    s->expd = expd, s->show = show < UI_SCOPE_SHOWS ? show : UI_SCOPE_BOTH;
+    relayout(o, s);
 }
 
 void ui_scope_set_span(lv_obj_t *o, uint32_t centre, uint32_t span, bool fixed)
@@ -447,7 +525,8 @@ void ui_scope_push(lv_obj_t *o, const uint8_t *levels, int n)
     }
     hold_peaks(s);
     draw_spectrum(s);
-    /* the waterfall one line down, the new line on top */
+    /* the waterfall one line down, the new line on top: every row the
+     * buffer has, so a taller waterfall later shows its history */
     memmove(&wf_px[W], wf_px, sizeof wf_px - W * sizeof wf_px[0]);
     for (int x = 0; x < W; x++)
         wf_px[x] = s->lut[s->last[x]];
@@ -462,12 +541,11 @@ void ui_scope_clear(lv_obj_t *o, const char *note)
     s->have_data = 0;
     memset(s->peak, 0, sizeof s->peak);
     memset(s->hold, 0, sizeof s->hold);
-    for (int i = 0; i < W * WH; i++)
+    for (int i = 0; i < W * MAXR; i++)
         wf_px[i] = s->lut[0];
     lv_obj_invalidate(s->wf);
     draw_spectrum(s);
     lv_label_set_text(s->note, note ? note : "NO SCOPE DATA");
-    lv_obj_align(s->note, LV_ALIGN_TOP_MID, 0, WY + WH / 2 - 8);
     lv_obj_remove_flag(s->note, LV_OBJ_FLAG_HIDDEN);
     place_spots(s);
 }

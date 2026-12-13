@@ -46,6 +46,8 @@ struct settings {
      * Adjust); 0: none saved, the default */
     uint16_t ref_trim;
     /* bytes 126..127 are padding again: a field added later starts at 128 */
+    uint8_t scope_expd;                 /* the scope enlarged (EXPD); 0: normal */
+    uint8_t scope_view;                 /* ui_scope_show: 0 both, 1 spectrum, 2 waterfall */
 };
 
 /* the remote task, once the card is open: the newer good file, or the

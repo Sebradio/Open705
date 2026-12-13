@@ -1,6 +1,7 @@
 /* The soft keys: a row of panels, each with a name label, a value label and
  * an underline; a press lightens the key, a click calls back with its
- * index. */
+ * index. A key given a hold (ui_softkeys_hold) calls the hold callback
+ * when held, and then not the click one at the release. */
 #include "softkeys.h"
 #include "popup.h"
 #include "theme.h"
@@ -8,11 +9,12 @@
 struct key {
     lv_obj_t *obj, *name, *value, *bar;
     bool active, enabled;
+    bool holds, held;                   /* it has a hold; this press was one */
 };
 
 struct keys {
     int count;
-    ui_softkey_cb cb;
+    ui_softkey_cb cb, hold_cb;
     struct key key[UI_SOFTKEYS_MAX];
 };
 
@@ -27,8 +29,30 @@ static void on_click(lv_event_t *e)
     lv_obj_t *t = lv_event_get_target(e);
 
     for (int i = 0; i < k->count; i++)
-        if (k->key[i].obj == t && k->key[i].enabled && k->cb)
+        if (k->key[i].obj == t && k->key[i].enabled && !k->key[i].held && k->cb)
             k->cb(i);
+}
+
+static void on_press(lv_event_t *e)
+{
+    struct keys *k = lv_event_get_user_data(e);
+    lv_obj_t *t = lv_event_get_target(e);
+
+    for (int i = 0; i < k->count; i++)
+        if (k->key[i].obj == t)
+            k->key[i].held = false;
+}
+
+static void on_long(lv_event_t *e)
+{
+    struct keys *k = lv_event_get_user_data(e);
+    lv_obj_t *t = lv_event_get_target(e);
+
+    for (int i = 0; i < k->count; i++)
+        if (k->key[i].obj == t && k->key[i].holds && k->key[i].enabled && k->hold_cb) {
+            k->key[i].held = true;
+            k->hold_cb(i);
+        }
 }
 
 static void restyle(struct key *k)
@@ -64,6 +88,8 @@ lv_obj_t *ui_softkeys_create(lv_obj_t *parent, int count, ui_softkey_cb cb)
         lv_obj_set_style_bg_color(k->obj, ui_c(0x34445C), LV_STATE_PRESSED);
         lv_obj_set_style_bg_grad_color(k->obj, ui_c(0x222E40), LV_STATE_PRESSED);
         lv_obj_add_event_cb(k->obj, on_click, LV_EVENT_CLICKED, ks);
+        lv_obj_add_event_cb(k->obj, on_press, LV_EVENT_PRESSED, ks);
+        lv_obj_add_event_cb(k->obj, on_long, LV_EVENT_LONG_PRESSED, ks);
         k->name = ui_text(k->obj, &ui_font_semi_12, UI_DIM, "");
         k->value = ui_text(k->obj, &ui_font_bold_16, UI_FG, "");
         k->bar = ui_box(k->obj, 0, 0, 20, 2);
@@ -132,4 +158,14 @@ void ui_softkeys_return(lv_obj_t *o, int i)
         return;
     ui_softkeys_set(o, i, "", 0, false);
     ui_return_icon(ks->key[i].obj);
+}
+
+void ui_softkeys_hold(lv_obj_t *o, int i, ui_softkey_cb cb)
+{
+    struct keys *ks = lv_obj_get_user_data(o);
+
+    if (i < 0 || i >= ks->count)
+        return;
+    ks->hold_cb = cb;
+    ks->key[i].holds = true;
 }

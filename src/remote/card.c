@@ -8,6 +8,7 @@
 
 uint32_t ic705_dir;
 char card_info[40] = "not read";
+int card_result = 1;
 
 int card_open(void)
 {
@@ -18,9 +19,11 @@ int card_open(void)
     if ((r = sd_init()) || (r = fat_mount()) ||
         (r = fat_find_in(0, "IC-705", 1, &ic705_dir, &size))) {
         ic705_dir = 0;
+        card_result = r;
         format(card_info, sizeof card_info, "%s", error_name(r));
         return r;
     }
+    card_result = 0;
     format(card_info, sizeof card_info, "%s, %s", sd_is_sdhc() ? "SDHC" : "SD", fat_type());
     return 0;
 }

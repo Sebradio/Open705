@@ -51,6 +51,7 @@
 #include "task.h"
 #include "dials.h"
 #include "dsp.h"
+#include "errors.h"
 #include "freq.h"
 #include "func_popup.h"
 #include "gps.h"
@@ -67,12 +68,16 @@
 #include "popup.h"
 #include "radio.h"
 #include "radio_ui.h"
+#include "remote.h"
 #include "settings.h"
 #include "scope.h"
 #include "scope_rx.h"
 #include "smeter.h"
 #include "status_bar.h"
 #include "theme.h"
+#include "bt.h"
+#include "usb.h"
+#include "wifi.h"
 
 #define FM_LO   76000000
 #define FM_HI   108000000
@@ -860,6 +865,55 @@ static void scope_show(int on)
         lv_obj_remove_flag(scope, LV_OBJ_FLAG_HIDDEN);
     else
         lv_obj_add_flag(scope, LV_OBJ_FLAG_HIDDEN);
+    ui_layout_update();                 /* the panels that go with its size */
+}
+
+/* The scope's size and pictures, kept in the settings: the SCOPE soft key
+ * switches normal / enlarged (EXPD, the scope up over the meter, the
+ * frequency on one line); held, it goes round both pictures -> the
+ * spectrum alone -> the waterfall alone */
+static int scope_expd(void)
+{
+    struct settings s;
+
+    settings_get(&s);
+    return s.scope_expd != 0;
+}
+
+static enum ui_scope_show scope_view(void)
+{
+    struct settings s;
+
+    settings_get(&s);
+    return s.scope_view < UI_SCOPE_SHOWS ? (enum ui_scope_show)s.scope_view : UI_SCOPE_BOTH;
+}
+
+static void scope_apply(void)
+{
+    if (scope)
+        ui_scope_set_view(scope, scope_expd(), scope_view());
+}
+
+static void scope_toggle_expd(void)
+{
+    struct settings s;
+
+    settings_get(&s);
+    s.scope_expd = !s.scope_expd;
+    settings_set(&s);
+    if (!scope_on)                      /* EXPD wants the scope there */
+        scope_show(1);
+    scope_apply();
+}
+
+static void scope_next_view(void)
+{
+    struct settings s;
+
+    settings_get(&s);
+    s.scope_view = (uint8_t)((scope_view() + 1) % UI_SCOPE_SHOWS);
+    settings_set(&s);
+    scope_apply();
 }
 
 /* ------------------------------------------------------------ the layout's names */
@@ -868,16 +922,21 @@ static void scope_show(int on)
 enum { B_STATUS, B_SMETER, B_FREQ, B_BAND_MODE, B_FILTER, B_OTHER_VFO, B_OTHER, B_STEP, B_RIT,
        B_KEY_MODE, B_KEY_FILTER, B_KEY_AGC, B_KEY_NBNR, B_KEY_SPAN, B_KEY_VFO, B_KEY_SCOPE,
        B_METER, B_TX_ROW, B_M_PO, B_M_SWR, B_M_ID, B_M_VD, B_M_ALC,
+       B_VFO, B_TAG_PAMP, B_TAG_NB, B_TAG_NR, B_TAG_ATT, B_TAG_AGC, B_TAG_SPLIT,
+       B_FREQ_TEXT, B_S_TEXT, B_SCOPE_NORMAL, B_SCOPE_EXPD, B_KEY_SCOPE_VIEW, B_BAND, B_MODE_NAME,
        B_COUNT };
 static const char *const binds[B_COUNT] = {
     "status", "smeter", "freq", "band_mode", "filter", "other_vfo", "other", "step", "rit",
     "key_mode", "key_filter", "key_agc", "key_nbnr", "key_span", "key_vfo", "key_scope",
     "meter", "tx_row", "m_po", "m_swr", "m_id", "m_vd", "m_alc",
+    "vfo", "tag_pamp", "tag_nb", "tag_nr", "tag_att", "tag_agc", "tag_split",
+    "freq_text", "s_text", "scope_normal", "scope_expd", "key_scope_view", "band", "mode_name",
 };
 
-/* what "tap" may name */
-enum { A_MODE, A_FILTER, A_SPAN, A_AGC, A_FUNC, A_SCOPE_MODE, A_COUNT };
-static const char *const actions[A_COUNT] = { "mode", "filter", "span", "agc", "func", "scope_mode" };
+/* what "tap" (and a soft key's "hold") may name */
+enum { A_MODE, A_FILTER, A_SPAN, A_AGC, A_FUNC, A_SCOPE_MODE, A_SCOPE_EXPD, A_SCOPE_VIEW, A_COUNT };
+static const char *const actions[A_COUNT] = { "mode", "filter", "span", "agc", "func", "scope_mode",
+                                              "scope_expd", "scope_view" };
 
 /* the scope's span, kHz across: the one asked for, else the one sent */
 static int span_khz(void)
@@ -953,28 +1012,90 @@ static int local_minutes(void)
     return ((m + s.utc_offset_q * 15) % 1440 + 1440) % 1440;
 }
 
+/* the status bar's icons (status_bar.h) */
+static void icon_states(struct ui_status *st)
+{
+    static struct wifi_status w;        /* static: it holds the scan list */
+    enum usb_state u = usb_state();
+
+    st->gps = !gps.on ? UI_GPS_OFF : gps.fix ? UI_GPS_FIX : UI_GPS_NO_FIX;
+    st->bt = !bt.on ? UI_BT_OFF : bt.connected ? UI_BT_CONNECTED : UI_BT_ON;
+    wifi_status(&w);
+    switch (w.state) {
+    case WIFI_OFF:       st->wifi = UI_WIFI_OFF; break;
+    case WIFI_CONNECTED: st->wifi = UI_WIFI_CONNECTED; break;
+    case WIFI_FAILED:    st->wifi = UI_WIFI_FAILED; break;
+    default:             st->wifi = UI_WIFI_JOINING; break;
+    }
+    st->wifi_bars = w.rssi >= -60 ? 3 : w.rssi >= -75 ? 2 : 1;
+    st->usb = u == USB_NO_CABLE ? UI_USB_NONE :
+              u >= USB_CONFIGURED ? UI_USB_CONNECTED : UI_USB_ATTACHING;
+    if (ic705_dir)
+        st->sd = remote_busy() ? UI_SD_BUSY : UI_SD_OK;
+    else
+        st->sd = card_result > 0 || card_result == E_NOCARD ? UI_SD_NONE : UI_SD_ERROR;
+}
+
 static void get(int bind, struct ui_value *v)
 {
     static char text[32];               /* shown (copied) before the next call */
     static struct ui_status status;
 
     switch (bind) {
-    case B_STATUS: {
+    case B_STATUS:
+        status = (struct ui_status){
+            .volts_x10 = radio_vd_mv < 0 ? -1 : (radio_vd_mv + 50) / 100,
+            .minutes = local_minutes(),
+        };
+        icon_states(&status);
+        v->ptr = &status;
+        break;
+    /* the functions' tags, as stock: each its text while on, else nothing */
+    case B_TAG_PAMP: case B_TAG_NB: case B_TAG_NR: case B_TAG_ATT: case B_TAG_AGC: case B_TAG_SPLIT: {
         static const char *const agc_tags[3] = { "AGC-F", "AGC-M", "AGC-S" };
         int hf = radio.rx && radio_func_ok(RADIO_FUNC_PREAMP, radio.mode);
 
-        status = (struct ui_status){
-            .vfo = 'A',
-            .tag = { radio.preamp == RADIO_PAMP2 ? "P.AMP2" : "P.AMP1", "NB", "NR", "ATT",
-                     agc_tags[agc_now()], "SPLIT" },
-            .on = { hf && radio.preamp <= RADIO_PAMP2,
-                    radio.nb && radio_func_ok(RADIO_FUNC_NB, radio.mode),
-                    radio.nr && radio_func_ok(RADIO_FUNC_NR, radio.mode),
-                    hf && radio.preamp == RADIO_ATT, radio.rx, false },
-            .volts_x10 = radio_vd_mv < 0 ? -1 : (radio_vd_mv + 50) / 100,
-            .minutes = local_minutes(), .gps = gps.fix,
-        };
-        v->ptr = &status;
+        switch (bind) {
+        case B_TAG_PAMP: v->text = !hf || radio.preamp > RADIO_PAMP2 ? ""
+                                   : radio.preamp == RADIO_PAMP2 ? "P.AMP2" : "P.AMP1"; break;
+        case B_TAG_NB:   v->text = radio.nb && radio_func_ok(RADIO_FUNC_NB, radio.mode) ? "NB" : ""; break;
+        case B_TAG_NR:   v->text = radio.nr && radio_func_ok(RADIO_FUNC_NR, radio.mode) ? "NR" : ""; break;
+        case B_TAG_ATT:  v->text = hf && radio.preamp == RADIO_ATT ? "ATT" : ""; break;
+        case B_TAG_AGC:  v->text = radio.rx && radio_func_ok(RADIO_FUNC_AGC, radio.mode)
+                                   ? agc_tags[agc_now()] : ""; break;
+        default:         v->text = ""; break;   /* SPLIT: none yet */
+        }
+        break;
+    }
+    case B_VFO:      v->text = "VFO A"; break;
+    case B_BAND:     v->text = keys[radio_ui_band_key(tuned())].name; break;
+    case B_MODE_NAME: v->text = mode_names[tuned_mode()]; break;
+    case B_FREQ_TEXT: {                 /* the one-line frequency (EXPD): "438.500.00" */
+        uint32_t hz = tuned();
+
+        lv_snprintf(text, sizeof text, "%lu.%03lu.%02lu", (unsigned long)(hz / 1000000),
+                    (unsigned long)(hz / 1000 % 1000), (unsigned long)(hz % 1000 / 10));
+        v->text = text;
+        break;
+    }
+    case B_S_TEXT: {                    /* the signal in figures (EXPD): "S7", "S9+20" */
+        int db = radio.rx && radio.smeter >= 0 ? radio_smeter_db(radio.smeter) : UI_SMETER_NONE;
+
+        if (db == UI_SMETER_NONE)
+            v->text = "";
+        else if (db > 0)
+            lv_snprintf(text, sizeof text, "S9+%d", (db + 5) / 10 * 10), v->text = text;
+        else
+            lv_snprintf(text, sizeof text, "S%d", db <= -48 ? 1 : 9 + (db - 3) / 6), v->text = text;
+        break;
+    }
+    case B_SCOPE_NORMAL: v->enabled = !(scope_on && scope_expd()); break;
+    case B_SCOPE_EXPD:   v->enabled = scope_on && scope_expd(); break;
+    case B_KEY_SCOPE_VIEW: {
+        static const char *const views[UI_SCOPE_SHOWS] = { "SP+WF", "SPEC", "WF" };
+
+        v->text = views[scope_view()];
+        v->active = scope_on && scope_expd();
         break;
     }
     case B_SMETER:   v->num = radio.rx && radio.smeter >= 0 ? radio_smeter_db(radio.smeter) : UI_SMETER_NONE;
@@ -1099,6 +1220,12 @@ static void act(int action)
     } else if (action == A_SCOPE_MODE) {
         scope_mode_tapped();
         radio_ui_update();
+    } else if (action == A_SCOPE_EXPD) {
+        scope_toggle_expd();
+        radio_ui_update();
+    } else if (action == A_SCOPE_VIEW) {
+        scope_next_view();
+        radio_ui_update();
     } else if (action == A_FILTER) {
         open_filter_popup();
     } else {
@@ -1127,6 +1254,7 @@ static void setup_scope(void)
         return;
     ui_scope_on_mode_tap(scope, scope_mode_tapped);
     span_shown = -1;                    /* its window: radio_ui_update */
+    scope_apply();                      /* its size and pictures, as last chosen */
     scope_show(scope_on);               /* as M.SCOPE / EXIT left it */
 }
 

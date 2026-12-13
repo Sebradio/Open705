@@ -19,6 +19,9 @@ lv_obj_t *ui_softkeys_create(lv_obj_t *parent, int count, ui_softkey_cb cb);
 /* Key @i: @value 0 or "" shows the name alone, centred */
 void ui_softkeys_set(lv_obj_t *keys, int i, const char *name, const char *value, bool active);
 void ui_softkeys_enable(lv_obj_t *keys, int i, bool enabled);
+/* key @i held calls @cb (one hold callback for the row); its release
+ * then is not a click */
+void ui_softkeys_hold(lv_obj_t *keys, int i, ui_softkey_cb cb);
 /* key @i a return key: the popups' return icon, no text */
 void ui_softkeys_return(lv_obj_t *keys, int i);
 /* key @i's value (or lone name) in @font: arrows, larger */

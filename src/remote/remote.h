@@ -63,6 +63,7 @@ int same_text(const char *a, const char *b);                /* case ignored */
 /* card.c: \IC-705 on the SD card */
 extern uint32_t ic705_dir;              /* its first cluster; 0: not open */
 extern char card_info[40];              /* "SDHC, FAT32", or what is wrong */
+extern int card_result;                 /* card_open: 1 not tried, 0 open, else an E_ code */
 int card_open(void);
 
 struct header {                         /* tools/mkboot.py */
