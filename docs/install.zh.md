@@ -195,8 +195,9 @@ python3 tools/ic705_update.py --host ic705.local src/build/app/APP.BIN --restart
 
 如果 `WIFI.TXT` 里设了 `CONSOLE_PASSWORD`，再加上 `--password`。
 
-用浏览器打开 `http://ic705.local/`，就是电台自己的网页：控制台（先显示日志，之后可像
-USB 一样输入命令）、实时更新的屏幕（用鼠标点击、拖动即触摸，滚轮转主旋钮），以及按键和旋钮。
+用浏览器打开 `http://ic705.local/`，就是电台自己的网页：按 IC-705 前面板排布，有实时更新的
+屏幕（用鼠标点击、拖动即触摸，滚轮转主旋钮）、按键和旋钮（拖动或滚轮旋转，单击按下）、
+接收音频（喇叭格栅里的 AUDIO），下方是控制台（先显示日志，之后可像 USB 一样输入命令）。
 
 ## 恢复原厂
 

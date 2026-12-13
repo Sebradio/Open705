@@ -6,6 +6,8 @@
 #ifndef WEB_H
 #define WEB_H
 
+#include <stdint.h>
+
 #define WEB_PORT     80
 #define WEB_BROWSERS 2
 
@@ -18,5 +20,8 @@ extern const struct remote_link web_links[WEB_BROWSERS];
 void web_set_input(int (*input)(char *line));
 
 int web_browsers(void);                 /* how many have the page open */
+/* the receive audio, a 16 kHz sample (scope_rx.h scope_audio_sample: the
+ * radio task) */
+void web_audio_sample(int16_t s);
 
 #endif

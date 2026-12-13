@@ -334,7 +334,8 @@ src/
   modes/       the digital modes; vocoder/ their vocoders
   wifi/        the Wi-Fi module: nwp.c (pins, RSPI1), wifi.c (the task, WIFI.TXT),
                netcon.c (the command line on TCP port 7050), web.c and
-               web_page.html (the web page on port 80: console, screen, keys),
+               web_page.html (the web page on port 80: front panel, screen,
+               receive audio, console),
                port/ (TI's host driver's porting header)
   third_party/ FreeRTOS-Kernel, LVGL, TI SimpleLink host driver, fetched by make
 tools/

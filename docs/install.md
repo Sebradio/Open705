@@ -220,9 +220,11 @@ python3 tools/ic705_update.py --host ic705.local src/build/app/APP.BIN --restart
 With `CONSOLE_PASSWORD` set in `WIFI.TXT`, add `--password`.
 
 A browser opened at `http://ic705.local/` shows the radio's own page: its
-console (the log, then commands as on USB), its screen as it changes, to be
-touched and dragged with the mouse (the wheel turns the main dial), and its
-keys and dials.
+front panel laid out as the IC-705's: its screen as it changes, to be
+touched and dragged with the mouse (the wheel turns the main dial), its keys
+and knobs (drag or wheel to turn, click to push), the receive audio (AUDIO,
+in the speaker grille), and below it the console (the log, then commands as
+on USB).
 
 ## Going back to stock
 

@@ -12,6 +12,10 @@
  *                             WAIT_MS, then 204
  *   POST /type?s=B&t=T&p=PW   keys typed into the console
  *   POST /ui?s=B&t=T&p=PW     controls, a line each (web_set_input)
+ *   GET  /audio?s=B&t=T&p=PW  the receive audio as it comes: 16 kHz, 16-bit
+ *                             little-endian samples, from AUDIO_BACK ago
+ *                             (the DSP sends it while someone listens:
+ *                             radio_want_audio)
  *
  * Each event stream is a browser: a console link of its own (the log kept
  * so far first, then what comes) and a screen viewer of its own. A third
@@ -37,6 +41,7 @@
 #include "ring.h"
 #include "tiles.h"
 #include "web_server.h"
+#include "radio.h"
 
 #define CONNS      8                    /* connections at once; the NWP has 16 sockets */
 #define REQ_MAX    1024                 /* a request, header and body */
@@ -49,6 +54,8 @@
 #define RETRY_MS   5000                 /* the server socket again after a failure */
 #define EVENT_IN   400                  /* console bytes per event: at most 3x that escaped */
 #define TILE_BYTES (2 + TILE_W * TILE_H * 2)
+#define AUDIO_N    32768                /* receive audio kept: 2 s at 16 kHz, a power of 2 */
+#define AUDIO_BACK 1600                 /* a new listener starts 100 ms back */
 
 extern const char web_page[], web_page_end[];
 
@@ -58,9 +65,10 @@ enum conn_state {
     C_REPLY,                            /* the answer going, then closed */
     C_STREAM,                           /* an event stream: open while the browser is */
     C_PARKED,                           /* a screen request: waiting for a change */
+    C_AUDIO,                            /* the receive audio: open while the browser is */
 };
 
-enum body { B_NONE, B_PAGE, B_SCREEN, B_EVENTS };
+enum body { B_NONE, B_PAGE, B_SCREEN, B_EVENTS, B_AUDIO };
 
 struct conn {
     int sd;
@@ -77,6 +85,7 @@ struct conn {
     uint32_t tiles[TILE_WORDS];         /* B_SCREEN: the tiles left to send */
     uint32_t tile_off;                  /* in the first of them */
     int browser;                        /* a stream's, a screen request's */
+    uint32_t audio_at;                  /* B_AUDIO: the next sample, as audio_in counts */
 };
 
 struct browser {
@@ -104,6 +113,19 @@ static uint32_t failed_at;
 static int ti_server_stopped;
 static char password[WIFI_PASS_MAX + 1];
 static int (*input)(char *line);
+static int audio_on;                    /* asked of the DSP */
+
+/* the receive audio: the radio task writes (web_audio_sample), the Wi-Fi
+ * task reads behind it, each listener at its own place */
+static int16_t audio[AUDIO_N];
+static volatile uint32_t audio_in;      /* samples so far */
+
+void web_audio_sample(int16_t s)
+{
+    audio[audio_in % AUDIO_N] = s;
+    __asm__ volatile("" ::: "memory");  /* the sample in place before the count */
+    audio_in++;
+}
 
 static uint32_t now_ms(void)
 {
@@ -348,6 +370,27 @@ static void fill_events(struct conn *c)
     c->at = now_ms();
 }
 
+/* B_AUDIO: the samples that came since, little-endian as they are */
+static void fill_audio(struct conn *c)
+{
+    uint32_t in = audio_in, n = in - c->audio_at;
+
+    if (n > AUDIO_N - AUDIO_BACK) {     /* fallen behind by most of the ring: catch up */
+        c->audio_at = in - AUDIO_BACK;
+        n = AUDIO_BACK;
+    }
+    if (n > OUT_MAX / 2)
+        n = OUT_MAX / 2;
+    for (uint32_t i = 0; i < n; i++) {
+        int16_t v = audio[(c->audio_at + i) % AUDIO_N];
+
+        c->out[2 * i] = (uint8_t)v;
+        c->out[2 * i + 1] = (uint8_t)(v >> 8);
+    }
+    c->audio_at += n;
+    c->out_len = 2 * n;
+}
+
 /* the next of the answer into out; 0 if there is no more (for now) */
 static int refill(struct conn *c)
 {
@@ -367,6 +410,9 @@ static int refill(struct conn *c)
         break;
     case B_EVENTS:
         fill_events(c);
+        break;
+    case B_AUDIO:
+        fill_audio(c);
         break;
     default:
         break;
@@ -393,7 +439,8 @@ static int browser_take(void)
     }
     for (int i = 0; i < CONNS; i++)     /* the one before: its stream, its screen requests */
         if (conns[i].st != C_FREE && conns[i].st != C_REQUEST && conns[i].browser == b &&
-            (conns[i].st == C_STREAM || conns[i].st == C_PARKED || conns[i].body == B_SCREEN))
+            (conns[i].st == C_STREAM || conns[i].st == C_PARKED || conns[i].st == C_AUDIO ||
+             conns[i].body == B_SCREEN))
             conn_close(&conns[i]);
     w = &browsers[b];
     ring_empty(&w->rx);
@@ -525,12 +572,20 @@ static void serve(struct conn *c, char *body, int body_len)
         say_ip("browser", c->ip, b);
         return;
     }
-    if (!strcmp(path, "/screen") || (post && (!strcmp(path, "/type") || !strcmp(path, "/ui")))) {
+    if (!strcmp(path, "/screen") || !strcmp(path, "/audio") ||
+        (post && (!strcmp(path, "/type") || !strcmp(path, "/ui")))) {
         if ((b = browser_of(q)) < 0) {
             reply_short(c, "409 Conflict");     /* the page starts again */
             return;
         }
         c->browser = b;
+        if (path[1] == 'a') {
+            reply_start(c, "200 OK", "application/octet-stream", -1);
+            c->st = C_AUDIO;
+            c->body = B_AUDIO;
+            c->audio_at = audio_in - AUDIO_BACK;
+            return;
+        }
         if (path[1] == 's') {
             int n = changed_tiles(c);
 
@@ -659,7 +714,7 @@ fail:
 
 int web_send(void)
 {
-    int left = 0;
+    int left = 0, listeners = 0;
 
     for (int i = 0; i < CONNS; i++) {
         struct conn *c = &conns[i];
@@ -678,7 +733,8 @@ int web_send(void)
             else
                 continue;
         }
-        if (c->st != C_REPLY && c->st != C_STREAM)
+        listeners += c->st == C_AUDIO;
+        if (c->st != C_REPLY && c->st != C_STREAM && c->st != C_AUDIO)
             continue;
         for (int k = 0; ; k++) {
             int r;
@@ -704,6 +760,10 @@ int web_send(void)
             c->out_off += r;
         }
     }
+    if (!!listeners != audio_on) {      /* the DSP sends the audio while someone listens */
+        audio_on = !!listeners;
+        radio_want_audio = audio_on;
+    }
     return left;
 }
 
@@ -717,7 +777,7 @@ void web_fds(SlFdSet_t *rd, int *nfds)
     for (int i = 0; i < CONNS; i++) {
         struct conn *c = &conns[i];
 
-        if (c->st == C_REQUEST || c->st == C_STREAM || c->st == C_PARKED) {
+        if (c->st == C_REQUEST || c->st == C_STREAM || c->st == C_PARKED || c->st == C_AUDIO) {
             SL_SOCKET_FD_SET(c->sd, rd);
             if (c->sd + 1 > *nfds)
                 *nfds = c->sd + 1;
@@ -738,8 +798,8 @@ void web_reads(SlFdSet_t *rd)
         if (c->st == C_REQUEST) {
             request_in(c);
         } else {
-            /* a stream or a waiting screen request: nothing more should
-             * come; the browser closing it does */
+            /* a stream, the audio or a waiting screen request: nothing
+             * more should come; the browser closing it does */
             uint8_t junk[64];
             int r = sl_Recv(c->sd, junk, sizeof junk, 0);
 
@@ -760,6 +820,8 @@ void web_stop(void)
         LOGI("server closed");
     }
     failed = 0;
+    if (audio_on)
+        radio_want_audio = audio_on = 0;
 }
 
 void web_lost(void)
@@ -771,6 +833,8 @@ void web_lost(void)
     listen_sd = -1;
     failed = 0;
     ti_server_stopped = 0;
+    if (audio_on)
+        radio_want_audio = audio_on = 0;
 }
 
 int web_browsers(void)

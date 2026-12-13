@@ -5,57 +5,53 @@
 body{margin:0;background:#10141c;color:#ebebeb;font:13px/1.35 Consolas,monospace;display:flex;flex-direction:column;height:100vh}
 #bar{padding:4px 8px;background:#1c2230;color:#96a0af;display:flex;gap:12px;align-items:center}
 #bar .t{flex:1}
-#top{display:flex;flex-direction:column;align-items:center;padding:8px;gap:6px}
-#scr{width:100%;max-width:960px;aspect-ratio:480/272;image-rendering:pixelated;background:#000;touch-action:none;cursor:crosshair}
-.row{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}
-.grp{display:flex;gap:2px;align-items:center;margin:0 6px}
-.grp span{color:#96a0af;margin-right:2px}
-button{background:#2a3242;color:#ebebeb;border:1px solid #3a4456;border-radius:3px;padding:3px 9px;font:inherit;cursor:pointer}
-button:active{background:#3a4a66}
-#log{flex:1;min-height:120px;overflow-y:auto;padding:6px 8px;white-space:pre-wrap;word-break:break-all;outline:none;cursor:text;border-top:1px solid #2a3242}
+#bar button{background:#2a3242;color:#ebebeb;border:1px solid #3a4456;border-radius:3px;padding:1px 10px;font:inherit;cursor:pointer}
+#wrap{flex:none;padding-top:8px;overflow:hidden}
+#panel{position:relative;width:1010px;height:448px;transform-origin:0 0;background:linear-gradient(#2a2b2e,#202124);border-radius:18px;
+  box-shadow:inset 0 0 0 2px #3a3b3f;font-family:Arial,Helvetica,sans-serif;user-select:none;-webkit-user-select:none}
+#panel .k{position:absolute;box-sizing:border-box;background:linear-gradient(#3a3c40,#2b2c30);color:#f0f0f0;border:1px solid #55575c;
+  border-radius:3px;font-size:12px;font-weight:bold;display:flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;letter-spacing:-.2px}
+#panel .k:active,#panel .k.on{background:#4a5a78}
+#panel .k.off{color:#6a6a6a;cursor:default}
+#panel .s{position:absolute;color:#a8a8a8;font-size:10px;transform:translateX(-50%);white-space:nowrap}
+#panel .lbl{position:absolute;color:#d0d0d0;font-size:12px;font-weight:bold;transform:translateX(-50%);white-space:nowrap}
+#panel .knob{position:absolute;border-radius:50%;background:radial-gradient(circle at 35% 30%,#4a4b4f,#1d1e21 70%);
+  box-shadow:0 0 0 6px #1a1b1d,0 0 0 7px #3a3b3f;cursor:grab;touch-action:none}
+#panel .knob i{position:absolute;left:50%;top:6%;width:4px;height:24%;margin-left:-2px;background:#e8e8e8;border-radius:2px;transform-origin:50% 183%}
+#panel .knob.big i{width:24px;height:24px;margin-left:-12px;top:14%;border-radius:50%;background:radial-gradient(circle at 40% 35%,#3a3b3f,#151618);transform-origin:50% 270%}
+#bezel{position:absolute;left:174px;top:56px;width:500px;height:292px;background:#0b0c0e;border-radius:6px;box-shadow:inset 0 0 0 2px #444}
+#scr{position:absolute;left:184px;top:66px;width:480px;height:272px;image-rendering:pixelated;background:#000;touch-action:none;cursor:crosshair}
+#grille{position:absolute;left:805px;top:40px;width:182px;height:150px;border-radius:6px;
+  background:repeating-linear-gradient(#141517 0 5px,#2a2b2e 5px 9px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+#grille .k{position:static;width:120px;height:28px}
+#grille input{width:130px}
+.led{position:absolute;background:#26332a;border-radius:2px}
+#log{flex:1;min-height:100px;overflow-y:auto;padding:6px 8px;white-space:pre-wrap;word-break:break-all;outline:none;cursor:text;border-top:1px solid #2a3242}
 #log:focus #cur{background:#ebebeb}
 #cur{display:inline-block;width:.6em;height:1.1em;vertical-align:text-bottom;border:1px solid #ebebeb}
 </style></head><body>
-<div id="bar"><span class="t">IC-705 &mdash; <span id="st">connecting</span></span>
+<div id="bar"><span class="t">IC-705 &mdash; <span id="st">connecting</span> &mdash; knobs: drag or wheel, click = push</span>
 <label><input type="checkbox" id="auto" checked> auto-scroll</label><button id="clear">Clear</button></div>
-<div id="top">
-<canvas id="scr" width="480" height="272"></canvas>
-<div class="row">
-<div class="grp"><span>MULTI</span><button data-d="MULTI -1">&#9664;</button><button data-d="MULTI 1">&#9654;</button><button data-k="MULTI_push">push</button></div>
-<div class="grp"><span>AF/RF-SQL</span><button data-d="AF -1">&#9664;</button><button data-d="AF 1">&#9654;</button><button data-k="AF/RF-SQL_push">push</button></div>
-<div class="grp"><span>PBT</span><button data-d="PBT -1">&#9664;</button><button data-d="PBT 1">&#9654;</button><button data-k="TWIN_PBT_push">push</button></div>
-</div>
-<div class="row">
-<button data-k="MENU">MENU</button><button data-k="FUNCTION">FUNCTION</button><button data-k="M.SCOPE">M.SCOPE</button><button data-k="QUICK">QUICK</button><button data-k="EXIT">EXIT</button><button data-k="AUTO_TUNE">AUTO TUNE</button>
-</div>
-<div class="row">
-<button data-k="XFC">XFC</button><button data-k="SPEECH">SPEECH</button><button data-k="VOX">VOX</button><button data-k="CALL">CALL</button><button data-k="RIT/dTX">RIT/&Delta;TX</button><button data-k="MPAD">MPAD</button><button data-k="SCAN">SCAN</button>
-</div>
-</div>
+<div id="wrap"><div id="panel">
+<div id="bezel"></div><canvas id="scr" width="480" height="272"></canvas>
+<div class="s" style="right:568px;top:40px;transform:none;font-size:9px;color:#d89a50">HF/VHF/UHF ALL MODE TRANSCEIVER</div>
+<div class="lbl" style="left:454px;top:36px;transform:none;font-size:15px">IC-705</div>
+<div id="grille"><div class="k" id="aud">&#9654; AUDIO</div><input type="range" id="vol" min="0" max="200" value="100"></div>
+</div></div>
 <div id="log" tabindex="0"><span id="cur"></span></div>
 <script>
-// The radio's own page (src/wifi/web.c): its console, its screen, its keys.
+// The radio's own page (src/wifi/web.c): a front panel laid out as the
+// IC-705's (as the emulator's, ic705_panel.py), its screen, its console.
 const $=id=>document.getElementById(id);
-const log=$('log'),cur=$('cur'),st=$('st'),auto=$('auto'),scr=$('scr'),g=scr.getContext('2d');
+const log=$('log'),cur=$('cur'),st=$('st'),auto=$('auto'),scr=$('scr'),g=scr.getContext('2d'),panel=$('panel');
 let pw=sessionStorage.getItem('pw')||'',sid=-1,tok=0,es=null;
 const q=()=>'s='+sid+'&t='+tok+'&p='+encodeURIComponent(pw);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
-// ---- the console: whole pieces into text nodes of at most 2 KB
-let tail=null,scrollAsked=false;
-function rx(text){
-  text.replace(/\r/g,'').split('\b').forEach((p,i)=>{
-    if(i>0&&tail&&tail.length) tail.deleteData(tail.length-1,1);
-    if(!p) return;
-    if(!tail||tail.length>2048){tail=document.createTextNode('');log.insertBefore(tail,cur);}
-    tail.appendData(p);
-  });
-  while(log.childNodes.length>2000) log.removeChild(log.firstChild);
-  if(auto.checked&&!scrollAsked){scrollAsked=true;
-    requestAnimationFrame(()=>{scrollAsked=false;log.scrollTop=log.scrollHeight;});}
-}
-function clear(){while(log.firstChild!==cur) log.removeChild(log.firstChild); tail=null;}
-$('clear').onclick=()=>{clear();log.focus();};
+// ---- the panel scaled to the window
+function fit(){const w=$('wrap').clientWidth,s=Math.min(1.5,(w-16)/1010);
+  panel.style.transform='scale('+s+')'; panel.style.marginLeft=(w-1010*s)/2+'px'; $('wrap').style.height=(448*s+16)+'px';}
+addEventListener('resize',fit); fit();
 
 // ---- to the radio: one request at a time per kind, so nothing overtakes
 function poster(path){
@@ -72,6 +68,63 @@ function poster(path){
 }
 const type=poster('/type'),ui=poster('/ui');
 
+// ---- keys: name, box (panel pixels), the firmware's key name, label above
+function el(cls,css,html){const d=document.createElement('div');d.className=cls;d.style.cssText=css;if(html) d.innerHTML=html;panel.appendChild(d);return d;}
+const KEYS=[
+  ['POWER',62,168,142,192,null,''],['VOX',24,228,82,252,'VOX','BK-IN'],['CALL',96,228,154,252,'CALL','DR'],
+  ['MENU',190,356,260,380,'MENU',''],['FUNCTION',270,356,340,380,'FUNCTION',''],['M.SCOPE',350,356,420,380,'M.SCOPE',''],
+  ['QUICK',430,356,500,380,'QUICK',''],['EXIT',510,356,580,380,'EXIT',''],
+  ['AUTO TUNE',596,356,658,380,'AUTO_TUNE','RX&rarr;CS'],['SPEECH',672,356,734,380,'SPEECH','LOCK'],
+  ['RIT/&Delta;TX',706,150,776,174,'RIT/dTX',''],['XFC',706,190,776,214,'XFC',''],['MPAD',706,230,776,254,'MPAD',''],['SCAN',706,270,776,294,'SCAN',''],
+  ['UP',20,404,64,426,'MIC_UP','MIC'],['DN',70,404,114,426,'MIC_DN',''],['V/M',120,404,164,426,'MIC_V/M','']];
+for(const [n,x0,y0,x1,y1,k,small] of KEYS){
+  const b=el('k'+(k?'':' off'),`left:${x0}px;top:${y0}px;width:${x1-x0}px;height:${y1-y0}px;font-size:${x1-x0<=62?10.5:12}px`,n);
+  if(k) b.onclick=()=>ui('key '+k); else b.title='not from here: the radio would leave the network';
+  if(small) el('s',`left:${(x0+x1)/2}px;top:${y0-14}px`,small);
+}
+el('led','left:36px;top:175px;width:14px;height:10px;background:#36e04a');
+el('led','left:826px;top:226px;width:20px;height:7px');el('s','left:836px;top:210px','TX/RX');
+el('led','left:950px;top:226px;width:20px;height:7px');el('s','left:960px;top:210px','CHARGING');
+
+// ---- knobs: drag around or the wheel to turn, a click to push
+const KNOBS=[['TWIN PBT',90,96,40,15,'PBT','TWIN_PBT_push'],['AF/RF/SQL',90,334,44,15,'AF','AF/RF-SQL_push'],
+  ['&#9679; MULTI&nbsp; CLR',741,88,36,15,'MULTI','MULTI_push'],['',900,334,90,3,'MAIN',null]];
+for(const [n,cx,cy,r,deg,dial,push] of KNOBS){
+  const k=el('knob'+(push?'':' big'),`left:${cx-r}px;top:${cy-r}px;width:${2*r}px;height:${2*r}px`,'<i></i>'),mark=k.firstChild;
+  if(n) el('lbl',`left:${cx}px;top:${cy-r-24}px`,n);
+  let angle=0,steps=0,timer=null,drag=null;
+  function turn(n){ if(!n) return; steps+=n; angle+=n*deg; mark.style.transform='rotate('+angle+'deg)';
+    if(!timer) timer=setTimeout(()=>{timer=null; if(steps) ui('dial '+dial+' '+steps); steps=0;},50); }
+  const at=e=>{const b=k.getBoundingClientRect();return Math.atan2(e.clientY-(b.top+b.height/2),e.clientX-(b.left+b.width/2))*180/Math.PI;};
+  k.addEventListener('pointerdown',e=>{k.setPointerCapture(e.pointerId);drag={a:at(e),acc:0,moved:false,x:e.clientX,y:e.clientY};});
+  k.addEventListener('pointermove',e=>{ if(!drag) return;
+    let d=at(e)-drag.a; if(d>180) d-=360; if(d<-180) d+=360; drag.a=at(e); drag.acc+=d;
+    if(Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y)>4) drag.moved=true;
+    const n=Math.trunc(drag.acc/deg); if(n){drag.acc-=n*deg; turn(n);} });
+  k.addEventListener('pointerup',()=>{ if(drag&&!drag.moved&&push) ui('key '+push); drag=null; });
+  k.addEventListener('pointercancel',()=>{drag=null;});
+  let wheel=0;
+  k.addEventListener('wheel',e=>{e.preventDefault(); wheel+=e.deltaMode?e.deltaY*40:e.deltaY;
+    const n=Math.trunc(wheel/40); if(n){wheel-=n*40; turn(-n);}},{passive:false});
+  if(!push) scr.addEventListener('wheel',e=>{e.preventDefault(); wheel+=e.deltaMode?e.deltaY*40:e.deltaY;
+    const n=Math.trunc(wheel/40); if(n){wheel-=n*40; turn(-n);}},{passive:false});   // the wheel over the screen: the main dial
+}
+
+// ---- the console: whole pieces into text nodes of at most 2 KB
+let tail=null,scrollAsked=false;
+function rx(text){
+  text.replace(/\r/g,'').split('\b').forEach((p,i)=>{
+    if(i>0&&tail&&tail.length) tail.deleteData(tail.length-1,1);
+    if(!p) return;
+    if(!tail||tail.length>2048){tail=document.createTextNode('');log.insertBefore(tail,cur);}
+    tail.appendData(p);
+  });
+  while(log.childNodes.length>2000) log.removeChild(log.firstChild);
+  if(auto.checked&&!scrollAsked){scrollAsked=true;
+    requestAnimationFrame(()=>{scrollAsked=false;log.scrollTop=log.scrollHeight;});}
+}
+function clear(){while(log.firstChild!==cur) log.removeChild(log.firstChild); tail=null;}
+$('clear').onclick=()=>{clear();log.focus();};
 log.addEventListener('keydown',e=>{
   let d=null;
   if(e.ctrlKey&&!e.altKey){
@@ -87,31 +140,19 @@ log.addEventListener('keydown',e=>{
 });
 log.addEventListener('paste',e=>{e.preventDefault(); type(e.clipboardData.getData('text').replace(/\r?\n/g,'\r'));});
 
-// ---- keys and dials
-document.querySelectorAll('button[data-k]').forEach(b=>b.onclick=()=>ui('key '+b.dataset.k));
-document.querySelectorAll('button[data-d]').forEach(b=>b.onclick=()=>ui('dial '+b.dataset.d));
-
 // ---- the touch panel: the canvas, in the LCD's pixels
-let down=false,moveAt=0,moveTimer=null,last=null;
-function at(e){const r=scr.getBoundingClientRect();
+let down=false,moveTimer=null,last=null;
+function lcd(e){const r=scr.getBoundingClientRect();
   return [Math.max(0,Math.min(479,Math.floor((e.clientX-r.left)*480/r.width))),
           Math.max(0,Math.min(271,Math.floor((e.clientY-r.top)*272/r.height)))];}
-scr.addEventListener('pointerdown',e=>{scr.setPointerCapture(e.pointerId);down=true;last=at(e);ui('touch down '+last.join(' '));});
+scr.addEventListener('pointerdown',e=>{scr.setPointerCapture(e.pointerId);down=true;last=lcd(e);ui('touch down '+last.join(' '));});
 scr.addEventListener('pointermove',e=>{
-  if(!down) return; last=at(e);
+  if(!down) return; last=lcd(e);
   if(moveTimer) return;                     // at most one move each 40 ms, the newest
   moveTimer=setTimeout(()=>{moveTimer=null; if(down) ui('touch move '+last.join(' '));},40);
 });
-function up(e){if(!down) return; down=false; last=at(e); ui('touch up '+last.join(' '));}
+function up(e){if(!down) return; down=false; last=lcd(e); ui('touch up '+last.join(' '));}
 scr.addEventListener('pointerup',up); scr.addEventListener('pointercancel',up);
-// the wheel over the screen: the MAIN dial, a step a notch
-let wheel=0;
-scr.addEventListener('wheel',e=>{
-  e.preventDefault();
-  wheel+=e.deltaMode?e.deltaY*40:e.deltaY;
-  const n=Math.trunc(wheel/40);
-  if(n){wheel-=n*40; ui('dial MAIN '+(-n));}
-},{passive:false});
 
 // ---- the screen: the tiles drawn since the last look, as they come
 const img=g.createImageData(32,16),px=img.data;
@@ -137,6 +178,47 @@ async function screen(){
   }
 }
 
+// ---- the receive audio: 16 kHz samples, played in pieces of 0.1 s, kept
+// 0.15 to 0.6 s ahead (the radio's clock and this one's differ a little)
+let actx=null,gain=null,audioOn=false,audioStop=null,nextT=0;
+const aud=$('aud'),vol=$('vol');
+vol.oninput=()=>{if(gain) gain.gain.value=vol.value/100;};
+function play(f){
+  const now=actx.currentTime;
+  if(nextT<now+0.05) nextT=now+0.15;        // ran dry: a little ahead again
+  if(nextT>now+0.6) return;                 // too far ahead: this piece left out
+  const b=actx.createBuffer(1,f.length,16000); b.copyToChannel(f,0);
+  const s=actx.createBufferSource(); s.buffer=b; s.connect(gain); s.start(nextT); nextT+=b.duration;
+}
+async function audio(){
+  while(audioOn){
+    if(sid<0){await sleep(300); continue;}
+    const ctrl=new AbortController(); audioStop=ctrl;
+    try{
+      const r=await fetch('/audio?'+q(),{signal:ctrl.signal});
+      if(r.status!==200){await sleep(500); continue;}
+      const rd=r.body.getReader(); let odd=null,piece=new Float32Array(1600),n=0;
+      nextT=0;
+      for(;;){
+        const {value,done}=await rd.read(); if(done) break;
+        let bytes=value;
+        if(odd!==null){const t=new Uint8Array(bytes.length+1);t[0]=odd;t.set(bytes,1);bytes=t;odd=null;}
+        if(bytes.length&1){odd=bytes[bytes.length-1];bytes=bytes.subarray(0,bytes.length-1);}
+        const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.length);
+        for(let i=0;i<bytes.length;i+=2){piece[n++]=v.getInt16(i,true)/32768; if(n===1600){play(piece);piece=new Float32Array(1600);n=0;}}
+      }
+    }catch(e){ if(!audioOn) break; await sleep(1000); }
+  }
+}
+aud.onclick=async()=>{
+  audioOn=!audioOn;
+  aud.classList.toggle('on',audioOn); aud.innerHTML=audioOn?'&#9632; AUDIO':'&#9654; AUDIO';
+  if(audioOn){
+    if(!actx){actx=new AudioContext(); gain=actx.createGain(); gain.gain.value=vol.value/100; gain.connect(actx.destination);}
+    await actx.resume(); audio();
+  } else if(audioStop) audioStop.abort();
+};
+
 // ---- the stream: the console's output; "hello" names this browser
 async function start(){
   if(es){es.close();es=null;}
@@ -155,7 +237,7 @@ async function start(){
   es=new EventSource('/stream?p='+encodeURIComponent(pw));
   es.addEventListener('hello',e=>{
     const a=e.data.split(' '); sid=+a[0]; tok=+a[1];
-    clear(); st.textContent='connected'; log.focus();
+    clear(); st.textContent='connected'; log.focus({preventScroll:true});
   });
   es.onmessage=e=>rx(e.data.replace(/%([0-9A-F]{2})/g,(m,h)=>String.fromCharCode(parseInt(h,16))));
   es.onerror=()=>{

@@ -270,6 +270,7 @@ static void sweep_done(void)
 
 void (*scope_rx_sample)(int tag, int16_t s);
 void (*scope_fcal_sample)(int tag, int16_t s);
+void (*scope_audio_sample)(int16_t s);
 
 /* every word as it came, @par its slot */
 static void word(uint32_t w, int par)
@@ -279,6 +280,11 @@ static void word(uint32_t w, int par)
     if ((w >> 24) == SCOPE_TAG_RX || (w >> 24) == SCOPE_TAG_MIC) {
         if (scope_rx_sample)            /* a digital mode's sample (scope_rx.h) */
             scope_rx_sample((int)(w >> 24), (int16_t)(w >> 8));
+        return;
+    }
+    if ((w >> 24) == SCOPE_TAG_AUDIO) {
+        if (scope_audio_sample)         /* the receive audio, for the web page */
+            scope_audio_sample((int16_t)(w >> 8));
         return;
     }
     if ((w >> 24) == SCOPE_TAG_FCAL_I || (w >> 24) == SCOPE_TAG_FCAL_Q) {

@@ -401,6 +401,7 @@ int main(void)
     for (int i = 0; i < WEB_BROWSERS; i++)
         remote_add_link(&web_links[i]); /* and on the web page */
     web_set_input(ui_remote_input);
+    scope_audio_sample = web_audio_sample;  /* the receive audio for it */
     remote_task_start(APP_NAME, info);
     vTaskStartScheduler();
     vAssertCalled(__FILE__, __LINE__);
