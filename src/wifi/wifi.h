@@ -10,11 +10,14 @@
  *     CONSOLE=ON
  *     CONSOLE_PASSWORD=
  *     NAME=IC705
+ *     POWER_SAVE=OFF
  *
  * WLAN is ON or OFF, PASSWORD empty for an open network. CONSOLE (ON if
  * the line is missing) serves the command line on the network, asking
  * for CONSOLE_PASSWORD first unless it is empty. NAME (IC705 if missing)
- * is the radio's name on the network: NAME.local (mDNS) finds it. The radio
+ * is the radio's name on the network: NAME.local (mDNS) finds it.
+ * POWER_SAVE (OFF if missing) lets the module sleep between the AP's
+ * beacons: less current, but slower, and NAME.local is not found. The radio
  * rewrites the file when they are changed on it (SET > WLAN Set). The
  * Wi-Fi module's own flash is never written: no profile, no policy, no
  * role is saved there, so stock's Wi-Fi settings stay as they were. */
@@ -65,6 +68,7 @@ struct wifi_status {
     int console_on;                     /* CONSOLE */
     int console_has_pass;               /* CONSOLE_PASSWORD set */
     char name[WIFI_NAME_MAX + 1];       /* NAME: NAME.local */
+    int power_save;                     /* POWER_SAVE */
     int console_listening;              /* the server socket is open */
     uint32_t console_client;            /* the client's address, host order; 0 none */
     uint32_t changes;                   /* counts every change: the page redraws on one */
@@ -80,6 +84,7 @@ void wifi_scan(void);
 int wifi_scanning(void);                /* a scan asked for or under way */
 int wifi_scan_possible(void);           /* the module running or starting */
 void wifi_set_console(int on, const char *pass);    /* pass 0: kept */
+void wifi_set_power_save(int on);
 
 /* the remote task, the card's owner */
 void wifi_file_load(void);              /* once the card is open */

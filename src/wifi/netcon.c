@@ -147,20 +147,6 @@ static void say_raw(const char *s)
     sl_Send(client_sd, s, (_i16)strlen(s), 0);
 }
 
-/* 802.11 power save off while a client is in. With it on, the module
- * sleeps between the AP's beacons and the AP holds what comes for it
- * meanwhile: a file sent to the radio took two to three times as long.
- * The policy is not persistent (wifi.c): the module's next start is back
- * to TI's default, power save on. */
-static void power_save(int on)
-{
-    int r = sl_WlanPolicySet(SL_WLAN_POLICY_PM,
-                             on ? SL_WLAN_NORMAL_POLICY : SL_WLAN_ALWAYS_ON_POLICY, NULL, 0);
-
-    if (r < 0)
-        LOGW("power policy: %d", r);
-}
-
 static void set_nonblocking(int sd)
 {
     SlSockNonblocking_t nb = { .NonBlockingEnabled = 1 };
@@ -191,7 +177,6 @@ static void client_close(int flush)
     }
     sl_Close(client_sd);
     client_sd = -1;
-    power_save(1);
     session = 0;                        /* the console sees the client gone */
     client_ip = 0;
     asking = 0;
@@ -255,7 +240,6 @@ static void accept_client(void)
     }
     client_close(1);                    /* a new client replaces the old */
     client_sd = sd;
-    power_save(0);
     set_nonblocking(sd);
     client_ip = __builtin_bswap32(from.sin_addr.s_addr);
     ring_empty(&rx);

@@ -41,6 +41,7 @@ static struct {
     int console;
     char console_pass[WIFI_PASS_MAX + 1];
     char name[WIFI_NAME_MAX + 1];
+    int power_save;
 } cfg = { .console = 1, .name = WIFI_NAME };
 static volatile int file_dirty;         /* cfg changed on the radio: to the card */
 static volatile int connect_asked, scan_asked;
@@ -49,6 +50,7 @@ static volatile int off_asked;          /* 1: off for good (switching off); 2: t
 
 /* the task's own */
 static int running;                     /* sl_Start done */
+static int ps_set = -1;                 /* the power policy the module has; -1 TI's own */
 static int restart_needed;              /* a fatal event: stop and start again */
 static uint32_t lost_at;                /* when to join again: 0 not waiting */
 static uint32_t rssi_at, check_at;
@@ -231,6 +233,20 @@ static void join(void)
     }
 }
 
+/* 802.11 power save (POWER_SAVE), off unless asked for. Asleep between
+ * the AP's beacons, the module misses mDNS queries (NAME.local is not
+ * found) and takes what is sent to it two to three times as slowly; awake
+ * it draws more current. Not persistent, as everything here. */
+static void set_power_save(int on)
+{
+    int r = sl_WlanPolicySet(SL_WLAN_POLICY_PM,
+                             on ? SL_WLAN_NORMAL_POLICY : SL_WLAN_ALWAYS_ON_POLICY, NULL, 0);
+
+    if (r < 0)
+        LOGW("power save %s: %d", on ? "on" : "off", r);
+    ps_set = on;                        /* not again and again if it failed */
+}
+
 /* NAME.local: the NWP's own mDNS answers for its device name (the URN,
  * TI's default "mysimplelink"); not persistent, as everything here */
 static void name_on_network(void)
@@ -278,6 +294,7 @@ static void start(void)
     /* first of all: nothing from here on into the module's flash */
     if (sl_DeviceSet(SL_DEVICE_GENERAL, SL_DEVICE_GENERAL_PERSISTENT, 1, &persistent) < 0)
         LOGW("could not make the settings non-persistent");
+    ps_set = -1;                        /* the task sets POWER_SAVE */
     /* every event to us: a mask left in the NWP's flash would hide the
      * joining's (cleared until the next start only: not persistent) */
     for (_u8 c = SL_DEVICE_EVENT_CLASS_DEVICE; c <= SL_DEVICE_EVENT_CLASS_NETUTIL; c++) {
@@ -470,6 +487,8 @@ static void wifi_task(void *arg)
         taskENTER_CRITICAL();
         netcon_config(cfg.console, cfg.console_pass);
         taskEXIT_CRITICAL();
+        if (running && cfg.power_save != ps_set)
+            set_power_save(cfg.power_save);
         /* serving the network console: its sl_Select is the wait */
         busy = netcon_poll(st.state == WIFI_CONNECTED);
         if (netcon_listening() != con_listening || netcon_client() != con_client) {
@@ -503,6 +522,7 @@ void wifi_status(struct wifi_status *s)
     s->console_on = cfg.console;
     s->console_has_pass = cfg.console_pass[0] != 0;
     memcpy(s->name, cfg.name, sizeof s->name);
+    s->power_save = cfg.power_save;
     s->console_listening = netcon_listening();
     s->console_client = netcon_client();
     taskEXIT_CRITICAL();
@@ -564,6 +584,15 @@ void wifi_set_console(int on, const char *pass)
     taskEXIT_CRITICAL();
 }
 
+void wifi_set_power_save(int on)
+{
+    taskENTER_CRITICAL();
+    cfg.power_save = !!on;
+    file_dirty = 1;
+    changed();
+    taskEXIT_CRITICAL();
+}
+
 static void off_wait(int how, uint32_t ms)
 {
     off_asked = how;
@@ -613,6 +642,7 @@ void wifi_file_load(void)
     int on = 0, console = 1;
     char ssid[WIFI_SSID_MAX + 1] = "", pass[WIFI_PASS_MAX + 1] = "";
     char cpass[WIFI_PASS_MAX + 1] = "", name[WIFI_NAME_MAX + 1] = WIFI_NAME;
+    int power_save = 0;
 
     if (ic705_dir && !fat_find_in(ic705_dir, WIFI_FILE, 0, &cluster, &size) &&
         size < sizeof text && !fat_load(cluster, size, text, sizeof text)) {
@@ -641,6 +671,8 @@ void wifi_file_load(void)
                 console = strcmp(v, "OFF") != 0;
             else if ((v = value_of(line, "CONSOLE_PASSWORD")))
                 format(cpass, sizeof cpass, "%s", v);
+            else if ((v = value_of(line, "POWER_SAVE")))
+                power_save = !strcmp(v, "ON");
             else if ((v = value_of(line, "NAME")) && good_name(v))
                 format(name, sizeof name, "%s", v);
         }
@@ -657,6 +689,7 @@ void wifi_file_load(void)
     cfg.console = console;
     memcpy(cfg.console_pass, cpass, sizeof cpass);
     memcpy(cfg.name, name, sizeof name);
+    cfg.power_save = power_save;
     st.have_pass = pass[0] != 0;
     memcpy(st.ssid, ssid, sizeof ssid);
     cfg.loaded = 1;
@@ -677,11 +710,13 @@ void wifi_file_poll(void)
                "# CONSOLE ON or OFF: the command line on TCP port %d;\r\n"
                "# CONSOLE_PASSWORD empty: none asked for.\r\n"
                "# NAME: the radio on the network is NAME.local (letters, digits, '-').\r\n"
+               "# POWER_SAVE ON: less current, but slower and NAME.local not found.\r\n"
                "# The radio rewrites this file when they are changed on it.\r\n"
                "WLAN=%s\r\nSSID=%s\r\nPASSWORD=%s\r\nCONSOLE=%s\r\nCONSOLE_PASSWORD=%s\r\n"
-               "NAME=%s\r\n",
+               "NAME=%s\r\nPOWER_SAVE=%s\r\n",
                NETCON_PORT, cfg.on ? "ON" : "OFF", cfg.ssid, cfg.pass,
-               cfg.console ? "ON" : "OFF", cfg.console_pass, cfg.name);
+               cfg.console ? "ON" : "OFF", cfg.console_pass, cfg.name,
+               cfg.power_save ? "ON" : "OFF");
     taskEXIT_CRITICAL();
     if ((r = fat_write(ic705_dir, WIFI_FILE, text, n, FILE_DATE, 0)))
         LOGW("%s not saved: %s", WIFI_FILE, error_name(r));
@@ -718,7 +753,7 @@ void wifi_say_status(void)
         say_ip("IP ", s.ip, "");
         say_ip(", gateway ", s.gateway, "");
         say(", RSSI %d dBm\n", s.rssi);
-        say("name %s.local\n", s.name);
+        say("name %s.local; power save %s\n", s.name, s.power_save ? "on" : "off");
     }
     if (!s.console_on)
         say("console: off\n");
