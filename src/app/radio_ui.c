@@ -837,29 +837,6 @@ static void on_freq(lv_event_t *e)
     }
 }
 
-/* ------------------------------------------------------------ S-meter */
-
-/* The DSP's S-meter field (radio.smeter, 0..0x3FF) in dB over S9, as the
- * stock screen draws it: words injected in the emulator at 14.1 MHz gave
- * 0x080 about S3.5, 0x0C0 about S6, 0x100 S9, then +13, +26, +37, +50 dB
- * every 0x40, full scale (+60) from 0x280 (DSP.md, "Status words"). Below
- * 0x040 the stock meter shows nothing. Straight lines between the points.
- * The stock firmware calibrates per band (EEPROM); this is the HF scale. */
-static int smeter_db(int m)
-{
-    static const short x[] = { 0x040, 0x080, 0x0C0, 0x100, 0x140, 0x180, 0x1C0, 0x200, 0x280 };
-    static const short db[] = { -54,  -33,   -18,   0,     13,    26,    37,    50,    60 };
-    int i;
-
-    if (m <= x[0])
-        return db[0];
-    for (i = 1; i < (int)(sizeof x / sizeof x[0]) - 1 && m > x[i]; i++)
-        ;
-    if (m >= x[i])
-        return db[i];
-    return db[i - 1] + (m - x[i - 1]) * (db[i] - db[i - 1]) / (x[i] - x[i - 1]);
-}
-
 /* the CENT/FIX key or the scope's CENTER chip: the other one (from what
  * was just asked, if the radio task has not taken it yet) */
 static void scope_mode_tapped(void)
@@ -943,7 +920,7 @@ static struct ui_meter meter_now(void)
         m.swr_x10 = radio_tx_swr_x10(m.swr_g);
         m.alc = radio_tx_alc_pct(radio.band, radio_tx.alcl);
     } else if (radio.rx && radio.smeter >= 0) {
-        m.s_db = smeter_db(radio.smeter);
+        m.s_db = radio_smeter_db(radio.smeter);
     }
     return m;
 }
@@ -1000,7 +977,7 @@ static void get(int bind, struct ui_value *v)
         v->ptr = &status;
         break;
     }
-    case B_SMETER:   v->num = radio.rx && radio.smeter >= 0 ? smeter_db(radio.smeter) : UI_SMETER_NONE;
+    case B_SMETER:   v->num = radio.rx && radio.smeter >= 0 ? radio_smeter_db(radio.smeter) : UI_SMETER_NONE;
                      break;
     case B_FREQ:     v->num = tuned(), v->num2 = step_of(tuned_mode()); break;
     case B_BAND_MODE:
@@ -1496,7 +1473,7 @@ void radio_ui_update(void)
     }
     menu_ui_update(RADIO_MODE_DV(radio.mode));
     call_ui_update(rx_hz(), radio.rx && RADIO_MODE_DV(radio.mode),
-                   radio.rx && radio.smeter >= 0 ? smeter_db(radio.smeter) : -128);
+                   radio.rx && radio.smeter >= 0 ? radio_smeter_db(radio.smeter) : -128);
 }
 
 void radio_ui_demo(int on)

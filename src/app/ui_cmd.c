@@ -260,11 +260,29 @@ static int cmd_refcal(int argc, char **argv)
     return CMD_OK;
 }
 
+/* "smeter": the S-meter now, the DSP's field and as the screen has it */
+static int cmd_smeter(int argc, char **argv)
+{
+    int m = radio.smeter;
+
+    (void)argv;
+    if (argc)
+        return CMD_USAGE;
+    if (!radio.rx || m < 0) {
+        say("no S-meter (receiver not up)\n");
+        return CMD_OK;
+    }
+    say("field %03x, S %d, %d dB over S9; band %d, preamp %d, %lu Hz\n", m, radio_smeter_scaled(m),
+        radio_smeter_db(m), radio.band, radio.preamp, (unsigned long)radio.hz);
+    return CMD_OK;
+}
+
 const struct remote_command ui_commands[] = {
     { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|touch X Y|key NAME|dial NAME N", 1,
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
     { "call", "[show OFF|LINE|CARD]", 0, "the digital voice call now, or the last (drivers/call_rx.c); how it shows", cmd_call },
     { "refcal", "[start|stop|meas]", 0, "the reference's calibration; meas: a carrier near here, measured (refcal.c)", cmd_refcal },
+    { "smeter", "", 0, "the S-meter: the DSP's field, stock's S value, dB over S9 (radio.c)", cmd_smeter },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };
