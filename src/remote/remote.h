@@ -96,6 +96,7 @@ int cmd_dsp(int argc, char **argv);
 int cmd_fm(int argc, char **argv);
 int cmd_tx(int argc, char **argv);
 int cmd_bt(int argc, char **argv);
+int cmd_gps(int argc, char **argv);
 int cmd_scope(int argc, char **argv);
 
 /* transfer.c, for console.c */

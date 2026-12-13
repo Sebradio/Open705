@@ -34,6 +34,12 @@ struct settings {
     uint8_t old_padding[3];
     /* the Bluetooth headset's own AF gain, 0..255 (radio_bt_volume) */
     uint8_t bt_af;
+    /* bytes 117..119 were the struct's padding after bt_af: files saved
+     * then hold whatever it had there, so they are not used */
+    uint8_t old_padding2[3];
+    uint8_t gps_off;                    /* 1: the GNSS receiver switched off (GPS page) */
+    int8_t utc_offset_q;                /* the clock's offset from UTC, quarter hours (-56..56; SET > Time Set) */
+    /* bytes 122..123 are padding again: a field added later starts at 124 */
 };
 
 /* the remote task, once the card is open: the newer good file, or the

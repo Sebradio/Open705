@@ -13,6 +13,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "bt.h"
+#include "gps.h"
 #include "eeprom.h"
 #include "errors.h"
 #include "lib.h"
@@ -75,6 +76,7 @@ static void leaving(void)
 {
     int r = settings_save();
 
+    gps_off_wait(6000);
     bt_off_wait(2500);
     if (r && r != E_NOCARD)
         say("settings not saved: %s\n", error_name(r));

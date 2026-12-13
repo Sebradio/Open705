@@ -11,6 +11,7 @@
  *   dsp id, dsp rd ADDR   the image flash's ID, 16 bytes at ADDR */
 #include "board.h"
 #include "bt.h"
+#include "gps.h"
 #include "dsp.h"
 #include "lib.h"
 #include "pins.h"
@@ -636,6 +637,57 @@ int cmd_bt(int argc, char **argv)
                 b[n++] = (uint8_t)v;
             }
         if (bt_request(b, n) < 0)
+            say("busy\n");
+    } else {
+        return CMD_USAGE;
+    }
+    return CMD_OK;
+}
+
+/* "gps [on|off|raw on|off|send CMD..|cold]": the GNSS receiver (drivers/gps.c).
+ * Bare: what it last told; "raw on" logs every line it sends; "send GSOP
+ * 1 1000 0" sends "@GSOP 1 1000 0" (its answer goes to the log); "cold"
+ * a cold start (@GCD), forgetting what it saved. */
+int cmd_gps(int argc, char **argv)
+{
+    if (argc == 0) {
+        say("%s, %s; version %s\n", gps.on ? "on" : "off", gps.answering ? "answering" : "not answering",
+            gps.version[0] ? gps.version : "?");
+        say("in view (heard): GPS %d (%d), GLONASS %d (%d), Galileo %d (%d), BeiDou %d (%d), QZSS %d (%d); best SNR %d\n",
+            gps.in_view[0], gps.heard[0], gps.in_view[1], gps.heard[1], gps.in_view[2], gps.heard[2],
+            gps.in_view[3], gps.heard[3], gps.in_view[4], gps.heard[4], gps.best_snr);
+        say("fix %d, quality %d, %d satellites", gps.fix, gps.quality, gps.sats);
+        if (gps.fix)
+            say(", %s%ld.%06ld %s%ld.%06ld, %ld.%ld m", gps.lat_e6 < 0 ? "-" : "",
+                (long)(gps.lat_e6 < 0 ? -gps.lat_e6 : gps.lat_e6) / 1000000,
+                (long)(gps.lat_e6 < 0 ? -gps.lat_e6 : gps.lat_e6) % 1000000, gps.lon_e6 < 0 ? "-" : "",
+                (long)(gps.lon_e6 < 0 ? -gps.lon_e6 : gps.lon_e6) / 1000000,
+                (long)(gps.lon_e6 < 0 ? -gps.lon_e6 : gps.lon_e6) % 1000000,
+                (long)gps.alt_dm / 10, (long)(gps.alt_dm < 0 ? -gps.alt_dm : gps.alt_dm) % 10);
+        say("\n");
+        if (gps.time_ok)
+            say("UTC %04d-%02d-%02d %02d:%02d:%02d\n", gps.year, gps.month, gps.day, gps.hh, gps.mm, gps.ss);
+        say("lines %u, bad checksums %u, overruns %u, bytes %u\n", gps.lines, gps.bad_sums, gps.overruns,
+            gps.rx_bytes);
+    } else if ((same_text(argv[0], "on") || same_text(argv[0], "off")) && argc == 1) {
+        gps_set_on(same_text(argv[0], "on"));   /* not kept: the GPS page's key is */
+    } else if (same_text(argv[0], "raw") && argc == 2) {
+        gps.raw = same_text(argv[1], "on");
+    } else if (same_text(argv[0], "cold") && argc == 1) {
+        if (gps_request("GCD") < 0)
+            say("busy\n");
+    } else if (same_text(argv[0], "send") && argc >= 2) {
+        char cmd[48];
+        int n = 0;
+
+        for (int a = 1; a < argc; a++) {    /* the words again, one space apart */
+            if (a > 1 && n < (int)sizeof cmd - 1)
+                cmd[n++] = ' ';
+            for (const char *p = argv[a]; *p && n < (int)sizeof cmd - 1; p++)
+                cmd[n++] = *p;
+        }
+        cmd[n] = 0;
+        if (gps_request(cmd) < 0)
             say("busy\n");
     } else {
         return CMD_USAGE;

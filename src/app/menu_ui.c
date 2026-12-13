@@ -8,9 +8,11 @@
 #include "task.h"
 #include "call_ui.h"
 #include "dials.h"
+#include "gps_ui.h"
 #include "keys.h"
 #include "menu_ui.h"
 #include "popup.h"
+#include "settings.h"
 #include "theme.h"
 
 #define TOP      23                     /* under the status bar */
@@ -225,7 +227,7 @@ static void on_icon_draw(lv_event_t *e)
 
 /* ------------------------------------------------------------ what the pages hold */
 
-enum act { A_NONE, A_SCOPE, A_SET, A_HISTORY };
+enum act { A_NONE, A_SCOPE, A_SET, A_HISTORY, A_GPS };
 
 struct tile_def {
     const char *name;
@@ -240,23 +242,26 @@ static const struct tile_def menu_tiles[2][10] = {
       { "SET", I_SET, A_SET } },
     { { "DV MEMORY", I_DVMEM, A_NONE }, { "CS", I_CS, A_NONE }, { "CD", I_CD, A_HISTORY },
       { "DV A-RPLY", I_REPLY, A_NONE }, { "DV GW", I_GW, A_NONE }, { "PICTURE", I_PICTURE, A_NONE },
-      { "GPS", I_GPS, A_NONE }, { "DTMF", I_DTMF, A_NONE }, { "PRESET", I_PRESET, A_NONE },
+      { "GPS", I_GPS, A_GPS }, { "DTMF", I_DTMF, A_NONE }, { "PRESET", I_PRESET, A_NONE },
       { "SET", I_SET, A_SET } },
 };
 
-/* stock's SET groups, in its order; none has its settings here yet */
+/* stock's SET groups, in its order; of their settings only Time Set's UTC
+ * offset is here yet (P_TIME) */
 static const char *const set_groups[] = {
     "Tone Control/TBW", "Function", "My Station", "DV Set", "DV Repeater Monitor Set", "QSO/RX Log",
     "Connectors", "Display", "Time Set", "Bluetooth Set", "WLAN Set", "SD Card", "Others",
 };
 #define N_SET ((int)(sizeof set_groups / sizeof set_groups[0]))
 
+#define SET_TIME 8                      /* "Time Set": its page (P_TIME) */
+
 /* the QUICK MENU's items */
 enum { Q_HISTORY, Q_CALL, Q_N };
 
 /* ------------------------------------------------------------ the pages */
 
-enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK };
+enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME };
 #define ROWS 4
 
 static struct {
@@ -268,6 +273,7 @@ static struct {
     int n;                              /* a list's items */
     lv_obj_t *row[ROWS], *row_text[ROWS], *row_value[ROWS], *thumb;
     int list_x;                         /* a list's left edge */
+    int edit;                           /* TIME SET: the value being changed by the MAIN dial */
 } pg;
 
 static lv_obj_t *note;
@@ -303,6 +309,7 @@ static void act(enum act a, const char *name)
     case A_SCOPE: close_all(); break;   /* the scope is on the main screen */
     case A_SET: pg.sel = pg.top = 0; want(P_SET); break;
     case A_HISTORY: close_all(); call_ui_history_open(); break;
+    case A_GPS: want(P_GPS); break;
     default:
         lv_snprintf(t, sizeof t, "%s: not yet", name);
         menu_ui_note(t);
@@ -326,7 +333,9 @@ static void on_page_no(lv_event_t *e)
 static void on_return(lv_event_t *e)
 {
     (void)e;
-    if (pg.at == P_SET)
+    if (pg.at == P_TIME)
+        want(P_SET);
+    else if (pg.at == P_SET)
         want(P_MENU1);
     else
         close_all();
@@ -363,6 +372,18 @@ static lv_obj_t *key(lv_obj_t *parent, int x, int y, int w, int h, lv_event_cb_t
     lv_obj_add_flag(k, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(k, cb, LV_EVENT_CLICKED, arg);
     return k;
+}
+
+/* the GPS page's EXIT: back to the MENU page it came from */
+static void gps_exit(void)
+{
+    want(P_MENU2);
+}
+
+static void build_gps(void)
+{
+    pg.root = frame(0, "GPS");
+    gps_ui_build(pg.root, BAR_H, gps_exit);
 }
 
 static void build_menu(int second)
@@ -421,7 +442,16 @@ static void list_open(int i)
 {
     char t[48];
 
+    if (pg.at == P_TIME) {              /* UTC Offset: the MAIN dial changes it, or stops */
+        pg.edit = !pg.edit;
+        return;
+    }
     if (pg.at == P_SET) {
+        if (i == SET_TIME) {
+            pg.sel = pg.top = 0;
+            want(P_TIME);
+            return;
+        }
         lv_snprintf(t, sizeof t, "%s: not yet", set_groups[i]);
         menu_ui_note(t);
         return;
@@ -464,8 +494,8 @@ static void build_list(enum page p)
     lv_obj_t *k;
 
     pg.list_x = x;
-    pg.root = frame(x, p == P_QUICK ? "QUICK MENU" : "SET");
-    pg.n = p == P_QUICK ? (pg.dv ? Q_N : 0) : N_SET;
+    pg.root = frame(x, p == P_QUICK ? "QUICK MENU" : p == P_TIME ? "TIME SET" : "SET");
+    pg.n = p == P_QUICK ? (pg.dv ? Q_N : 0) : p == P_TIME ? 1 : N_SET;
     for (int r = 0; r < ROWS; r++) {
         lv_obj_t *b = ui_box(pg.root, 0, BAR_H + r * rh, w, rh);
 
@@ -491,9 +521,37 @@ static void build_list(enum page p)
     ui_return_icon(key(pg.root, w + 6, LV_VER_RES - TOP - 42, 56, 38, on_return, 0));
 }
 
+/* the UTC offset, quarter hours, as "UTC-05:00" */
+static void offset_text(char *t, int size, int q)
+{
+    int m = q < 0 ? -q * 15 : q * 15;
+
+    lv_snprintf(t, size, "UTC%c%02d:%02d", q < 0 ? '-' : '+', m / 60, m % 60);
+}
+
+static int utc_offset(void)
+{
+    struct settings s;
+
+    settings_get(&s);
+    return s.utc_offset_q;
+}
+
+/* the MAIN dial while TIME SET's value is being changed: @steps quarter hours */
+static void offset_move(int steps)
+{
+    struct settings s;
+    int q;
+
+    settings_get(&s);
+    q = s.utc_offset_q + steps;
+    s.utc_offset_q = (int8_t)(q < -56 ? -56 : q > 56 ? 56 : q);    /* UTC-14:00 .. UTC+14:00 */
+    settings_set(&s);
+}
+
 static void list_update(void)
 {
-    char t[8];
+    char t[16];
     int pages = (pg.n + ROWS - 1) / ROWS, h = LV_VER_RES - TOP - BAR_H;
 
     for (int r = 0; r < ROWS; r++) {
@@ -501,7 +559,11 @@ static void list_update(void)
         const char *name = "", *value = "";
 
         if (i < pg.n) {
-            if (pg.at == P_SET) {
+            if (pg.at == P_TIME) {
+                name = "UTC Offset";
+                offset_text(t, sizeof t, utc_offset());
+                value = t;
+            } else if (pg.at == P_SET) {
                 name = set_groups[i];
             } else {
                 name = quick_name(i);
@@ -514,6 +576,7 @@ static void list_update(void)
         lv_label_set_text(pg.row_text[r], name);
         lv_obj_set_style_text_color(pg.row_text[r], ui_c(i < pg.n ? UI_FG : UI_DIM), 0);
         lv_label_set_text(pg.row_value[r], value);
+        lv_obj_set_style_text_color(pg.row_value[r], ui_c(pg.at == P_TIME && pg.edit ? UI_AMBER : UI_CYAN), 0);
         lv_obj_set_style_bg_opa(pg.row[r], i == pg.sel && i < pg.n ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     }
     if (pages < 1)
@@ -558,7 +621,9 @@ int menu_ui_input(const struct input_event *e)
         if (counts / 4) {
             if (pg.at == P_MENU1 || pg.at == P_MENU2)
                 want(counts > 0 ? P_MENU2 : P_MENU1);
-            else
+            else if (pg.at == P_TIME && pg.edit)
+                offset_move(counts / 4);
+            else if (pg.at != P_GPS)
                 list_move(counts / 4);
         }
         counts %= 4;
@@ -572,7 +637,13 @@ int menu_ui_input(const struct input_event *e)
         return 1;                       /* acts on the key going down */
     switch (e->id) {
     case KEY_EXIT:
-        if (pg.at == P_SET)
+        if (pg.at == P_TIME && pg.edit)
+            pg.edit = 0;
+        else if (pg.at == P_TIME)
+            want(P_SET);
+        else if (pg.at == P_GPS)
+            want(P_MENU2);
+        else if (pg.at == P_SET)
             want(P_MENU1);
         else
             close_all();
@@ -587,7 +658,7 @@ int menu_ui_input(const struct input_event *e)
         menu_ui_quick();
         return 1;
     case KEY_MULTI_PUSH:                /* MULTI pushed: the choice opens, as a second touch */
-        if ((pg.at == P_SET || pg.at == P_QUICK) && pg.sel < pg.n)
+        if ((pg.at == P_SET || pg.at == P_QUICK || pg.at == P_TIME) && pg.sel < pg.n)
             list_open(pg.sel);
         return 1;
     default:
@@ -605,20 +676,27 @@ void menu_ui_update(int dv)
     if (pg.close || pg.want != P_NONE) {
         if (pg.root)
             lv_obj_delete(pg.root);
+        if (pg.at == P_GPS)
+            gps_ui_closed();
         pg.root = 0;
         pg.at = P_NONE;
+        pg.edit = 0;
         if (!pg.close) {
             if (ui_popup_is_open())
                 ui_popup_close();
             pg.at = pg.want;
             if (pg.at == P_MENU1 || pg.at == P_MENU2)
                 build_menu(pg.at == P_MENU2);
+            else if (pg.at == P_GPS)
+                build_gps();
             else
                 build_list(pg.at);
         }
         pg.close = 0;
         pg.want = P_NONE;
     }
-    if (pg.at == P_SET || pg.at == P_QUICK)
+    if (pg.at == P_SET || pg.at == P_QUICK || pg.at == P_TIME)
         list_update();
+    if (pg.at == P_GPS)
+        gps_ui_update();
 }

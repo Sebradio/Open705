@@ -53,6 +53,7 @@
 #include "dsp.h"
 #include "freq.h"
 #include "func_popup.h"
+#include "gps.h"
 #include "ts_popup.h"
 #include "keys.h"
 #include "lib.h"
@@ -963,6 +964,18 @@ static const char *milli_text(char *text, int size, int milli, int decimals, con
     return text;
 }
 
+/* the status bar's clock: the GPS's UTC with SET > Time Set's offset */
+static int local_minutes(void)
+{
+    struct settings s;
+    int m = gps_utc_minutes();
+
+    if (m < 0)
+        return -1;
+    settings_get(&s);
+    return ((m + s.utc_offset_q * 15) % 1440 + 1440) % 1440;
+}
+
 static void get(int bind, struct ui_value *v)
 {
     static char text[32];               /* shown (copied) before the next call */
@@ -981,7 +994,8 @@ static void get(int bind, struct ui_value *v)
                     radio.nb && radio_func_ok(RADIO_FUNC_NB, radio.mode),
                     radio.nr && radio_func_ok(RADIO_FUNC_NR, radio.mode),
                     hf && radio.preamp == RADIO_ATT, radio.rx, false },
-            .volts_x10 = radio_vd_mv < 0 ? -1 : (radio_vd_mv + 50) / 100, .minutes = -1,
+            .volts_x10 = radio_vd_mv < 0 ? -1 : (radio_vd_mv + 50) / 100,
+            .minutes = local_minutes(), .gps = gps.fix,
         };
         v->ptr = &status;
         break;

@@ -20,7 +20,7 @@ struct ui_status {
     const char *tag[UI_TAG_COUNT];      /* each tag's text ("P.AMP1", "AGC M") */
     bool on[UI_TAG_COUNT];
     int volts_x10;                      /* supply; < 0 unknown */
-    int minutes;                        /* UTC minutes of the day; < 0 unknown */
+    int minutes;                        /* the clock: minutes of the day, local time; < 0 unknown */
     bool gps;                           /* a position fix */
 };
 
