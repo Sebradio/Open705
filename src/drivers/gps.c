@@ -148,7 +148,9 @@ static int next_line(void)
                 line_n = 0;
                 return 1;
             }
-        } else if (line_n < (int)sizeof line - 1) {
+        } else if (c >= ' ' && c <= '~' && line_n < (int)sizeof line - 1) {
+            /* printable only: at power-up its UART sends a few NULs,
+             * which came in front of @GVI's answer [radio, 2026-12-12] */
             line[line_n++] = c;
         }
     }
@@ -426,10 +428,15 @@ static volatile int want_on = -1;           /* gps_set_on(); -1 not told yet */
 
 static void start(void)
 {
+    int was_off = !(P(11) & GPSPWS);        /* switched off before (stop()) */
+
     pins_output(11, GPSPWS | GPS_RST, 1);   /* powered, out of reset */
     uart_on();
     gps.on = 1;
-    pump(200);
+    gps.version[0] = 0;
+    /* from its supply off it needs about a second before it answers
+     * (@GVI after 200 ms went unanswered [radio, 2026-12-12]) */
+    pump(was_off ? 1200 : 200);
     if (command("GVI") == 0) {              /* silent: reset it */
         LOGI("no answer: resetting it");
         pins_output(11, GPS_RST, 0);
