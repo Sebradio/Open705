@@ -209,11 +209,12 @@ python3 tools/ic705_update.py --run
 
 Once the radio is on Wi-Fi (MENU > SET > WLAN Set, or `wifi join SSID
 PASSWORD` on the USB console), the same goes over the network, with no
-cable: `--host` takes the address shown on the WLAN Set page, and
-`--restart` starts the new `APP.BIN` at once.
+cable: `--host` takes the radio's name, `ic705.local` (mDNS; `NAME` in
+`WIFI.TXT`), or the address shown on the WLAN Set page, and `--restart`
+starts the new `APP.BIN` at once.
 
 ```sh
-python3 tools/ic705_update.py --host 192.168.1.50 src/build/app/APP.BIN --restart
+python3 tools/ic705_update.py --host ic705.local src/build/app/APP.BIN --restart
 ```
 
 With `CONSOLE_PASSWORD` set in `WIFI.TXT`, add `--password`.

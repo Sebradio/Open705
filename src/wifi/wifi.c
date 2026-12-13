@@ -40,7 +40,8 @@ static struct {
     char pass[WIFI_PASS_MAX + 1];
     int console;
     char console_pass[WIFI_PASS_MAX + 1];
-} cfg = { .console = 1 };
+    char name[WIFI_NAME_MAX + 1];
+} cfg = { .console = 1, .name = WIFI_NAME };
 static volatile int file_dirty;         /* cfg changed on the radio: to the card */
 static volatile int connect_asked, scan_asked;
 static volatile int off_asked;          /* 1: off for good (switching off); 2: the same,
@@ -230,6 +231,24 @@ static void join(void)
     }
 }
 
+/* NAME.local: the NWP's own mDNS answers for its device name (the URN,
+ * TI's default "mysimplelink"); not persistent, as everything here */
+static void name_on_network(void)
+{
+    char name[WIFI_NAME_MAX + 1];
+    int r;
+
+    taskENTER_CRITICAL();
+    memcpy(name, cfg.name, sizeof name);
+    taskEXIT_CRITICAL();
+    r = sl_NetAppSet(SL_NETAPP_DEVICE_ID, SL_NETAPP_DEVICE_URN, (_u8)strlen(name), (_u8 *)name);
+    if (r < 0)
+        LOGW("device name %s: %d", name, r);
+    r = sl_NetAppStart(SL_NETAPP_MDNS_ID);
+    if (r < 0 && r != SL_ERROR_NET_APP_MDNS_ALREADY_STARTED)
+        LOGW("mDNS: %d", r);
+}
+
 static void start(void)
 {
     SlDeviceVersion_t v;
@@ -289,6 +308,7 @@ static void start(void)
         say_msg("the module is an access point (stock's WLAN Set): not changed");
         return;
     }
+    name_on_network();
     join();
 }
 
@@ -450,6 +470,7 @@ static void wifi_task(void *arg)
         taskENTER_CRITICAL();
         netcon_config(cfg.console, cfg.console_pass);
         taskEXIT_CRITICAL();
+        /* serving the network console: its sl_Select is the wait */
         busy = netcon_poll(st.state == WIFI_CONNECTED);
         if (netcon_listening() != con_listening || netcon_client() != con_client) {
             con_listening = netcon_listening();     /* for the WLAN page */
@@ -459,7 +480,8 @@ static void wifi_task(void *arg)
             taskEXIT_CRITICAL();
         }
         nwp_poll();
-        vTaskDelay(busy ? 1 : pdMS_TO_TICKS(10));   /* data moving: at once again */
+        if (!busy)
+            nwp_wait(10);               /* the NWP or another task wakes it */
     }
 }
 
@@ -480,6 +502,7 @@ void wifi_status(struct wifi_status *s)
     s->on = cfg.on;
     s->console_on = cfg.console;
     s->console_has_pass = cfg.console_pass[0] != 0;
+    memcpy(s->name, cfg.name, sizeof s->name);
     s->console_listening = netcon_listening();
     s->console_client = netcon_client();
     taskEXIT_CRITICAL();
@@ -572,12 +595,24 @@ static const char *value_of(const char *line, const char *key)
     return line + n + 1;
 }
 
+/* a host name mDNS can carry: letters, digits and '-' */
+static int good_name(const char *s)
+{
+    int n = 0;
+
+    for (; *s; s++, n++)
+        if (!((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z') ||
+              (*s >= '0' && *s <= '9') || *s == '-'))
+            return 0;
+    return n >= 1 && n <= WIFI_NAME_MAX;
+}
+
 void wifi_file_load(void)
 {
     uint32_t cluster, size;
     int on = 0, console = 1;
     char ssid[WIFI_SSID_MAX + 1] = "", pass[WIFI_PASS_MAX + 1] = "";
-    char cpass[WIFI_PASS_MAX + 1] = "";
+    char cpass[WIFI_PASS_MAX + 1] = "", name[WIFI_NAME_MAX + 1] = WIFI_NAME;
 
     if (ic705_dir && !fat_find_in(ic705_dir, WIFI_FILE, 0, &cluster, &size) &&
         size < sizeof text && !fat_load(cluster, size, text, sizeof text)) {
@@ -606,6 +641,8 @@ void wifi_file_load(void)
                 console = strcmp(v, "OFF") != 0;
             else if ((v = value_of(line, "CONSOLE_PASSWORD")))
                 format(cpass, sizeof cpass, "%s", v);
+            else if ((v = value_of(line, "NAME")) && good_name(v))
+                format(name, sizeof name, "%s", v);
         }
         LOGI("%s: WLAN %s, SSID \"%s\"%s; console %s%s", WIFI_FILE, on ? "ON" : "OFF", ssid,
              pass[0] ? ", with a password" : "", console ? "ON" : "OFF",
@@ -619,6 +656,7 @@ void wifi_file_load(void)
     memcpy(cfg.pass, pass, sizeof pass);
     cfg.console = console;
     memcpy(cfg.console_pass, cpass, sizeof cpass);
+    memcpy(cfg.name, name, sizeof name);
     st.have_pass = pass[0] != 0;
     memcpy(st.ssid, ssid, sizeof ssid);
     cfg.loaded = 1;
@@ -638,10 +676,12 @@ void wifi_file_poll(void)
                "# Open705 Wi-Fi. WLAN ON or OFF; PASSWORD empty for an open network.\r\n"
                "# CONSOLE ON or OFF: the command line on TCP port %d;\r\n"
                "# CONSOLE_PASSWORD empty: none asked for.\r\n"
+               "# NAME: the radio on the network is NAME.local (letters, digits, '-').\r\n"
                "# The radio rewrites this file when they are changed on it.\r\n"
-               "WLAN=%s\r\nSSID=%s\r\nPASSWORD=%s\r\nCONSOLE=%s\r\nCONSOLE_PASSWORD=%s\r\n",
+               "WLAN=%s\r\nSSID=%s\r\nPASSWORD=%s\r\nCONSOLE=%s\r\nCONSOLE_PASSWORD=%s\r\n"
+               "NAME=%s\r\n",
                NETCON_PORT, cfg.on ? "ON" : "OFF", cfg.ssid, cfg.pass,
-               cfg.console ? "ON" : "OFF", cfg.console_pass);
+               cfg.console ? "ON" : "OFF", cfg.console_pass, cfg.name);
     taskEXIT_CRITICAL();
     if ((r = fat_write(ic705_dir, WIFI_FILE, text, n, FILE_DATE, 0)))
         LOGW("%s not saved: %s", WIFI_FILE, error_name(r));
@@ -678,6 +718,7 @@ void wifi_say_status(void)
         say_ip("IP ", s.ip, "");
         say_ip(", gateway ", s.gateway, "");
         say(", RSSI %d dBm\n", s.rssi);
+        say("name %s.local\n", s.name);
     }
     if (!s.console_on)
         say("console: off\n");

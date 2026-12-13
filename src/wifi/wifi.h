@@ -9,10 +9,12 @@
  *     PASSWORD=secret
  *     CONSOLE=ON
  *     CONSOLE_PASSWORD=
+ *     NAME=IC705
  *
  * WLAN is ON or OFF, PASSWORD empty for an open network. CONSOLE (ON if
  * the line is missing) serves the command line on the network, asking
- * for CONSOLE_PASSWORD first unless it is empty. The radio
+ * for CONSOLE_PASSWORD first unless it is empty. NAME (IC705 if missing)
+ * is the radio's name on the network: NAME.local (mDNS) finds it. The radio
  * rewrites the file when they are changed on it (SET > WLAN Set). The
  * Wi-Fi module's own flash is never written: no profile, no policy, no
  * role is saved there, so stock's Wi-Fi settings stay as they were. */
@@ -24,6 +26,8 @@
 #define WIFI_FILE       "WIFI.TXT"
 #define WIFI_SSID_MAX   32
 #define WIFI_PASS_MAX   63
+#define WIFI_NAME_MAX   32
+#define WIFI_NAME       "IC705"         /* NAME's default */
 #define WIFI_SCAN_MAX   20
 
 enum wifi_state {
@@ -60,6 +64,7 @@ struct wifi_status {
     struct wifi_net scan[WIFI_SCAN_MAX];
     int console_on;                     /* CONSOLE */
     int console_has_pass;               /* CONSOLE_PASSWORD set */
+    char name[WIFI_NAME_MAX + 1];       /* NAME: NAME.local */
     int console_listening;              /* the server socket is open */
     uint32_t console_client;            /* the client's address, host order; 0 none */
     uint32_t changes;                   /* counts every change: the page redraws on one */

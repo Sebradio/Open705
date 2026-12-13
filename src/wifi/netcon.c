@@ -22,6 +22,7 @@
 #include "log.h"
 #include "remote.h"
 #include "netcon.h"
+#include "nwp.h"
 #include <ti/drivers/net/wifi/simplelink.h>
 
 #define RX_SIZE   8192                  /* from the client, for the console */
@@ -30,6 +31,7 @@
 #define SEGMENT   1460                  /* at most this to sl_Send or sl_Recv at once */
 #define RETRY_MS  5000                  /* the server socket again after a failure */
 #define FLUSH_MS  1000                  /* closing: what is left to send, at most this long */
+#define SELECT_MS 20                    /* sl_Select's longest wait (TI's least: 10 ms) */
 
 struct ring {
     uint8_t *buf;
@@ -124,7 +126,11 @@ static int link_read(void *p, int n)
 
 static int link_write(const void *p, int n)
 {
-    return (int)ring_put(&tx, p, n);
+    int k = (int)ring_put(&tx, p, n);
+
+    if (k)
+        nwp_wake();                     /* the Wi-Fi task sends it */
+    return k;
 }
 
 static void link_wait(void)
@@ -139,6 +145,20 @@ const struct remote_link netcon_link = { link_session, link_read, link_write, li
 static void say_raw(const char *s)
 {
     sl_Send(client_sd, s, (_i16)strlen(s), 0);
+}
+
+/* 802.11 power save off while a client is in. With it on, the module
+ * sleeps between the AP's beacons and the AP holds what comes for it
+ * meanwhile: a file sent to the radio took two to three times as long.
+ * The policy is not persistent (wifi.c): the module's next start is back
+ * to TI's default, power save on. */
+static void power_save(int on)
+{
+    int r = sl_WlanPolicySet(SL_WLAN_POLICY_PM,
+                             on ? SL_WLAN_NORMAL_POLICY : SL_WLAN_ALWAYS_ON_POLICY, NULL, 0);
+
+    if (r < 0)
+        LOGW("power policy: %d", r);
 }
 
 static void set_nonblocking(int sd)
@@ -171,6 +191,7 @@ static void client_close(int flush)
     }
     sl_Close(client_sd);
     client_sd = -1;
+    power_save(1);
     session = 0;                        /* the console sees the client gone */
     client_ip = 0;
     asking = 0;
@@ -234,6 +255,7 @@ static void accept_client(void)
     }
     client_close(1);                    /* a new client replaces the old */
     client_sd = sd;
+    power_save(0);
     set_nonblocking(sd);
     client_ip = __builtin_bswap32(from.sin_addr.s_addr);
     ring_empty(&rx);
@@ -342,9 +364,17 @@ void netcon_config(int on, const char *pass)
     format(password, sizeof password, "%s", pass ? pass : "");
 }
 
+/* What the console has to say goes first, as much as the NWP takes.
+ * With nothing left to send, sl_Select waits on the sockets: the NWP
+ * answers it, and so wakes this task (nwp.c), as soon as a client comes
+ * or data do; SELECT_MS is only how late new output from the console may
+ * go out when nothing else happens. Returns 1 while serving: the select
+ * was the wait, the task comes back at once. */
 int netcon_poll(int have_ip)
 {
-    int busy = 0;
+    SlFdSet_t rd;
+    struct SlTimeval_t tv;
+    int nfds, r;
 
     if (!have_ip || !enabled) {
         netcon_stop();
@@ -352,15 +382,37 @@ int netcon_poll(int have_ip)
     }
     if (listen_sd < 0)
         server_open();
-    if (listen_sd >= 0)
-        accept_client();
-    if (client_sd >= 0) {
-        for (int i = 0; i < 4 && client_sd >= 0 && receive(); i++)
-            busy = 1;
-        for (int i = 0; i < 8 && client_sd >= 0 && send_some(); i++)
-            busy = 1;
+    if (listen_sd < 0)
+        return 0;
+    for (int i = 0; i < 16 && client_sd >= 0 && send_some(); i++)
+        ;
+    if (client_sd >= 0 && ring_used(&tx))
+        return 1;                       /* the NWP's buffers full: again soon */
+
+    SL_SOCKET_FD_ZERO(&rd);
+    SL_SOCKET_FD_SET(listen_sd, &rd);
+    nfds = listen_sd + 1;
+    if (client_sd >= 0 && rx.size - ring_used(&rx) >= SEGMENT) {
+        SL_SOCKET_FD_SET(client_sd, &rd);   /* not while the console is behind */
+        if (client_sd + 1 > nfds)
+            nfds = client_sd + 1;
     }
-    return busy;
+    tv.tv_sec = 0;
+    tv.tv_usec = SELECT_MS * 1000;      /* sl_Select changes it: set each time */
+    r = sl_Select(nfds, &rd, 0, 0, &tv);
+    if (r < 0) {
+        LOGW("select: %d", r);
+        vTaskDelay(pdMS_TO_TICKS(SELECT_MS));
+        return 1;
+    }
+    if (r == 0)
+        return 1;                       /* nothing in SELECT_MS */
+    if (SL_SOCKET_FD_ISSET(listen_sd, &rd))
+        accept_client();
+    if (client_sd >= 0 && SL_SOCKET_FD_ISSET(client_sd, &rd))
+        for (int i = 0; i < 16 && client_sd >= 0 && receive(); i++)
+            ;                           /* until the socket or the ring has no more */
+    return 1;
 }
 
 void netcon_stop(void)

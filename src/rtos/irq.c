@@ -73,6 +73,16 @@ void irq_attach(unsigned id, void (*fn)(void), unsigned prio, enum irq_trigger t
     GICD_ISENABLER(id / 32) = 1u << (id % 32);
 }
 
+void irq_enable(unsigned id, int on)
+{
+    if (id >= IRQ_COUNT)
+        return;
+    if (on)
+        GICD_ISENABLER(id / 32) = 1u << (id % 32);
+    else
+        GICD_ICENABLER(id / 32) = 1u << (id % 32);
+}
+
 void irq_detach(unsigned id)
 {
     if (id >= IRQ_COUNT)

@@ -19,13 +19,18 @@
  * alone, as stock's [0x20251E84: NHIB high, 50 ms; 0x20251E98: low,
  * 10 ms].
  *
- * The IRQ line is polled, not an interrupt: whenever the driver waits
- * (nwp_sync_wait) and when the task is idle (nwp_poll). */
+ * The IRQ line is an interrupt, TINT29 [service manual p85: WI_IRQ, ball
+ * E22, P2_5; the stock firmware's pin interrupt], level, high while the
+ * NWP has a message. Its handler masks it and wakes the Wi-Fi task, which
+ * hands the message to the driver (irq_poll) and unmasks it again once
+ * read; so a task waiting for the NWP (nwp_sync_wait, nwp_wait) sleeps
+ * until it answers, neither polling nor waiting out a whole tick. */
 #define LOG_TAG "nwp"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "board.h"
 #include "log.h"
+#include "irq.h"
 #include "pins.h"
 #include "nwp.h"
 #include <ti/drivers/net/wifi/simplelink.h>
@@ -60,10 +65,33 @@
 #define MOSI        (1u << 6)
 #define MISO        (1u << 7)
 
+#define TINT29      (416 + 29)          /* P2_5's pin interrupt: GIC ID 416 + n for TINTn */
+
 static P_EVENT_HANDLER irq_handler;
 static void *irq_value;
 static volatile int irq_masked = 1;
 static int powered;
+static TaskHandle_t waiter;             /* the Wi-Fi task: the interrupt wakes it */
+
+/* the line high: masked until the task has read the message, the task
+ * woken */
+static void tint_isr(void)
+{
+    BaseType_t woken = pdFALSE;
+
+    irq_enable(TINT29, 0);
+    if (waiter)
+        vTaskNotifyGiveFromISR(waiter, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+/* the interrupt again, once the driver has taken what the line said (a
+ * line still high: at once again) */
+static void rearm(void)
+{
+    if (powered)
+        irq_enable(TINT29, 1);
+}
 
 static void out_pin(int port, uint16_t bit, int level)
 {
@@ -119,8 +147,10 @@ void nwp_power(int on)
     if (on == powered)
         return;
     if (on) {
+        waiter = xTaskGetCurrentTaskHandle();
         pins_gpio(2, IRQ);
         pins_input(2, IRQ);
+        irq_attach(TINT29, tint_isr, IRQ_PRIO_DEFAULT, IRQ_LEVEL);
         out_pin(2, NHIB, 0);
         out_pin(2, NRESET, 0);
         out_pin(2, PWS, 1);
@@ -129,6 +159,7 @@ void nwp_power(int on)
         vTaskDelay(pdMS_TO_TICKS(25));
         rspi1_on();
     } else {
+        irq_detach(TINT29);
         set_pin(2, NHIB, 0);
         set_pin(2, NRESET, 0);
         rspi1_off();
@@ -251,6 +282,19 @@ void nwp_poll(void)
 {
     irq_poll();
     _SlNonOsHandleSpawnTask();
+    rearm();
+}
+
+void nwp_wait(uint32_t ms)
+{
+    rearm();
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(ms));
+}
+
+void nwp_wake(void)
+{
+    if (waiter)
+        xTaskNotifyGive(waiter);
 }
 
 /* the driver waits for @obj (a count) up to @ms: meanwhile the NWP's
@@ -272,6 +316,9 @@ int nwp_sync_wait(volatile uint32_t *obj, uint32_t ms)
             continue;
         if (ms != 0xFFFFFFFFu && nwp_ms() - t0 >= ms)      /* SL_OS_WAIT_FOREVER */
             return -1;
-        vTaskDelay(1);
+        /* until the interrupt says the NWP has answered; a tick at most,
+         * should it be missed */
+        rearm();
+        ulTaskNotifyTake(pdTRUE, 1);
     }
 }
