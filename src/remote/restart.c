@@ -5,7 +5,8 @@
  * RAM_TRAMP copies it into place and jumps to it. Nothing is reset: a reset
  * would start the stock firmware, as the hook starts the card only after a
  * press of POWER. The word REMOTE_STAY tells the new BOOT.BIN to stay in
- * remote mode. */
+ * remote mode (start_boot), or to start APP.BIN at once (start_boot_run:
+ * "restart", which works over the network as well). */
 #include "board.h"
 #include "mmu.h"
 #include "remote.h"
@@ -26,7 +27,7 @@ void remote_leave_usb(void)
     usb_stop();
 }
 
-void start_boot(const char *why)
+static void boot_again(const char *why, uint32_t magic)
 {
     int n = 0;
 
@@ -49,7 +50,17 @@ void start_boot(const char *why)
         for (; n < REMOTE_WHY_SIZE - 1 && why[n]; n++)
             REMOTE_WHY[n] = why[n];
     REMOTE_WHY[n] = 0;
-    REMOTE_STAY = REMOTE_STAY_MAGIC;
+    REMOTE_STAY = magic;
     __asm__ volatile("dsb\n\tisb");
     tramp(STAGE + 512, (void *)h->load, (h->size + 3) / 4, h->entry);
+}
+
+void start_boot(const char *why)
+{
+    boot_again(why, REMOTE_STAY_MAGIC);
+}
+
+void start_boot_run(void)
+{
+    boot_again(0, REMOTE_RUN_MAGIC);
 }

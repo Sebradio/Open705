@@ -310,7 +310,7 @@ remote link: `info` shows `settings: SETTINGS.BIN, started N times, saved M`.
 | `LAYOUT.JSN` | the main screen's layout, in place of the built-in one (`src/ui/layout/README.md`) |
 | `IDS.BIN` | the DMR ID database: OpenDMR's ODID format, made with [OpenDMR](https://github.com/va3bpf/OpenDMR)'s `tools/ids/id_db.py build -o IDS.BIN` (RadioID's user list, about 3.2 MB). Read a few sectors at a time, never loaded whole (`src/app/ids.c`). DMR and P25 calls show the caller's callsign, name and place from it; `ids [ID]` on the console looks one up |
 | `CALLLOG.BIN` | the RX HISTORY, the last 100 digital voice calls (`src/app/call_log.c`): `"IC705LOG"`, u16 version, u16 entries, u32 CRC-32, then the entries newest first. Written 10 s after a change |
-| `WIFI.TXT` | the Wi-Fi switch and network (`src/wifi/wifi.c`): text lines `WLAN=ON` or `OFF`, `SSID=`, `PASSWORD=` (WPA/WPA2; empty for an open network); `#` lines are comments. Edit it on a PC, or on the radio (MENU > SET > WLAN Set), which writes it again after a change. The password is stored in plain text. Nothing is written to the Wi-Fi module's own flash |
+| `WIFI.TXT` | the Wi-Fi switch and network (`src/wifi/wifi.c`): text lines `WLAN=ON` or `OFF`, `SSID=`, `PASSWORD=` (WPA/WPA2; empty for an open network), `CONSOLE=ON` or `OFF` (the command line on TCP port 7050, `src/wifi/netcon.c`; ON if missing), `CONSOLE_PASSWORD=` (asked for first; empty: none); `#` lines are comments. Edit it on a PC, or on the radio (MENU > SET > WLAN Set), which writes it again after a change. The password is stored in plain text. Nothing is written to the Wi-Fi module's own flash |
 
 ## Source
 
@@ -333,6 +333,7 @@ src/
   dsp/         the SHARC program (DSPPROG.BIN)
   modes/       the digital modes; vocoder/ their vocoders
   wifi/        the Wi-Fi module: nwp.c (pins, RSPI1), wifi.c (the task, WIFI.TXT),
+               netcon.c (the command line on TCP port 7050),
                port/ (TI's host driver's porting header)
   third_party/ FreeRTOS-Kernel, LVGL, TI SimpleLink host driver, fetched by make
 tools/

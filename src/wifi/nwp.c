@@ -167,14 +167,20 @@ int nwp_if_close(Fd_t fd)
     return 0;
 }
 
-/* one byte each way; -1 if the RSPI did not answer */
+/* one byte each way; -1 if the RSPI did not answer. The byte takes half a
+ * microsecond; the time limit is long only because this task may lose the
+ * CPU (the GUI, the power task). It starts after the byte is written: a
+ * clock started before it, and the task preempted in between, timed the
+ * byte out at its first look, still on its way; the driver's frame came
+ * out short and it aborted [radio, 2026-12-13] */
 static int xfer(uint8_t out)
 {
-    uint32_t t0 = ticks();
+    uint32_t t0;
 
     SPDR8 = out;
+    t0 = ticks();
     while (RX_COUNT == 0)
-        if (ticks() - t0 > 2 * TICKS_PER_MS)
+        if (ticks() - t0 > 2 * TICKS_PER_MS && RX_COUNT == 0)
             return -1;
     return SPDR8;
 }
@@ -187,8 +193,10 @@ int nwp_if_read(Fd_t fd, unsigned char *buf, int len)
     for (i = 0; i < len; i++) {
         int b = xfer(0xFF);             /* the NWP ignores what comes in now */
 
-        if (b < 0)
+        if (b < 0) {
+            LOGW("SPI read: %d of %d bytes, then no answer", i, len);
             break;
+        }
         buf[i] = (unsigned char)b;
     }
     set_pin(4, SS, 1);
@@ -201,8 +209,10 @@ int nwp_if_write(Fd_t fd, unsigned char *buf, int len)
 
     set_pin(4, SS, 0);
     for (i = 0; i < len; i++)
-        if (xfer(buf[i]) < 0)
+        if (xfer(buf[i]) < 0) {
+            LOGW("SPI write: %d of %d bytes, then no answer", i, len);
             break;
+        }
     set_pin(4, SS, 1);
     return i;
 }

@@ -69,17 +69,30 @@ static void info(void)
         app_info();
 }
 
-/* "boot": the settings first, and the Bluetooth module told and off (left
- * powered, it stays silent when the next program starts it, until it has
- * been off 10 s) */
+/* "boot", "restart": the settings first, and the Bluetooth module told and
+ * off (left powered, it stays silent when the next program starts it,
+ * until it has been off 10 s); then the program's own (the Wi-Fi module:
+ * a network client hears all said until then) */
 static void leaving(void)
 {
     int r = settings_save();
 
     gps_off_wait(6000);
     bt_off_wait(2500);
+    app_leaving();
     if (r && r != E_NOCARD)
         say("settings not saved: %s\n", error_name(r));
+}
+
+/* the program again, from the card: a new APP.BIN put there over the
+ * network starts without a cable (BOOT.BIN starts it at once) */
+static int cmd_restart(int argc, char **argv)
+{
+    say("restarting: APP.BIN again from the card\n");
+    leaving();
+    start_boot_run();                   /* back here only if it cannot */
+    say("error: BOOT.BIN could not be loaded\n");
+    return CMD_OK;
 }
 
 static int cmd_off(int argc, char **argv)
@@ -136,12 +149,13 @@ static int cmd_eeprom(int argc, char **argv)
 
 static const struct remote_command commands[] = {
     { "off",   "", 0, "switch off",                          cmd_off },
+    { "restart", "", 0, "APP.BIN again from the card (BOOT.BIN starts it at once)", cmd_restart },
     { "crash", "", 0, "test: a data abort, then BOOT.BIN",   cmd_crash },
     { "hang",  "", 0, "test: no remote task, the watchdog",  cmd_hang },
     { "eeprom", "ADDR [COUNT]", 1, "the settings EEPROM, read only", cmd_eeprom },
 };
 
-#define MAX_COMMANDS 16
+#define MAX_COMMANDS 24
 static struct remote_command all[MAX_COMMANDS];     /* these, then the program's */
 static void (*app_started)(void);
 static void (*app_poll)(void);

@@ -16,7 +16,6 @@
 #include "fat.h"
 #include "lib.h"
 #include "remote.h"
-#include "usb.h"
 
 #define GIVE_UP  (5 * TICKS_PER_SEC)    /* no data for this long: the host left */
 #define DEFAULT_DATE 0x5B87             /* 2025-12-07, for a put without one */
@@ -225,7 +224,7 @@ static void receive(void)
 
     if (rx.big && want > PIECE - rx.fill)
         want = PIECE - rx.fill;
-    k = usb_read(rx.big ? STAGE + rx.fill : rx.dest + rx.got, want);
+    k = remote_read(rx.big ? STAGE + rx.fill : rx.dest + rx.got, want);
     if (k) {
         rx.got += k;
         rx.fill += k;
@@ -234,7 +233,7 @@ static void receive(void)
             say(PROMPT);
             return;
         }
-    } else if (ticks() - rx.last > GIVE_UP || usb_state() != USB_OPEN) {
+    } else if (ticks() - rx.last > GIVE_UP || !remote_open()) {
         rx.active = 0;
         if (rx.big)
             fat_stream_cancel(&rx.stream);
@@ -273,7 +272,7 @@ static void send(void)
         tx.p += k;
         tx.left -= k;
         tx.last = ticks();
-    } else if (usb_state() != USB_OPEN || ticks() - tx.last > GIVE_UP) {
+    } else if (!remote_open() || ticks() - tx.last > GIVE_UP) {
         tx.left = 0;
     }
     if (!tx.left)

@@ -8,7 +8,8 @@
  *                           remote_busy() says a transfer is under way
  *
  * Nothing here is thread-safe: one task (or the main loop) calls it all,
- * and owns USB and the SD card. */
+ * and owns USB and the SD card. The command line may also be served on a
+ * second link (struct remote_link), the network in APP.BIN. */
 #ifndef REMOTE_H
 #define REMOTE_H
 
@@ -48,6 +49,20 @@ struct remote_config {
 
 void remote_init(const struct remote_config *config);
 void remote_poll(void);
+
+/* Another way in to the command line besides USB: the network
+ * (src/wifi/netcon.c). remote_poll() serves it as it serves USB, each
+ * client its own line and log; an answer goes back where its command came
+ * from. The calls are made in the task that calls remote_poll(). */
+struct remote_link {
+    unsigned (*session)(void);          /* 0: no client; a new number: a new one */
+    int (*read)(void *p, int n);        /* what has come, at most @n bytes */
+    int (*write)(const void *p, int n); /* how many were taken */
+    void (*wait)(void);                 /* a moment, while a write is held up */
+};
+void remote_add_link(const struct remote_link *link);   /* at most one */
+int remote_open(void);                  /* the current link has a client */
+int remote_read(void *p, int n);        /* from the current link */
 int remote_busy(void);                  /* a transfer under way: poll again soon */
 unsigned remote_lines(void);            /* command lines run so far */
 
@@ -79,12 +94,16 @@ const struct header *load_file(const char *name, uint8_t *dest, uint32_t room, u
 /* restart.c */
 #define REMOTE_STAY       REG32(RAM_TRAMP + 0x100)   /* set: BOOT.BIN stays in remote mode */
 #define REMOTE_STAY_MAGIC 0x59415453u                /* "STAY" */
+#define REMOTE_RUN_MAGIC  0x214E5552u                /* "RUN!": BOOT.BIN starts APP.BIN at once */
 #define REMOTE_WHY        ((char *)(RAM_TRAMP + 0x104))  /* why, if APP.BIN stopped */
 #define REMOTE_WHY_SIZE   64
 void remote_leave_usb(void);            /* USB off once the host has read what was said */
 /* BOOT.BIN again, in remote mode, @why (0: none) for its screen; returns
  * only if it cannot */
 void start_boot(const char *why);
+/* BOOT.BIN again, which starts APP.BIN at once ("restart"; an older
+ * BOOT.BIN takes it for a power-on); returns only if it cannot */
+void start_boot_run(void);
 
 /* the common commands, for programs that make their own table */
 int cmd_put(int argc, char **argv);

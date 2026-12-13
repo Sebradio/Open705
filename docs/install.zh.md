@@ -184,6 +184,16 @@ python3 tools/ic705_update.py --run
 
 （见 `docs/card.md` 的 remote mode。）电台的 flash 不会再被改动。
 
+电台连上 Wi-Fi 之后（MENU > SET > WLAN Set，或在 USB 控制台输入 `wifi join
+SSID 密码`），也可以不接线，通过网络更新：`--host` 填 WLAN Set 页面上显示的地址，
+`--restart` 让新的 `APP.BIN` 立即启动。
+
+```sh
+python3 tools/ic705_update.py --host 192.168.1.50 src/build/app/APP.BIN --restart
+```
+
+如果 `WIFI.TXT` 里设了 `CONSOLE_PASSWORD`，再加上 `--password`。
+
 ## 恢复原厂
 
 用 SET > SD Card > Firmware Update 安装官方固件包（`705E140.dat`，或 Icom 更新的

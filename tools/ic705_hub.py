@@ -10,6 +10,12 @@ it to let go while it works (POST /api/release {"on": true}) and to take it
 back after, so updates and screenshots go on as before. When the radio
 restarts, the port goes away and comes back; the hub opens it again.
 
+Windows does not always say that a port has gone: a read on the old handle
+may just go on returning nothing. So the hub looks every half second for
+the port in the system's list, and opens it again when it was missing; a
+write that fails or takes over 2 s, or a command with no answer at all,
+does the same.
+
 Our firmware talks only once DTR is high (a CDC "port open"), so the hub
 raises it. Needs pyserial; the rest is the standard library.
 """
@@ -25,6 +31,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 USB_ID = (0x1209, 0x0001)
 PROMPT = "ic705> "
+LOOK_EVERY = 0.5                        # seconds: is the port still in the system's list?
+WRITE_TIMEOUT = 2.0                     # seconds: a write that hangs this long is a dead port
+NO_ANSWER = 1.5                         # seconds: a command with no byte back: port again
 KEEP = 200_000                          # characters of history for a page that joins late
 
 PAGE = r"""<!DOCTYPE html>
@@ -52,25 +61,33 @@ document.getElementById('clear').onclick=()=>{
   while(log.firstChild!==cur) log.removeChild(log.firstChild);
   tail=null; log.focus();
 };
+// whole pieces at a time, into text nodes of at most 2 KB: a character at
+// a time into one node that kept growing froze the page on a big output
 function rx(text){
-  for(const ch of text){
-    if(ch==='\b'){ if(tail&&tail.data.length) tail.data=tail.data.slice(0,-1); continue; }
-    if(!tail){ tail=document.createTextNode(''); log.insertBefore(tail,cur); }
-    tail.data+=ch;
-  }
+  const parts=text.split('\b');
+  parts.forEach((p,i)=>{
+    if(i>0&&tail&&tail.length) tail.deleteData(tail.length-1,1);   // a backspace
+    if(!p) return;
+    if(!tail||tail.length>2048){ tail=document.createTextNode(''); log.insertBefore(tail,cur); }
+    tail.appendData(p);
+  });
 }
 function tag(cls,text){
   const s=document.createElement('span'); s.className=cls; s.textContent=text;
   log.insertBefore(s,cur); tail=null;
 }
+let scrollAsked=false;                          // once a frame, however much came
 function add(m){
-  const end=atEnd();
   if(m.kind==='rx') rx(m.text);
   else if(m.kind==='hub') tag('hub','['+m.text+']\n');
   else tag(m.kind,'['+m.kind+'] ');
-  while(log.childNodes.length>4000) log.removeChild(log.firstChild);
-  if(end) log.scrollTop=log.scrollHeight;
+  while(log.childNodes.length>2000) log.removeChild(log.firstChild);
+  if(atEnd()&&!scrollAsked){
+    scrollAsked=true;
+    requestAnimationFrame(()=>{scrollAsked=false; log.scrollTop=log.scrollHeight;});
+  }
 }
+// reconnecting, the browser sends the last event's id: only newer ones come
 const es=new EventSource('/api/stream');
 es.onmessage=e=>{const m=JSON.parse(e.data); if(m.kind==='status') st.textContent=m.text; else add(m);};
 function send(data){fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -95,8 +112,9 @@ log.focus();
 
 
 class Hub:
-    def __init__(self, port, logfile):
+    def __init__(self, port, logfile, password=None):
         self.port = port
+        self.password = password
         self.ser = None
         self.paused = False
         self.status = "starting"
@@ -140,8 +158,18 @@ class Hub:
                 return p.device
         return None
 
+    def port_still_there(self, name):
+        """The radio's USB port in the system's list now (a network port:
+        always, its read says when it is gone)."""
+        import serial.tools.list_ports
+        if name.startswith("socket://") or self.port:
+            return True
+        return any(p.device == name and (p.vid, p.pid) == USB_ID
+                   for p in serial.tools.list_ports.comports())
+
     def reader(self):
         import serial
+        name, looked = None, 0.0
         while True:
             if self.paused:
                 self.set_status("port lent to ic705_update")
@@ -154,18 +182,29 @@ class Hub:
                     time.sleep(0.5)
                     continue
                 try:
-                    s = serial.Serial()
-                    s.port, s.baudrate, s.timeout = name, 115200, 0.1
+                    # a COM port, or socket://IP:7050: the network console
+                    s = serial.serial_for_url(name, do_not_open=True)
+                    s.baudrate, s.timeout = 115200, 0.1
+                    s.write_timeout = WRITE_TIMEOUT
                     s.dtr = True        # our firmware talks once DTR is high
                     s.open()
+                    if name.startswith("socket://") and self.password is not None:
+                        s.write(self.password.encode() + b"\r")    # asked first
                     self.ser = s
                     self.set_status(f"open {name}")
                 except Exception as e:
                     self.set_status(f"cannot open {name}: {e}")
                     time.sleep(1)
                     continue
+            if time.time() - looked > LOOK_EVERY:
+                looked = time.time()
+                if not self.port_still_there(name):
+                    self.close()        # the radio restarted: its new port next
+                    self.set_status("the radio went away")
+                    continue
             try:
-                data = self.ser.read(4096)
+                ser = self.ser
+                data = ser.read(4096) if ser else b""
             except Exception:
                 self.close()
                 self.set_status("the radio went away")
@@ -181,13 +220,27 @@ class Hub:
             pass
         self.ser = None
 
+    def wait_open(self, seconds):
+        """The port open again (after a restart of the radio), at most
+        @seconds; True if it is."""
+        end = time.time() + seconds
+        while self.ser is None and not self.paused and time.time() < end:
+            time.sleep(0.1)
+        return self.ser is not None
+
     def write(self, text, src):
-        if self.ser is None:
+        if self.ser is None and not self.wait_open(3):
             raise RuntimeError(self.status)
         if src != "user":               # the radio echoes the user's keys itself
             self.push(src, text.replace("\r", "\n"))
         with self.wlock:
-            self.ser.write(text.encode())
+            ser = self.ser
+            try:
+                ser.write(text.encode())
+            except Exception as e:
+                self.close()            # dead: the reader opens it again
+                self.set_status("write failed (%s): opening the port again" % e)
+                raise RuntimeError(self.status)
 
     def release(self, on):
         self.paused = on
@@ -195,24 +248,39 @@ class Hub:
             self.close()
 
     def cmd(self, line, src, wait):
-        with self.cond:
-            start = self.rx_total
-        self.write(line + "\r", src)
-        end = time.time() + wait
-        with self.cond:
-            while True:
-                n = self.rx_total - start   # received since the command
-                out = self.rx[-n:] if 0 < n < len(self.rx) else (self.rx if n else "")
-                if out.rstrip(" ").endswith(PROMPT.rstrip()) and "\n" in out:
-                    return out, True
-                left = end - time.time()
-                if left <= 0:
-                    return out, False
-                self.cond.wait(min(left, 0.2))
+        for attempt in (1, 2):
+            with self.cond:
+                start = self.rx_total
+            self.write(line + "\r", src)
+            sent = time.time()
+            end = sent + wait
+            with self.cond:
+                while True:
+                    n = self.rx_total - start   # received since the command
+                    out = self.rx[-n:] if 0 < n < len(self.rx) else (self.rx if n else "")
+                    # the answer: after the command's own echo (a session just
+                    # opened sends its banner and log, with prompts, first)
+                    # (its prompt came before the command, or after a log line)
+                    i = 0 if out.startswith(line + "\n") else out.find(PROMPT + line + "\n")
+                    if i >= 0:
+                        ans = out[i + len(PROMPT):] if i or not out.startswith(line) else out
+                        if ans.rstrip(" ").endswith(PROMPT.rstrip()) and "\n" in ans:
+                            return ans, True
+                    if n == 0 and attempt == 1 and time.time() - sent > NO_ANSWER:
+                        break           # not even the echo: a dead handle
+                    left = end - time.time()
+                    if left <= 0:
+                        return out, False
+                    self.cond.wait(min(left, 0.2))
+            self.close()
+            self.set_status("no answer: opening the port again")
+            if not self.wait_open(5):
+                raise RuntimeError(self.status)
+        return "", False
 
 
 def serve(a):
-    hub = Hub(a.port, a.log)
+    hub = Hub(a.port, a.log, a.password)
     threading.Thread(target=hub.reader, daemon=True).start()
 
     class H(BaseHTTPRequestHandler):
@@ -242,26 +310,36 @@ def serve(a):
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache")
                 self.end_headers()
-                with hub.cond:
-                    backlog = list(hub.events)
-                    seq = hub.seq
+                # a page reconnecting gets only what it has not had (each
+                # event carries its number as its id); a new page, all kept
                 try:
-                    msgs = [{"kind": "status", "text": hub.status}] + \
-                           [{"kind": k, "text": t} for _, k, t in backlog if k != "status"]
-                    for m in msgs:
-                        self.wfile.write(b"data: " + json.dumps(m).encode() + b"\n\n")
+                    last = int(self.headers.get("Last-Event-ID") or 0)
+                except ValueError:
+                    last = 0
+                with hub.cond:
+                    if last > hub.seq:
+                        last = 0        # the hub was restarted: all again
+                    backlog = [e for e in hub.events if e[0] > last]
+                    seq = hub.seq
+
+                def event(n, kind, text):
+                    return b"id: %d\ndata: %s\n\n" % (n, json.dumps({"kind": kind, "text": text}).encode())
+                try:
+                    out = event(seq, "status", hub.status)
+                    for n, k, t in backlog:
+                        if k != "status":
+                            out += event(n, k, t)
+                    self.wfile.write(out)
                     self.wfile.flush()
                     while True:
                         with hub.cond:
                             hub.cond.wait_for(lambda: hub.seq > seq, timeout=15)
                             new = [e for e in hub.events if e[0] > seq]
                             seq = hub.seq
-                        if not new:
-                            self.wfile.write(b": keep-alive\n\n")
-                        for _, k, t in new:
-                            self.wfile.write(b"data: " + json.dumps({"kind": k, "text": t}).encode() + b"\n\n")
+                        out = b"".join(event(n, k, t) for n, k, t in new) or b": keep-alive\n\n"
+                        self.wfile.write(out)
                         self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                     pass
             else:
                 self.send_error(404)
@@ -308,7 +386,10 @@ def main():
     ap.add_argument("--http", type=int, default=int(os.environ.get("IC705_HUB_HTTP", 8766)))
     sub = ap.add_subparsers(dest="what", required=True)
     s = sub.add_parser("serve")
-    s.add_argument("--port", help="serial port (default: found by USB ID)")
+    s.add_argument("--port", help="serial port, or socket://IP:7050 for the radio's "
+                   "command line over Wi-Fi (default: found by USB ID)")
+    s.add_argument("--password", default=os.environ.get("IC705_CONSOLE_PASSWORD"),
+                   help="the network console's password, if WIFI.TXT sets one")
     s.add_argument("--log", default=os.path.expanduser(r"~\ic705_console.log"))
     c = sub.add_parser("cmd")
     c.add_argument("command")

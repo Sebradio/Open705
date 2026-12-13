@@ -3,6 +3,12 @@
  * a line ends with CR or LF; Ctrl-U discards what was typed, backspace
  * deletes. Output only goes out while the port is open.
  *
+ * A second link (remote_add_link: the network in APP.BIN) is served the
+ * same way: each link has its own line, and its own log following, and
+ * the output of a command goes back on the link it came from ("cur").
+ * A transfer (put, load, shot) belongs to its link: while it runs, the
+ * other link waits.
+ *
  * The commands are two tables: the common ones below, then the program's
  * own (struct remote_config). A command is a function
  * int cmd_x(int argc, char **argv) and a line in a table; "help" lists
@@ -49,18 +55,49 @@ static const struct remote_command common[] = {
 #define N_COMMON (int)(sizeof common / sizeof common[0])
 
 static const struct remote_config *cfg;
-static char line[96];
-static int line_len;
-/* new log lines go out as they are written (log on), from where @followed
- * says; on at the start of every session. Tools turn it off: a line coming
- * between a command and its answer would be taken for part of it. */
-static int follow;
-static uint32_t followed;
 static enum log_level level = LOG_INFO;     /* "log level": what is shown, this and above */
+
+/* USB as a link: one session while the port is open */
+static unsigned usb_session(void)
+{
+    return usb_state() == USB_OPEN;
+}
+
+static int usb_read_link(void *p, int n)
+{
+    return usb_read(p, n);
+}
+
+static int usb_write_link(const void *p, int n)
+{
+    return usb_write(p, n);
+}
+
+static const struct remote_link usb_link = { usb_session, usb_read_link, usb_write_link, usb_poll };
+
+static struct link {
+    const struct remote_link *ops;      /* 0: not there */
+    unsigned session;                   /* the one served; 0 none */
+    char line[96];
+    int line_len;
+    /* new log lines go out as they are written (log on), from where
+     * @followed says; on at the start of every session. Tools turn it
+     * off: a line coming between a command and its answer would be taken
+     * for part of it. */
+    int follow;
+    uint32_t followed;
+} links[2] = { { .ops = &usb_link } };
+static struct link *cur = &links[0];    /* where output goes */
+static struct link *xfer;               /* the link a transfer is on */
 
 void remote_init(const struct remote_config *config)
 {
     cfg = config;
+}
+
+void remote_add_link(const struct remote_link *link)
+{
+    links[1].ops = link;
 }
 
 int remote_busy(void)
@@ -68,9 +105,19 @@ int remote_busy(void)
     return transfer_busy();
 }
 
+int remote_open(void)
+{
+    return cur->ops->session() != 0;
+}
+
+int remote_read(void *p, int n)
+{
+    return remote_open() ? cur->ops->read(p, n) : 0;
+}
+
 int remote_send(const void *p, int n)
 {
-    return usb_state() == USB_OPEN ? usb_write(p, n) : 0;
+    return remote_open() ? cur->ops->write(p, n) : 0;
 }
 
 /* printf to the port; "\n" goes out as "\r\n" */
@@ -91,8 +138,8 @@ void say(const char *fmt, ...)
             out[k++] = '\r';
         out[k++] = s[i];
     }
-    for (int done = 0; done < k && usb_state() == USB_OPEN; ) {
-        int w = usb_write(out + done, k - done);
+    for (int done = 0; done < k && remote_open(); ) {
+        int w = cur->ops->write(out + done, k - done);
 
         done += w;
         if (w)
@@ -100,7 +147,7 @@ void say(const char *fmt, ...)
         else if (ticks() - t > TICKS_PER_SEC / 2)
             break;                      /* the host stopped reading */
         if (done < k)
-            usb_poll();
+            cur->ops->wait();
     }
 }
 
@@ -257,8 +304,8 @@ static int cmd_log(int argc, char **argv)
     char s[256];
 
     if (argc && (same_text(argv[0], "on") || same_text(argv[0], "off"))) {
-        follow = same_text(argv[0], "on");
-        followed = log_head();
+        cur->follow = same_text(argv[0], "on");
+        cur->followed = log_head();
         return CMD_OK;
     }
     if (argc == 2 && same_text(argv[0], "level")) {
@@ -330,9 +377,9 @@ static void follow_log(void)
     char s[256];
     int any = 0;
 
-    if (!follow || usb_state() != USB_OPEN)
+    if (!cur->follow || !remote_open())
         return;
-    while (log_read_line(&followed, s, sizeof s) > 0) {
+    while (log_read_line(&cur->followed, s, sizeof s) > 0) {
         if (log_line_level(s) > level)
             continue;
         if (!any)
@@ -341,7 +388,58 @@ static void follow_log(void)
     }
     if (any) {
         say(PROMPT);
-        remote_send(line, line_len);
+        remote_send(cur->line, cur->line_len);
+    }
+}
+
+/* a link's client came or went */
+static void session_changed(struct link *l, unsigned session)
+{
+    l->session = session;
+    if (xfer == l && transfer_busy())
+        transfer_cancel();              /* its host is not there any more */
+    if (!session)
+        return;
+    cur = l;                            /* a new session */
+    l->line_len = 0;
+    l->follow = 1;
+    l->followed = log_oldest();         /* the log kept so far first */
+    say("\n%s\n" PROMPT, cfg ? cfg->banner : "IC-705");
+}
+
+/* what the client typed */
+static void take_input(void)
+{
+    struct link *l = cur;
+    uint8_t in[64];
+    int n = remote_read(in, sizeof in);
+
+    for (int i = 0; i < n; i++) {
+        char ch = in[i];
+
+        if (ch == '\r' || ch == '\n') {
+            if (ch == '\n' && l->line_len == 0)
+                continue;               /* the LF of a CR LF */
+            say("\n");
+            l->line[l->line_len] = 0;
+            l->line_len = 0;
+            run_line(l->line);
+            if (transfer_busy()) {
+                xfer = l;
+                return;                 /* its data come next */
+            }
+            say(PROMPT);
+        } else if (ch == 21) {          /* Ctrl-U */
+            l->line_len = 0;
+        } else if (ch == 8 || ch == 127) {
+            if (l->line_len) {
+                l->line_len--;
+                say("\b \b");
+            }
+        } else if (ch >= 32 && ch < 127 && l->line_len < (int)sizeof l->line - 1) {
+            l->line[l->line_len++] = ch;
+            remote_send(&ch, 1);
+        }
     }
 }
 
@@ -349,52 +447,34 @@ void remote_poll(void)
 {
     static enum usb_state last;
     enum usb_state s;
-    uint8_t in[64];
-    int n;
 
     log_tick();                         /* the log's clock wraps every 12 minutes */
     usb_poll();
     s = usb_state();
     if (s != last && cfg && cfg->usb_changed)
         cfg->usb_changed();
-    if (s == USB_OPEN && last != USB_OPEN) {       /* a new session */
-        line_len = 0;
-        transfer_cancel();
-        follow = 1;
-        followed = log_oldest();        /* the log kept so far first */
-        say("\n%s\n" PROMPT, cfg ? cfg->banner : "IC-705");
-    }
     last = s;
+    for (int i = 0; i < 2; i++) {
+        unsigned session;
+
+        if (!links[i].ops)
+            continue;
+        session = links[i].ops->session();
+        if (session != links[i].session)
+            session_changed(&links[i], session);
+    }
 
     if (transfer_busy()) {
+        cur = xfer;
         transfer_poll();
         return;
     }
-    n = usb_read(in, sizeof in);
-    for (int i = 0; i < n; i++) {
-        char ch = in[i];
-
-        if (ch == '\r' || ch == '\n') {
-            if (ch == '\n' && line_len == 0)
-                continue;               /* the LF of a CR LF */
-            say("\n");
-            line[line_len] = 0;
-            line_len = 0;
-            run_line(line);
-            if (transfer_busy())
-                return;                 /* its data come next */
-            say(PROMPT);
-        } else if (ch == 21) {          /* Ctrl-U */
-            line_len = 0;
-        } else if (ch == 8 || ch == 127) {
-            if (line_len) {
-                line_len--;
-                say("\b \b");
-            }
-        } else if (ch >= 32 && ch < 127 && line_len < (int)sizeof line - 1) {
-            line[line_len++] = ch;
-            remote_send(&ch, 1);
-        }
+    for (int i = 0; i < 2 && !transfer_busy(); i++) {
+        if (!links[i].ops || !links[i].session)
+            continue;
+        cur = &links[i];
+        take_input();
+        if (!transfer_busy())
+            follow_log();
     }
-    follow_log();
 }

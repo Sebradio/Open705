@@ -7,6 +7,7 @@
 #include "popup.h"
 #include "theme.h"
 #include "wifi.h"
+#include "netcon.h"
 #include "wifi_ui.h"
 
 #define LBL_X   14
@@ -23,7 +24,7 @@ enum kbd_for { KBD_NONE, KBD_SSID, KBD_PASS };
 static struct {
     lv_obj_t *root;
     int top, h;
-    lv_obj_t *k_off, *k_on, *status, *ssid, *pass, *ip, *mac, *msg, *k_scan, *k_edit;
+    lv_obj_t *k_off, *k_on, *status, *ssid, *pass, *ip, *mac, *con, *msg, *k_scan, *k_edit;
     lv_obj_t *list, *list_rows, *list_note;     /* the scan list, while open */
     lv_obj_t *kbd_panel, *kbd_ta;               /* the keyboard, while open */
     enum kbd_for kbd_for;
@@ -291,6 +292,7 @@ void wifi_ui_build(lv_obj_t *root, int top, void (*exit)(void))
     w.pass = row(3, "Password");
     w.ip = row(4, "IP Address");
     w.mac = row(5, "MAC Address");
+    w.con = row(6, "Console");
     w.k_scan = key(root, SIDE_X, top + 8 + 2 * ROW_H - 4, KEY_W, 26, K_SCAN, "SCAN");
     w.k_edit = key(root, SIDE_X, top + 8 + 3 * ROW_H - 2, KEY_W, 26, K_EDIT, "EDIT");
     w.msg = ui_text(root, &ui_font_semi_14, UI_DIM, "");
@@ -365,6 +367,18 @@ void wifi_ui_update(void)
                               s.mac[2], s.mac[3], s.mac[4], s.mac[5]);
     else
         lv_label_set_text(w.mac, "-");
+    /* the command line on the network: where to reach it, who is in */
+    if (!s.console_on) {
+        lv_label_set_text(w.con, "off");
+    } else if (s.console_client) {
+        ip_text(t, sizeof t, s.console_client);
+        lv_label_set_text_fmt(w.con, "port %d, %s in", NETCON_PORT, t);
+    } else {
+        lv_label_set_text_fmt(w.con, "port %d%s%s", NETCON_PORT,
+                              s.console_has_pass ? ", password" : "",
+                              s.console_listening ? "" : " (once connected)");
+    }
+    lv_obj_set_style_text_color(w.con, ui_c(s.console_client ? UI_GREEN : UI_FG), 0);
     lv_label_set_text(w.msg, s.msg);
     lv_obj_set_style_text_color(w.msg, ui_c(s.state == WIFI_FAILED ? UI_RED : UI_DIM), 0);
 

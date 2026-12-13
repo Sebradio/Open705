@@ -27,6 +27,7 @@
 #include "voc_cmd.h"
 #include "radio.h"
 #include "refcal.h"
+#include "watchdog.h"
 #include "wifi.h"
 
 #define LAYOUT_FILE "LAYOUT.JSN"
@@ -282,7 +283,24 @@ static int cmd_smeter(int argc, char **argv)
     return CMD_OK;
 }
 
-/* "wifi": the Wi-Fi's state; on, off, a scan, a network to join */
+/* a scan, and its list once there: some seconds, the watchdog fed (this
+ * is the remote task) */
+static void scan_wait(void)
+{
+    if (!wifi_scan_possible()) {
+        say("the module is not running: wifi on first\n");
+        return;
+    }
+    wifi_scan();
+    say("scanning...\n");
+    for (int i = 0; i < 100 && wifi_scanning(); i++) {     /* at most 10 s */
+        watchdog_feed();
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}
+
+/* "wifi": the Wi-Fi's state; on, off, a scan, a network to join; the
+ * network command line on or off, its password (none given: none) */
 static int cmd_wifi(int argc, char **argv)
 {
     if (argc == 1 && same_text(argv[0], "on"))
@@ -290,9 +308,15 @@ static int cmd_wifi(int argc, char **argv)
     else if (argc == 1 && same_text(argv[0], "off"))
         wifi_set_on(0);
     else if (argc == 1 && same_text(argv[0], "scan"))
-        wifi_scan();
+        scan_wait();
     else if ((argc == 2 || argc == 3) && same_text(argv[0], "join"))
         wifi_set_network(argv[1], argc == 3 ? argv[2] : "");
+    else if (argc == 2 && same_text(argv[0], "console") &&
+             (same_text(argv[1], "on") || same_text(argv[1], "off")))
+        wifi_set_console(same_text(argv[1], "on"), 0);
+    else if ((argc == 2 || argc == 3) && same_text(argv[0], "console") &&
+             same_text(argv[1], "pass"))
+        wifi_set_console(1, argc == 3 ? argv[2] : "");
     else if (argc)
         return CMD_USAGE;
     wifi_say_status();
@@ -305,7 +329,7 @@ const struct remote_command ui_commands[] = {
     { "call", "[show OFF|LINE|CARD]", 0, "the digital voice call now, or the last (drivers/call_rx.c); how it shows", cmd_call },
     { "refcal", "[start|stop|meas]", 0, "the reference's calibration; meas: a carrier near here, measured (refcal.c)", cmd_refcal },
     { "smeter", "", 0, "the S-meter: the DSP's field, stock's S value, dB over S9 (radio.c)", cmd_smeter },
-    { "wifi", "[on|off|scan|join SSID [PASSWORD]]", 0, "Wi-Fi: its state; on or off, a scan, a network to join (wifi/wifi.c)", cmd_wifi },
+    { "wifi", "[on|off|scan|join SSID [PW]|console on|off|pass [PW]]", 0, "Wi-Fi: its state; on or off, a scan, a network to join; the command line on TCP port 7050, its password (wifi/wifi.c)", cmd_wifi },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };

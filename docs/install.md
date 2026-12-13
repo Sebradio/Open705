@@ -207,6 +207,17 @@ python3 tools/ic705_update.py --run
 
 (`docs/card.md`, remote mode.) The radio's flash is not touched again.
 
+Once the radio is on Wi-Fi (MENU > SET > WLAN Set, or `wifi join SSID
+PASSWORD` on the USB console), the same goes over the network, with no
+cable: `--host` takes the address shown on the WLAN Set page, and
+`--restart` starts the new `APP.BIN` at once.
+
+```sh
+python3 tools/ic705_update.py --host 192.168.1.50 src/build/app/APP.BIN --restart
+```
+
+With `CONSOLE_PASSWORD` set in `WIFI.TXT`, add `--password`.
+
 ## Going back to stock
 
 Install the official package (`705E140.dat`, or a newer one from Icom)
