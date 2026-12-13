@@ -212,8 +212,14 @@ static int transmitting;
    writes hh vvvvvv to the IOP register aaaa; 7C 01 0001 sends the
    transmit audio's source (7B), 7C 00 0001 the microphone's slot 0, a
    sample a frame, in SSIF3's slot 0 ("scope dv N" shows the top 16
-   bits); 7C000000 stops it. */
+   bits); 7C000000 stops it. With PROBE_WFM 1, 7C 02 0001 and 7C 03 0001
+   send SPORT4B's slot 0 and 1 (the FPGA's wide-FM output; DSP.md, "What
+   SPORT4B carries in WFM"). */
+#define PROBE_WFM 0
 static int iop_addr, iop_hi, probe, probe_slot;
+#if PROBE_WFM
+static int probe_b[2];          /* this frame's SPORT4B slots */
+#endif
 /* The word 75 00 00 0L (ours, a test of the digital modes' transmitters):
    L = 1, the transmitter runs while receiving, its IQ the receiver's
    input instead of the FPGA's (nothing goes to the FPGA): the mode's own
@@ -253,7 +259,12 @@ static int probe_word(void)
 
   n++;
   return (int)0xC0000000 | (n & 0x3F) << 24
+#if PROBE_WFM
+    | (((probe_slot >= 2 ? probe_b[probe_slot & 1]
+         : probe_slot ? src_word() : buf_m[mic_at]) >> 16) & 0xFFFF) << 8;
+#else
     | (((probe_slot ? src_word() : buf_m[mic_at]) >> 16) & 0xFFFF) << 8;
+#endif
 }
 
 /* One command word from the ARM: its polls and version requests
@@ -300,7 +311,7 @@ static void command(int w)
     link_rate_word = w;         /* ours: the rates of the modes on the ARM (armlink.h) */
   else if (top == 0x7C) {       /* stream the microphone to the ARM */
     probe = w & 0xFFFF;
-    probe_slot = (w >> 16) & 1;
+    probe_slot = (w >> 16) & (PROBE_WFM ? 3 : 1);
   } else if (top == 0x7E)
     tx_test(w);                 /* ours: the transmit test signal (tx.c) */
   else if (top == 0x7D)
@@ -456,6 +467,10 @@ int main(void)
     f.q = buf_a[rd + 1];
     f.fm = buf_b[rd];
     f.fm1 = buf_b[rd + 1];
+#if PROBE_WFM
+    probe_b[0] = f.fm;
+    probe_b[1] = f.fm1;
+#endif
     /* to the ARM (SSIF3): the band scope's words in slot 1; in slot 0 a
        digital mode's sample (armlink.h), a debugging word, or 0.
        Not the WFM signal there, as before: the ARM takes the scope's slot

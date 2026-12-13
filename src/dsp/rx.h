@@ -21,7 +21,8 @@
 
 /* One 48 kHz frame from the FPGA, as 32-bit words (24 bits, left-
    justified): SPORT4A, the main receiver's IQ, and SPORT4B, the FPGA's
-   wide-FM demodulator (slot 0 the audio, slot 1 not used). */
+   wide-FM demodulator (slot 0 the audio; slot 1 bursts like the scope's,
+   not used: docs/ic705/DSP.md). */
 struct rx_frame {
   int i, q;                     /* SPORT4A slots 0, 1 */
   int fm, fm1;                  /* SPORT4B slots 0, 1 */

@@ -1285,6 +1285,22 @@ ARM; bit 8 marked the slots):
 
 Our program's receive machines (src/dsp: ssb.c, am.c, nfm.c) demodulate
 from it. WFM does not: the FPGA demodulates wide FM itself (SPORT4B).
+
+**What SPORT4B carries in WFM** (2026-12-13, 99.9 MHz, a strong
+station; captured with the probe word `7C 02/03 0001` and `scope dv`) [HW]:
+- Slot 0, the demodulated signal at 48 kHz: flat to about 15 kHz, down
+  more than 60 dB by 17 kHz, the 19 kHz pilot at about -36 dBFS, and
+  nothing above 20 kHz (below -85 dBFS). Mono only: the stereo difference
+  signal (23..53 kHz) and RDS (57 kHz) are not there.
+- Slot 1 is not continuous. It carries blocks of 1024 words, then 576
+  words of `0x8000..` (full negative), 1600 frames in all (33 ms, 30 a
+  second), the same rhythm as the band scope's blocks on SPORT3A. In a
+  block, even and odd words are two slowly changing series (an I/Q pair,
+  [inferred]) at about -35 dBFS.
+- So no stream from the FPGA holds RDS: slot 0 is filtered below it,
+  SPORT4A is the main receiver's IQ at 48 kHz (too narrow for the ±75 kHz
+  of broadcast FM), and slot 1 and the scope come in bursts with gaps of
+  12 ms, longer than an RDS block (22 ms of 26 bits would mostly be cut).
 The band scope's samples (SPORT3A) cannot serve: they come in blocks of
 1024 every 33 ms, at a rate that depends on the span.
 
