@@ -6,8 +6,11 @@
  *                             the first, "hello", says "BROWSER TOKEN"
  *   GET  /screen?s=B&t=T&p=PW the tiles drawn since this browser's last
  *                             look (gui/tiles.h): for each, its column
- *                             and row (a byte each), then TILE_W x TILE_H
- *                             RGB565 pixels, little-endian, row by row.
+ *                             and row (a byte each), the length of what
+ *                             follows (2 bytes, little-endian), then its
+ *                             TILE_W x TILE_H RGB565 pixels, row by row,
+ *                             run-length coded (encode_tile). No length
+ *                             for the whole: it ends with the connection.
  *                             Nothing new: held until there is, at most
  *                             WAIT_MS, then 204
  *   POST /type?s=B&t=T&p=PW   keys typed into the console
@@ -53,7 +56,8 @@
 #define IDLE_MS    10000                /* a request not complete after this: closed */
 #define RETRY_MS   5000                 /* the server socket again after a failure */
 #define EVENT_IN   400                  /* console bytes per event: at most 3x that escaped */
-#define TILE_BYTES (2 + TILE_W * TILE_H * 2)
+#define TILE_PIXELS (TILE_W * TILE_H)
+#define TILE_CODED (4 + TILE_PIXELS * 2 + (TILE_PIXELS + 127) / 128)  /* at most */
 #define AUDIO_N    32768                /* receive audio kept: 2 s at 16 kHz, a power of 2 */
 #define AUDIO_BACK 1600                 /* a new listener starts 100 ms back */
 
@@ -83,7 +87,8 @@ struct conn {
     const uint8_t *src;                 /* B_PAGE */
     uint32_t src_left;
     uint32_t tiles[TILE_WORDS];         /* B_SCREEN: the tiles left to send */
-    uint32_t tile_off;                  /* in the first of them */
+    uint8_t coded[TILE_CODED];          /* the one going, coded (encode_tile) */
+    int coded_len, coded_off;
     int browser;                        /* a stream's, a screen request's */
     uint32_t audio_at;                  /* B_AUDIO: the next sample, as audio_in counts */
 };
@@ -278,11 +283,11 @@ static int changed_tiles(struct conn *c)
     return n;
 }
 
-static void reply_screen(struct conn *c, int n)
+static void reply_screen(struct conn *c)
 {
-    reply_start(c, "200 OK", "application/octet-stream", (long)n * TILE_BYTES);
+    reply_start(c, "200 OK", "application/octet-stream", -1);   /* the close ends it */
     c->body = B_SCREEN;
-    c->tile_off = 0;
+    c->coded_len = c->coded_off = 0;
 }
 
 /* the next tile still to send; -1 none */
@@ -294,41 +299,70 @@ static int next_tile(struct conn *c)
     return -1;
 }
 
-/* B_SCREEN: tiles into out, straight from the frame buffer. One drawn
- * again meanwhile is marked again, and goes with the next answer. */
+/* Tile t from the frame buffer into d, as /screen sends it: its column,
+ * its row, the length of the rest (2 bytes, little-endian), then its
+ * pixels (RGB565, little-endian) row by row in pieces, each after a byte:
+ *   0..127    that many plus one pixels, each as it is
+ *   128..255  one pixel, that many less 126 times (2..129)
+ * The screen is mostly even areas: a tile is often a few dozen bytes,
+ * where it was 1026. Returns the length of the whole. */
+static int encode_tile(int t, uint8_t *d)
+{
+    uint16_t px[TILE_PIXELS];
+    int col = t % TILE_COLS, row = t / TILE_COLS, n = 4, lit = -1, lits = 0;
+
+    for (int y = 0; y < TILE_H; y++)
+        memcpy(px + y * TILE_W, (const void *)(FB + (row * TILE_H + y) * LCD_W + col * TILE_W),
+               TILE_W * 2);
+    for (int i = 0; i < TILE_PIXELS; ) {
+        int run = 1;
+
+        while (i + run < TILE_PIXELS && px[i + run] == px[i] && run < 129)
+            run++;
+        if (run >= 2) {                 /* a run */
+            d[n++] = (uint8_t)(128 + run - 2);
+            lit = -1;
+        } else {                        /* one more as it is */
+            if (lit < 0 || lits == 128) {
+                lit = n++;
+                lits = 0;
+            }
+            d[lit] = (uint8_t)lits++;
+        }
+        d[n++] = (uint8_t)px[i];
+        d[n++] = (uint8_t)(px[i] >> 8);
+        i += run;
+    }
+    d[0] = (uint8_t)col;
+    d[1] = (uint8_t)row;
+    d[2] = (uint8_t)(n - 4);
+    d[3] = (uint8_t)((n - 4) >> 8);
+    return n;
+}
+
+/* B_SCREEN: tiles into out, each coded as it is taken from the frame
+ * buffer. One drawn again meanwhile is marked again, and goes with the
+ * next answer. */
 static void fill_screen(struct conn *c)
 {
     while (c->out_len < OUT_MAX) {
-        int t = next_tile(c), col, row;
-        uint32_t room = OUT_MAX - c->out_len, n;
+        int n;
 
-        if (t < 0)
-            return;
-        col = t % TILE_COLS;
-        row = t / TILE_COLS;
-        if (c->tile_off < 2) {
-            uint8_t h[2] = { (uint8_t)col, (uint8_t)row };
+        if (c->coded_off == c->coded_len) {
+            int t = next_tile(c);
 
-            n = 2 - c->tile_off;
-            if (n > room)
-                n = room;
-            memcpy(c->out + c->out_len, h + c->tile_off, n);
-        } else {
-            uint32_t p = c->tile_off - 2, y = p / (TILE_W * 2), x = p % (TILE_W * 2);
-            const uint8_t *fb = (const uint8_t *)FB +
-                                ((row * TILE_H + y) * LCD_W + col * TILE_W) * 2 + x;
-
-            n = TILE_W * 2 - x;         /* the rest of this row of the tile */
-            if (n > room)
-                n = room;
-            memcpy(c->out + c->out_len, fb, n);
-        }
-        c->out_len += n;
-        c->tile_off += n;
-        if (c->tile_off == TILE_BYTES) {
+            if (t < 0)
+                return;
             c->tiles[t / 32] &= ~(1u << (t % 32));
-            c->tile_off = 0;
+            c->coded_len = encode_tile(t, c->coded);
+            c->coded_off = 0;
         }
+        n = c->coded_len - c->coded_off;
+        if (n > OUT_MAX - c->out_len)
+            n = OUT_MAX - c->out_len;
+        memcpy(c->out + c->out_len, c->coded + c->coded_off, n);
+        c->out_len += n;
+        c->coded_off += n;
     }
 }
 
@@ -587,10 +621,8 @@ static void serve(struct conn *c, char *body, int body_len)
             return;
         }
         if (path[1] == 's') {
-            int n = changed_tiles(c);
-
-            if (n)
-                reply_screen(c, n);
+            if (changed_tiles(c))
+                reply_screen(c);
             else {
                 c->st = C_PARKED;       /* until something is drawn */
                 c->at = now_ms();
@@ -724,10 +756,8 @@ int web_send(void)
             continue;
         }
         if (c->st == C_PARKED) {
-            int n = changed_tiles(c);
-
-            if (n)
-                reply_screen(c, n);
+            if (changed_tiles(c))
+                reply_screen(c);
             else if (now_ms() - c->at > WAIT_MS)
                 reply_short(c, "204 No Content");   /* the page asks again */
             else

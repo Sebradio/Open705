@@ -74,7 +74,8 @@
         { "type": "panel", "x": 0, "y": 52, "w": 480, "h": 34, "bg": "none", "bind": "scope_expd",
           "children": [
             { "type": "label", "font": "bold_18", "color": "green", "x": 6, "y": 7, "bind": "s_text" },
-            { "type": "label", "font": "freq_36", "color": "fg", "x": 150, "y": -6, "bind": "freq_text" },
+            { "type": "label", "id": "freq_line", "font": "freq_36", "color": "fg", "x": 150, "y": -6,
+              "bind": "freq_text" },
             { "type": "label", "font": "bold_16", "color": "fg", "align": "top_right",
               "x": -6, "y": 2, "bind": "vfo" },
             { "type": "label", "style": "side", "align": "top_right", "x": -6, "y": 18, "bind": "step" },

@@ -84,6 +84,23 @@ static int good_name(const char *s)
     return base >= 1 && base <= 8 && ext <= 3 && ext != 0;
 }
 
+int cmd_rm(int argc, char **argv)
+{
+    int r;
+
+    if (!good_name(argv[0]))
+        return CMD_USAGE;
+    if (!ic705_dir && card_open()) {
+        say("error: card: %s\n", card_info);
+        return CMD_OK;
+    }
+    if ((r = fat_delete(ic705_dir, argv[0])))
+        say("error: %s: %s\n", argv[0], error_name(r));
+    else
+        say("ok %s deleted\n", argv[0]);
+    return CMD_OK;
+}
+
 int cmd_put(int argc, char **argv)
 {
     int ok1, ok2, ok3 = 1, ok4 = 1, i;

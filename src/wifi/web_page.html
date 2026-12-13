@@ -7,7 +7,7 @@ body{margin:0;background:#10141c;color:#ebebeb;font:13px/1.35 Consolas,monospace
 #bar .t{flex:1}
 #bar button{background:#2a3242;color:#ebebeb;border:1px solid #3a4456;border-radius:3px;padding:1px 10px;font:inherit;cursor:pointer}
 #wrap{flex:none;padding-top:8px;overflow:hidden}
-#panel{position:relative;width:1010px;height:448px;transform-origin:0 0;background:linear-gradient(#2a2b2e,#202124);border-radius:18px;
+#panel{position:relative;width:1000px;height:444px;transform-origin:0 0;background:linear-gradient(#2a2b2e,#202124);border-radius:18px;
   box-shadow:inset 0 0 0 2px #3a3b3f;font-family:Arial,Helvetica,sans-serif;user-select:none;-webkit-user-select:none}
 #panel .k{position:absolute;box-sizing:border-box;background:linear-gradient(#3a3c40,#2b2c30);color:#f0f0f0;border:1px solid #55575c;
   border-radius:3px;font-size:12px;font-weight:bold;display:flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap;letter-spacing:-.2px}
@@ -18,10 +18,10 @@ body{margin:0;background:#10141c;color:#ebebeb;font:13px/1.35 Consolas,monospace
 #panel .knob{position:absolute;border-radius:50%;background:radial-gradient(circle at 35% 30%,#4a4b4f,#1d1e21 70%);
   box-shadow:0 0 0 6px #1a1b1d,0 0 0 7px #3a3b3f;cursor:grab;touch-action:none}
 #panel .knob i{position:absolute;left:50%;top:6%;width:4px;height:24%;margin-left:-2px;background:#e8e8e8;border-radius:2px;transform-origin:50% 183%}
-#panel .knob.big i{width:24px;height:24px;margin-left:-12px;top:14%;border-radius:50%;background:radial-gradient(circle at 40% 35%,#3a3b3f,#151618);transform-origin:50% 270%}
-#bezel{position:absolute;left:174px;top:56px;width:500px;height:292px;background:#0b0c0e;border-radius:6px;box-shadow:inset 0 0 0 2px #444}
-#scr{position:absolute;left:184px;top:66px;width:480px;height:272px;image-rendering:pixelated;background:#000;touch-action:none;cursor:crosshair}
-#grille{position:absolute;left:805px;top:40px;width:182px;height:150px;border-radius:6px;
+#panel .knob.big i{width:24px;height:24px;margin-left:-12px;top:14%;border-radius:50%;background:radial-gradient(circle at 40% 35%,#3a3b3f,#151618);transform-origin:50% 294%}
+#bezel{position:absolute;left:150px;top:46px;width:500px;height:292px;background:#0b0c0e;border-radius:6px;box-shadow:inset 0 0 0 2px #444}
+#scr{position:absolute;left:160px;top:56px;width:480px;height:272px;image-rendering:pixelated;background:#000;touch-action:none;cursor:crosshair}
+#grille{position:absolute;left:785px;top:30px;width:190px;height:170px;border-radius:6px;
   background:repeating-linear-gradient(#141517 0 5px,#2a2b2e 5px 9px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
 #grille .k{position:static;width:120px;height:28px}
 #grille input{width:130px}
@@ -34,8 +34,8 @@ body{margin:0;background:#10141c;color:#ebebeb;font:13px/1.35 Consolas,monospace
 <label><input type="checkbox" id="auto" checked> auto-scroll</label><button id="clear">Clear</button></div>
 <div id="wrap"><div id="panel">
 <div id="bezel"></div><canvas id="scr" width="480" height="272"></canvas>
-<div class="s" style="right:568px;top:40px;transform:none;font-size:9px;color:#d89a50">HF/VHF/UHF ALL MODE TRANSCEIVER</div>
-<div class="lbl" style="left:454px;top:36px;transform:none;font-size:15px">IC-705</div>
+<div class="s" style="left:300px;top:28px;transform:none;font-size:9px;color:#d89a50">HF/VHF/UHF ALL MODE TRANSCEIVER</div>
+<div class="lbl" style="left:500px;top:24px;transform:none;font-size:15px">IC-705</div>
 <div id="grille"><div class="k" id="aud">&#9654; AUDIO</div><input type="range" id="vol" min="0" max="200" value="100"></div>
 </div></div>
 <div id="log" tabindex="0"><span id="cur"></span></div>
@@ -49,8 +49,8 @@ const q=()=>'s='+sid+'&t='+tok+'&p='+encodeURIComponent(pw);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 // ---- the panel scaled to the window
-function fit(){const w=$('wrap').clientWidth,s=Math.min(1.5,(w-16)/1010);
-  panel.style.transform='scale('+s+')'; panel.style.marginLeft=(w-1010*s)/2+'px'; $('wrap').style.height=(448*s+16)+'px';}
+function fit(){const w=$('wrap').clientWidth,s=Math.min(0.9,(w-16)/1000);
+  panel.style.transform='scale('+s+')'; panel.style.marginLeft=(w-1000*s)/2+'px'; $('wrap').style.height=(444*s+16)+'px';}
 addEventListener('resize',fit); fit();
 
 // ---- to the radio: one request at a time per kind, so nothing overtakes
@@ -68,30 +68,31 @@ function poster(path){
 }
 const type=poster('/type'),ui=poster('/ui');
 
-// ---- keys: name, box (panel pixels), the firmware's key name, label above
+// ---- keys, from a photograph of the radio: label, centre, size (panel
+// pixels), the firmware's key name, the label above
 function el(cls,css,html){const d=document.createElement('div');d.className=cls;d.style.cssText=css;if(html) d.innerHTML=html;panel.appendChild(d);return d;}
 const KEYS=[
-  ['POWER',62,168,142,192,null,''],['VOX',24,228,82,252,'VOX','BK-IN'],['CALL',96,228,154,252,'CALL','DR'],
-  ['MENU',190,356,260,380,'MENU',''],['FUNCTION',270,356,340,380,'FUNCTION',''],['M.SCOPE',350,356,420,380,'M.SCOPE',''],
-  ['QUICK',430,356,500,380,'QUICK',''],['EXIT',510,356,580,380,'EXIT',''],
-  ['AUTO TUNE',596,356,658,380,'AUTO_TUNE','RX&rarr;CS'],['SPEECH',672,356,734,380,'SPEECH','LOCK'],
-  ['RIT/&Delta;TX',706,150,776,174,'RIT/dTX',''],['XFC',706,190,776,214,'XFC',''],['MPAD',706,230,776,254,'MPAD',''],['SCAN',706,270,776,294,'SCAN',''],
-  ['UP',20,404,64,426,'MIC_UP','MIC'],['DN',70,404,114,426,'MIC_DN',''],['V/M',120,404,164,426,'MIC_V/M','']];
-for(const [n,x0,y0,x1,y1,k,small] of KEYS){
-  const b=el('k'+(k?'':' off'),`left:${x0}px;top:${y0}px;width:${x1-x0}px;height:${y1-y0}px;font-size:${x1-x0<=62?10.5:12}px`,n);
+  ['POWER',100,198,54,25,null,''],['VOX',52,250,52,26,'VOX','BK-IN'],['CALL',108,250,52,26,'CALL','DR'],
+  ['MENU',231,401,64,27,'MENU',''],['FUNCTION',317,401,64,27,'FUNCTION',''],['M.SCOPE',403,401,64,27,'M.SCOPE',''],
+  ['QUICK',485,401,64,27,'QUICK',''],['EXIT',566,401,64,27,'EXIT',''],
+  ['AUTO TUNE',676,401,62,27,'AUTO_TUNE','RX&rarr;CS'],['SPEECH',744,401,62,27,'SPEECH','LOCK'],
+  ['RIT/&Delta;TX',711,196,64,27,'RIT/dTX',''],['XFC',711,238,64,27,'XFC',''],
+  ['MPAD',711,279,64,27,'MPAD',''],['SCAN',711,319,64,27,'SCAN','']];
+for(const [n,cx,cy,w,h,k,small] of KEYS){
+  const b=el('k'+(k?'':' off'),`left:${cx-w/2}px;top:${cy-h/2}px;width:${w}px;height:${h}px;font-size:${w<60?10.5:12}px`,n);
   if(k) b.onclick=()=>ui('key '+k); else b.title='not from here: the radio would leave the network';
-  if(small) el('s',`left:${(x0+x1)/2}px;top:${y0-14}px`,small);
+  if(small) el('s',`left:${cx}px;top:${cy-h/2-14}px`,small);
 }
-el('led','left:36px;top:175px;width:14px;height:10px;background:#36e04a');
-el('led','left:826px;top:226px;width:20px;height:7px');el('s','left:836px;top:210px','TX/RX');
-el('led','left:950px;top:226px;width:20px;height:7px');el('s','left:960px;top:210px','CHARGING');
+el('led','left:44px;top:193px;width:14px;height:10px;background:#36e04a');
+el('led','left:800px;top:226px;width:20px;height:7px');el('s','left:810px;top:210px','TX/RX');
+el('led','left:930px;top:226px;width:20px;height:7px');el('s','left:940px;top:210px','CHARGING');
 
 // ---- knobs: drag around or the wheel to turn, a click to push
-const KNOBS=[['TWIN PBT',90,96,40,15,'PBT','TWIN_PBT_push'],['AF/RF/SQL',90,334,44,15,'AF','AF/RF-SQL_push'],
-  ['&#9679; MULTI&nbsp; CLR',741,88,36,15,'MULTI','MULTI_push'],['',900,334,90,3,'MAIN',null]];
+const KNOBS=[['TWIN PBT',72,118,34,15,'PBT','TWIN_PBT_push'],['AF/RF/SQL',72,342,36,15,'AF','AF/RF-SQL_push'],
+  ['&#9679; MULTI&nbsp; CLR',711,107,31,15,'MULTI','MULTI_push'],['',880,330,98,3,'MAIN',null]];
 for(const [n,cx,cy,r,deg,dial,push] of KNOBS){
   const k=el('knob'+(push?'':' big'),`left:${cx-r}px;top:${cy-r}px;width:${2*r}px;height:${2*r}px`,'<i></i>'),mark=k.firstChild;
-  if(n) el('lbl',`left:${cx}px;top:${cy-r-24}px`,n);
+  if(n) el('lbl',`left:${cx}px;top:${cy-r-22}px`,n);
   let angle=0,steps=0,timer=null,drag=null;
   function turn(n){ if(!n) return; steps+=n; angle+=n*deg; mark.style.transform='rotate('+angle+'deg)';
     if(!timer) timer=setTimeout(()=>{timer=null; if(steps) ui('dial '+dial+' '+steps); steps=0;},50); }
@@ -104,10 +105,10 @@ for(const [n,cx,cy,r,deg,dial,push] of KNOBS){
   k.addEventListener('pointerup',()=>{ if(drag&&!drag.moved&&push) ui('key '+push); drag=null; });
   k.addEventListener('pointercancel',()=>{drag=null;});
   let wheel=0;
-  k.addEventListener('wheel',e=>{e.preventDefault(); wheel+=e.deltaMode?e.deltaY*40:e.deltaY;
-    const n=Math.trunc(wheel/40); if(n){wheel-=n*40; turn(-n);}},{passive:false});
-  if(!push) scr.addEventListener('wheel',e=>{e.preventDefault(); wheel+=e.deltaMode?e.deltaY*40:e.deltaY;
-    const n=Math.trunc(wheel/40); if(n){wheel-=n*40; turn(-n);}},{passive:false});   // the wheel over the screen: the main dial
+  const onWheel=e=>{e.preventDefault(); wheel+=e.deltaMode?e.deltaY*40:e.deltaY;
+    const n=Math.trunc(wheel/40); if(n){wheel-=n*40; turn(-n);}};
+  k.addEventListener('wheel',onWheel,{passive:false});
+  if(!push) scr.addEventListener('wheel',onWheel,{passive:false});   // the wheel over the screen: the main dial
 }
 
 // ---- the console: whole pieces into text nodes of at most 2 KB
@@ -156,15 +157,21 @@ scr.addEventListener('pointerup',up); scr.addEventListener('pointercancel',up);
 
 // ---- the screen: the tiles drawn since the last look, as they come
 const img=g.createImageData(32,16),px=img.data;
+// each: column, row, the length of the rest, then the pixels run-length
+// coded (web.c, encode_tile)
 function draw(buf){
-  const b=new Uint8Array(buf),v=new DataView(buf);
-  for(let o=0;o+1026<=b.length;o+=1026){
-    const c=b[o],r=b[o+1];
-    for(let i=0;i<512;i++){
-      const w=v.getUint16(o+2+i*2,true);
-      px[i*4]=(w>>8&0xf8)|(w>>13); px[i*4+1]=(w>>3&0xfc)|(w>>9&3); px[i*4+2]=(w<<3&0xf8)|(w>>2&7); px[i*4+3]=255;
+  const b=new Uint8Array(buf);
+  for(let o=0;o+4<=b.length;){
+    const c=b[o],r=b[o+1],end=o+4+(b[o+2]|b[o+3]<<8);
+    let p=o+4,i=0;
+    const put=w=>{px[i]=(w>>8&0xf8)|(w>>13); px[i+1]=(w>>3&0xfc)|(w>>9&3); px[i+2]=(w<<3&0xf8)|(w>>2&7); px[i+3]=255; i+=4;};
+    while(p<end&&p<b.length){
+      const h=b[p++];
+      if(h<128) for(let k=0;k<=h;k++,p+=2) put(b[p]|b[p+1]<<8);
+      else{const w=b[p]|b[p+1]<<8; p+=2; for(let k=0;k<h-126;k++) put(w);}
     }
-    g.putImageData(img,c*32,r*16);
+    if(end<=b.length) g.putImageData(img,c*32,r*16);
+    o=end;
   }
 }
 async function screen(){

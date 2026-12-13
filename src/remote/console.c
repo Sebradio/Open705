@@ -38,6 +38,7 @@ static const struct remote_command common[] = {
     { "echo", "TEXT",                      0, "print TEXT",                        cmd_echo },
     { "ls",   "",                          0, "the files in \\IC-705",             cmd_ls },
     { "put",  "NAME SIZE CRC [DATE TIME]", 3, "a file to \\IC-705: SIZE bytes after \"ready\"", cmd_put },
+    { "rm",   "NAME",                      1, "delete a file from \\IC-705",       cmd_rm },
     { "boot", "",                          0, "start BOOT.BIN, in remote mode",    cmd_boot },
     { "shot", "",                          0, "the screen: \"shot 480 272 RGB565 N\", N bytes", cmd_shot },
     { "load", "ADDR SIZE CRC",             3, "into RAM: SIZE bytes after \"ready\"", cmd_load },

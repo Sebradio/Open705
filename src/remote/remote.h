@@ -109,6 +109,7 @@ void start_boot_run(void);
 
 /* the common commands, for programs that make their own table */
 int cmd_put(int argc, char **argv);
+int cmd_rm(int argc, char **argv);
 int cmd_load(int argc, char **argv);
 int cmd_shot(int argc, char **argv);
 int cmd_md(int argc, char **argv);

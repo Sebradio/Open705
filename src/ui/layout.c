@@ -289,6 +289,10 @@ static void build_label(lv_obj_t *parent, const struct json *n)
     tap(o, n);
     if (json_get(n, "bind"))
         bind(o, K_LABEL, n, 0, 0);
+    if (!b.failed && json_get(n, "id") && building->n_ids < MAX_IDS) {   /* ui_layout_find */
+        lv_strlcpy(building->ids[building->n_ids].id, json_str(json_get(n, "id"), ""), 16);
+        building->ids[building->n_ids++].obj = o;
+    }
 }
 
 static void build_chip(lv_obj_t *parent, const struct json *n)
