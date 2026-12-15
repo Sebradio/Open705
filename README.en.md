@@ -34,8 +34,10 @@ Icom. Using it on your radio is at your own risk.
   MHz (into a dummy load at low power while testing; SSB and AM: see Not
   yet)
 - **Our own FPGA** (`fpga/`, in testing): HF receive, WFM (a 192 kHz
-  composite to the SHARC, where RDS comes from), a wider band scope and
+  composite to the SHARC, where RDS comes from), the band scope and
   transmit (HF, 50 MHz and V/UHF, at stock's power) all run on the radio.
+  The scope shows up to all of 0..32 MHz at once (stock's: ±500 kHz at
+  most), any width set in the SPAN popup.
   With `FPGATEST.BIN` on the card the radio starts on it; when it does not
   start, stock's `FPGA.BIN` is loaded at once, so the radio always comes
   up
