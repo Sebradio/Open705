@@ -17,6 +17,30 @@ Icom. Using it on your radio is at your own risk.
   <img src="docs/images/screen-menu.png" width="320" alt="The menu">
 </p>
 
+## What stock does not have
+
+- **WFM RDS**: the station's name and its scrolling text (song titles ...)
+  on the top line
+- **A 0..32 MHz band scope**: all of HF on one screen, any width set in the
+  SPAN popup (stock's: ±500 kHz at most)
+- **Receive 200..400 MHz** (receive only)
+- **More digital voice modes**: DMR, YSF, P25, NXDN (4800/9600) and M17,
+  receive and transmit (stock: D-STAR only)
+- **The radio's own web page**: the screen, the receive audio, touch,
+  keys, dials and the console in a browser, nothing to install; and a
+  command line on TCP port 7050
+- **A SET > Battery page**: the charger's state, the battery's voltage,
+  the charge and discharge current, the external supply's voltage,
+  current and kind
+- **REF Adjust calibrates the reference by itself** against WWV or CHU
+- **A command line over USB**: new programs without taking the card out,
+  screenshots, the log, keys and touches
+- **All of it open**: the ARM program, the SHARC DSP program and the FPGA
+  design, to change and build yourself
+
+RDS and the wide scope need our own FPGA (`FPGATEST.BIN` on the card, see
+below).
+
 ## What it does
 
 - Receive: SSB, CW, RTTY, AM, FM, WFM broadcast, with filters, AGC, NB, NR,
