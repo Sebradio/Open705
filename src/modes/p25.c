@@ -31,6 +31,7 @@
 #include "dv_call.h"
 #include "txmod.h"
 #include "imbe.h"
+#include "settings.h"
 
 #define RATE LINK_RATE
 #define CALL_TIMEOUT (360 * (RATE / 1000))     /* samples: 2 LDUs */
@@ -189,7 +190,8 @@ static void p25_rx_samples(const int16_t *x, int n)
 
 #define TX_NAC    0x293
 #define TX_TGID   1
-#define TX_SRC    1             /* our ID (no setting for it yet) */
+static uint32_t tx_src;          /* our ID (SET > My Station), at each start */
+#define TX_SRC  tx_src
 #define TX_STATUS 2
 #define QN 12                   /* IMBE frames queued at most */
 
@@ -271,6 +273,10 @@ static float next_symbol(void)
 
 static void p25_tx_start(void)
 {
+    struct settings s;
+
+    settings_get(&s);
+    tx_src = s.p25_id;
     uint8_t u[88];
     int16_t zero[IMBE_N];
 

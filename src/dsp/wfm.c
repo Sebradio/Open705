@@ -25,8 +25,18 @@
      With 0.5 that band is as stock's [HW, 98.1 MHz].
 
    tools/sharc/test_dsp_boot.py runs the same filters in Python and checks
-   the output word for word. */
+   the output word for word.
 
+   With our FPGA (rx_ours, fpga/rtl/rx_scope.sv) SPORT4B carries the whole
+   composite at 192 kHz instead, for stereo and RDS later: four 16-bit
+   samples a frame (slot 0 samples 0 and 1, slot 1 samples 2 and 3, the
+   oldest in the top half of slot 0), full scale +-192 kHz as stock's
+   24-bit audio. composite() brings it to 48 kHz first: a 47-tap FIR, flat
+   to 15 kHz (+-0.16 dB), 97 dB down from 33 kHz (what folds below 15
+   kHz), worked out once a frame on the newest sample. Its taps came from
+   fpga/model/ddc.py's design(48, 192000, 15000, 33000), summing to 1. */
+
+#include "rds.h"
 #include "rx.h"
 
 #define K_DC     0.999f         /* DC blocker pole: about 8 Hz */
@@ -48,6 +58,24 @@ static float y;                 /* the de-emphasis filter's output */
 static float s1[NBQ], s2[NBQ];  /* the biquads' states */
 static float pwr;               /* the IQ's power, for the S-meter */
 
+#define NDEC 47
+const float wfm_dec[NDEC] = {     /* rds.c uses it too */
+  4.539895093e-06f, 2.259609567e-06f, -6.163304306e-05f, -3.059976695e-04f,
+  -8.755291336e-04f, -1.809066836e-03f, -2.848873902e-03f, -3.327060807e-03f,
+  -2.318111321e-03f, 8.411041957e-04f, 5.809462341e-03f, 1.071554095e-02f,
+  1.240157041e-02f, 7.741131842e-03f, -4.274179098e-03f, -2.066190750e-02f,
+  -3.406406026e-02f, -3.468574906e-02f, -1.427373377e-02f, 2.942325370e-02f,
+  8.994325927e-02f, 1.529098706e-01f, 2.005575341e-01f, 2.183127509e-01f,
+  2.005575341e-01f, 1.529098706e-01f, 8.994325927e-02f, 2.942325370e-02f,
+  -1.427373377e-02f, -3.468574906e-02f, -3.406406026e-02f, -2.066190750e-02f,
+  -4.274179098e-03f, 7.741131842e-03f, 1.240157041e-02f, 1.071554095e-02f,
+  5.809462341e-03f, 8.411041957e-04f, -2.318111321e-03f, -3.327060807e-03f,
+  -2.848873902e-03f, -1.809066836e-03f, -8.755291336e-04f, -3.059976695e-04f,
+  -6.163304306e-05f, 2.259609567e-06f, 4.539895093e-06f
+};
+static float hist[64];          /* the composite's last 64 samples, a ring */
+static int hp;                  /* where the next goes */
+
 static void wfm_reset(const struct rx_setup *setup)
 {
   int k;
@@ -58,6 +86,38 @@ static void wfm_reset(const struct rx_setup *setup)
   x1 = h = y = 0;
   for (k = 0; k < NBQ; k++)
     s1[k] = s2[k] = 0;
+  for (k = 0; k < 64; k++)
+    hist[k] = 0;
+  hp = 0;
+  rds_reset();
+}
+
+/* Our FPGA's composite: this frame's four samples into the ring, then the
+   FIR on the newest: 48 kHz, -1 .. 1. A 16-bit half's sign: (v ^ 0x8000)
+   - 0x8000 (ints are 32 bits). */
+static float composite(const struct rx_frame *f)
+{
+  int s[4], k;
+  float a = 0.0f;
+
+  s[0] = ((f->fm >> 16 & 0xFFFF) ^ 0x8000) - 0x8000;
+  s[1] = ((f->fm & 0xFFFF) ^ 0x8000) - 0x8000;
+  s[2] = ((f->fm1 >> 16 & 0xFFFF) ^ 0x8000) - 0x8000;
+  s[3] = ((f->fm1 & 0xFFFF) ^ 0x8000) - 0x8000;
+  for (k = 0; k < 4; k++) {
+    hist[hp] = (float)s[k];
+    hp = (hp + 1) & 63;
+  }
+  for (k = 0; k < NDEC; k++)
+    a += wfm_dec[k] * hist[(hp - 1 - k) & 63];
+  {                             /* RDS (rds.c): the same samples, -1..1 */
+    float r[4];
+
+    for (k = 0; k < 4; k++)
+      r[k] = (float)s[k] * (1.0f / 32768.0f);
+    rds_input(r);
+  }
+  return a * (1.0f / 32768.0f);
 }
 
 /* The low-pass: each biquad in transposed direct form II,
@@ -78,7 +138,8 @@ static float lowpass(float v)
 
 static float wfm_frame(const struct rx_frame *f)
 {
-  float x = (float)f->fm * (1.0f / 2147483648.0f);    /* to [-1, 1) */
+  float x = rx_ours ? composite(f)
+                    : (float)f->fm * (1.0f / 2147483648.0f);    /* to [-1, 1) */
   float i, q;
 
   rx_iq(f, &i, &q);             /* for the S-meter: the whole IQ band */

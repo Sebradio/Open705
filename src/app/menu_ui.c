@@ -15,6 +15,7 @@
 #include "battery_ui.h"
 #include "keys.h"
 #include "menu_ui.h"
+#include "entry.h"
 #include "popup.h"
 #include "settings.h"
 #include "theme.h"
@@ -231,7 +232,7 @@ static void on_icon_draw(lv_event_t *e)
 
 /* ------------------------------------------------------------ what the pages hold */
 
-enum act { A_NONE, A_SCOPE, A_SET, A_HISTORY, A_GPS };
+enum act { A_NONE, A_SCOPE, A_SET, A_HISTORY, A_GPS, A_MYST };
 
 struct tile_def {
     const char *name;
@@ -244,7 +245,7 @@ static const struct tile_def menu_tiles[2][10] = {
       { "METER", I_METER, A_NONE }, { "SWR", I_SWR, A_NONE }, { "MEMORY", I_MEMORY, A_NONE },
       { "SCAN", I_SCAN, A_NONE }, { "MPAD", I_MPAD, A_NONE }, { "RECORD", I_RECORD, A_NONE },
       { "SET", I_SET, A_SET } },
-    { { "DV MEMORY", I_DVMEM, A_NONE }, { "CS", I_CS, A_NONE }, { "CD", I_CD, A_HISTORY },
+    { { "DV MEMORY", I_DVMEM, A_NONE }, { "CS", I_CS, A_MYST }, { "CD", I_CD, A_HISTORY },
       { "DV A-RPLY", I_REPLY, A_NONE }, { "DV GW", I_GW, A_NONE }, { "PICTURE", I_PICTURE, A_NONE },
       { "GPS", I_GPS, A_GPS }, { "DTMF", I_DTMF, A_NONE }, { "PRESET", I_PRESET, A_NONE },
       { "SET", I_SET, A_SET } },
@@ -261,6 +262,7 @@ static const char *const set_groups[] = {
 #define N_SET ((int)(sizeof set_groups / sizeof set_groups[0]))
 
 #define SET_FUNC 1                      /* "Function": its page (P_FUNC) */
+#define SET_MYST 2                      /* "My Station": its page (P_MYST) */
 #define SET_TIME 8                      /* "Time Set": its page (P_TIME) */
 #define SET_WLAN 10                     /* "WLAN Set": its page (P_WLAN, wifi_ui.c) */
 #define SET_BATT 13                     /* "Battery": its page (P_BATT, battery_ui.c) */
@@ -270,9 +272,10 @@ enum { Q_HISTORY, Q_CALL, Q_N };
 
 /* ------------------------------------------------------------ the pages */
 
-enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME, P_FUNC, P_REF, P_WLAN, P_BATT };
+enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME, P_FUNC, P_REF, P_WLAN, P_BATT,
+            P_MYST };
 /* the pages that are lists */
-#define IS_LIST(p) ((p) == P_SET || (p) == P_QUICK || (p) == P_TIME || (p) == P_FUNC)
+#define IS_LIST(p) ((p) == P_SET || (p) == P_QUICK || (p) == P_TIME || (p) == P_FUNC || (p) == P_MYST)
 #define ROWS 4
 
 static struct {
@@ -321,6 +324,7 @@ static void act(enum act a, const char *name)
     case A_SET: pg.sel = pg.top = 0; want(P_SET); break;
     case A_HISTORY: close_all(); call_ui_history_open(); break;
     case A_GPS: want(P_GPS); break;
+    case A_MYST: pg.sel = pg.top = 0; want(P_MYST); break;
     default:
         lv_snprintf(t, sizeof t, "%s: not yet", name);
         menu_ui_note(t);
@@ -344,7 +348,7 @@ static void on_page_no(lv_event_t *e)
 static void on_return(lv_event_t *e)
 {
     (void)e;
-    if (pg.at == P_TIME || pg.at == P_FUNC)
+    if (pg.at == P_TIME || pg.at == P_FUNC || pg.at == P_MYST)
         want(P_SET);
     else if (pg.at == P_SET)
         want(P_MENU1);
@@ -479,6 +483,117 @@ static const char *quick_name(int i)
     return i == Q_HISTORY ? "RX History" : "Call Display";
 }
 
+/* ------------------------------------------------------------ My Station */
+
+/* SET > My Station: who we are on the air, kept in the settings. The call
+ * sign (and D-STAR's note to it) goes out in D-STAR, M17 and YSF; the IDs in
+ * DMR, NXDN and P25. Not set (empty, 0): those modes do not transmit
+ * (menu_ui_tx_missing). */
+enum { MY_CALL, MY_NOTE, MY_DMR, MY_NXDN, MY_P25, MY_N };
+static const char *const my_names[MY_N] = {
+    "My Call Sign", "My Call Note (D-STAR)", "DMR ID", "NXDN ID", "P25 Unit ID",
+};
+static const uint32_t my_max[MY_N] = { 0, 0, 16776415, 65519, 16777215 };
+static int my_editing;                  /* the row whose entry is open */
+
+static uint32_t my_id(const struct settings *s, int i)
+{
+    return i == MY_DMR ? s->dmr_id : i == MY_NXDN ? s->nxdn_id : s->p25_id;
+}
+
+/* the row's value as shown: "VA3BPF", "3027527"; "-" not set */
+static void my_value(char *t, int size, int i)
+{
+    struct settings s;
+
+    settings_get(&s);
+    if (i == MY_CALL || i == MY_NOTE)
+        lv_snprintf(t, size, "%s", (i == MY_CALL ? s.my_call : s.my_note)[0]
+                    ? (i == MY_CALL ? s.my_call : s.my_note) : "-");
+    else if (my_id(&s, i))
+        lv_snprintf(t, size, "%lu", (unsigned long)my_id(&s, i));
+    else
+        lv_snprintf(t, size, "-");
+}
+
+/* the entry's ENT: the value kept, if it may be */
+static void my_done(const char *text)
+{
+    struct settings s;
+    int i = my_editing, n = 0;
+    char t[48];
+
+    settings_get(&s);
+    if (i == MY_CALL || i == MY_NOTE) {
+        char *to = i == MY_CALL ? s.my_call : s.my_note;
+        int size = i == MY_CALL ? (int)sizeof s.my_call : (int)sizeof s.my_note;
+
+        while (text[n] && n < size - 1) {
+            to[n] = text[n];
+            n++;
+        }
+        while (n > 0 && to[n - 1] == ' ')       /* no spaces at the end */
+            n--;
+        while (n < size)
+            to[n++] = 0;
+    } else {
+        uint32_t v = 0;
+
+        for (; text[n]; n++)
+            v = v * 10 + (uint32_t)(text[n] - '0');
+        if (n && (v < 1 || v > my_max[i] || n > 8)) {
+            lv_snprintf(t, sizeof t, "%s: 1 .. %lu", my_names[i], (unsigned long)my_max[i]);
+            menu_ui_note(t);
+            return;
+        }
+        if (i == MY_DMR)
+            s.dmr_id = v;
+        else if (i == MY_NXDN)
+            s.nxdn_id = (uint16_t)v;
+        else
+            s.p25_id = v;
+    }
+    settings_set(&s);
+}
+
+static void my_open(int i)
+{
+    struct settings s;
+    char t[12];
+
+    settings_get(&s);
+    my_editing = i;
+    if (i == MY_CALL || i == MY_NOTE) {
+        ui_entry_open(i == MY_CALL ? "MY CALL SIGN" : "MY CALL NOTE", UI_ENTRY_CALL,
+                      i == MY_CALL ? s.my_call : s.my_note, i == MY_CALL ? 8 : 4, my_done);
+    } else {
+        if (my_id(&s, i))
+            lv_snprintf(t, sizeof t, "%lu", (unsigned long)my_id(&s, i));
+        else
+            t[0] = 0;
+        ui_entry_open(my_names[i], UI_ENTRY_DIGITS, t, i == MY_NXDN ? 5 : 8, my_done);
+    }
+}
+
+const char *menu_ui_tx_missing(int mode)
+{
+    struct settings s;
+
+    settings_get(&s);
+    switch (mode) {
+    case RADIO_DV: case RADIO_M17: case RADIO_YSF:
+        return s.my_call[0] ? 0 : "MY CALL";
+    case RADIO_DMR:
+        return s.dmr_id ? 0 : "DMR ID";
+    case RADIO_NXDN48: case RADIO_NXDN96:
+        return s.nxdn_id ? 0 : "NXDN ID";
+    case RADIO_P25:
+        return s.p25_id ? 0 : "P25 ID";
+    default:
+        return 0;
+    }
+}
+
 static void list_open(int i)
 {
     char t[48];
@@ -487,8 +602,20 @@ static void list_open(int i)
         pg.edit = !pg.edit;
         return;
     }
-    if (pg.at == P_FUNC) {              /* REF Adjust */
-        want(P_REF);
+    if (pg.at == P_FUNC) {              /* REF Adjust; RDS ON/OFF, in place */
+        if (i == 0) {
+            want(P_REF);
+        } else {
+            struct settings s;
+
+            settings_get(&s);
+            s.rds_off = !s.rds_off;
+            settings_set(&s);
+        }
+        return;
+    }
+    if (pg.at == P_MYST) {
+        my_open(i);
         return;
     }
     if (pg.at == P_SET) {
@@ -496,9 +623,9 @@ static void list_open(int i)
             want(i == SET_WLAN ? P_WLAN : P_BATT);
             return;
         }
-        if (i == SET_TIME || i == SET_FUNC) {
+        if (i == SET_TIME || i == SET_FUNC || i == SET_MYST) {
             pg.sel = pg.top = 0;
-            want(i == SET_TIME ? P_TIME : P_FUNC);
+            want(i == SET_TIME ? P_TIME : i == SET_FUNC ? P_FUNC : P_MYST);
             return;
         }
         lv_snprintf(t, sizeof t, "%s: not yet", set_groups[i]);
@@ -544,8 +671,9 @@ static void build_list(enum page p)
 
     pg.list_x = x;
     pg.root = frame(x, p == P_QUICK ? "QUICK MENU" : p == P_TIME ? "TIME SET"
-                       : p == P_FUNC ? "FUNCTION" : "SET");
-    pg.n = p == P_QUICK ? (pg.dv ? Q_N : 0) : p == P_TIME || p == P_FUNC ? 1 : N_SET;
+                       : p == P_FUNC ? "FUNCTION" : p == P_MYST ? "MY STATION" : "SET");
+    pg.n = p == P_QUICK ? (pg.dv ? Q_N : 0) : p == P_TIME ? 1 : p == P_FUNC ? 2
+         : p == P_MYST ? MY_N : N_SET;
     for (int r = 0; r < ROWS; r++) {
         lv_obj_t *b = ui_box(pg.root, 0, BAR_H + r * rh, w, rh);
 
@@ -613,9 +741,19 @@ static void list_update(void)
                 name = "UTC Offset";
                 offset_text(t, sizeof t, utc_offset());
                 value = t;
+            } else if (pg.at == P_FUNC && i == 1) {
+                struct settings s;
+
+                settings_get(&s);
+                name = "RDS";           /* WFM's station name and text, top line */
+                value = s.rds_off ? "OFF" : "ON";
             } else if (pg.at == P_FUNC) {
                 name = "REF Adjust";    /* the reference's trim */
                 lv_snprintf(t, sizeof t, "%03X", radio_ref);
+                value = t;
+            } else if (pg.at == P_MYST) {
+                name = my_names[i];
+                my_value(t, sizeof t, i);
                 value = t;
             } else if (pg.at == P_SET) {
                 name = set_groups[i];
@@ -668,6 +806,11 @@ int menu_ui_input(const struct input_event *e)
 {
     if (pg.at == P_NONE)
         return 0;
+    if (ui_popup_is_open() && pg.at == P_MYST) {        /* the entry over My Station */
+        if (e->type == INPUT_KEY && e->value && e->id == KEY_EXIT)
+            ui_popup_close();
+        return 1;
+    }
     if (e->type == INPUT_DIAL && e->id == DIAL_MAIN) {
         static int counts;              /* a step a detent (4 counts) */
 
@@ -695,7 +838,7 @@ int menu_ui_input(const struct input_event *e)
     case KEY_EXIT:
         if (pg.at == P_TIME && pg.edit)
             pg.edit = 0;
-        else if (pg.at == P_TIME || pg.at == P_FUNC || pg.at == P_BATT)
+        else if (pg.at == P_TIME || pg.at == P_FUNC || pg.at == P_BATT || pg.at == P_MYST)
             want(P_SET);
         else if (pg.at == P_REF)
             want(P_FUNC);

@@ -285,6 +285,9 @@ FP_TXD) and pulsed PA10 (FP_STB):
 - The USART1 word is the frequency in Hz, big-endian, with no offset: `0x00D738EA` = 14 104 810. It does not include the CW pitch.
 - Only these five USART1 writes appear in the whole trace: zero at power on, then one per frequency change. So this serial line carries only the frequency [VM].
 - So the 10 Hz and 1 Hz part goes to whatever is on FP_* (IO_MAP.md calls it the front-unit serial). The DSP gets 100 Hz steps [VM]. Only CW was checked.
+- **FP_* goes to the FPGA, which tunes by it** (2026-12-14). The three lines are drawn to the FPGA (K15 FP_STB, K16 FP_CLK, L16 FP_TXD; fpga/pins.csv). With stock's FPGA and SHARC, tuning 10.001500 → 10.001550 → 10.001590 MHz (the same `13` word) moved a carrier in SPORT4A's I/Q by 49.0 and 89.9 Hz [HW]. Our FPGA (fpga/rtl/fp_freq.sv) takes the word the same way.
+- **The format** [FW, the sub-CPU's program]: USART1 synchronous (CR2 CLKEN, CPOL 0, CPHA 0, LBCL; CR1 OVER8, BRR 0x10: about 2 MHz; set up at `0x080025AA`). Each byte LSB first, taken as FP_CLK rises; 4 bytes, the top one first. After the last bit (TC, `0x0800288E`) it raises FP_STB (PA10); the main loop lowers it later (`0x0800282C`).
+- **What the word is** [FW, `0x080024CE`]: below 25 MHz the frequency in Hz. From 25 MHz up, 25 170 192 Hz + the frequency's part below 1 MHz, and the MHz part + 39 350 000 Hz goes to another device (`0x080028D8`, a front-end oscillator): the front end mixes those bands down. Either way the word is where the FPGA's NCO goes.
 
 **Mode** (14.1036 MHz, from the MODE screen). Order of the words as sent;
 `—` means not sent, so the earlier value stays:
@@ -1078,12 +1081,19 @@ low-pass filters).
 | 10–13 (13.9 .. 20.0) | 14.1, 14.6, 18.1, 20.5 | `c0 54 4c 48 32` | `40` | `ff ff ff` | RXS |
 | 14–16 (20.9 .. 22.0) | 21.1, 21.6, 24.9 | `c0 38 4c 48 32` | `40` | `ff ff ff` | RXS |
 | 17–18 (25.0, 26.0) | 25.5, 28.5 | `c0 38 4c a1 51` | `40` | `ff ff a3` | RXS |
-| 19–24 (30 .. 74.8) | — | not reached: F-INP refuses 31.0 and 50.1 here, and the 50 key does nothing | | | |
+| 19 (30) | 30.5 | `c0 38 4c 21 51` | `40`, LPF 5 | `ff ff ff` | RXS |
+| 20 (33) | 35 | `c0 38 4c 21 51` | `40`, LPF 6 | `ff ff ff` | RXS |
+| 21 (40) | 42 | `c0 f0 62 21 41` | `40`, LPF 6 | `ff ff ff` | RXS |
+| 22 (45) | 47 | `a0 f0 62 21 41` | `40`, LPF 6 | `ff ff ff` | RXS |
+| 23 (50) | 50.1, 55 | `a0 f0 62 91 41` | `40`, LPF 6 | `ff ff bd` (50.1), `ff ff c4` (55) | RXS |
+| 24 (60) | 65, 70.2 | `a0 f0 61 91 41` | `40`, LPF 6 | `ff ff c4` (65), `ff ff b6` (70.2) | RXS |
 | 25 (74.8, FM radio) | 102.3 | `10 f1 21 14 4a` | `90` | ch 2 tracks, `ff ff` | RXS VRXS |
 | 26 (108, air) | 118.5 | `10 f1 21 14 4a` | `50` | `a5 36 ff` | RXS VRXS |
 | 27 (137) | 145.0 | `10 f1 21 14 4a` | `50` | `b8 74 ff` | RXS VRXS |
 | 28 (400) | 433.0 | `10 f1 21 12 7a` | `28` | `b6 88 ff` | RXS URXS |
 
+- **Records 19–24 (30–74.8 MHz)** were added on 2026-12-15 [VM]. The emulator's stock firmware had refused them because its sub-CPU reported the diode-matrix model code (block bytes 0..2) as `00 00 00`. The emulator now models the matrix, and with the radio's `71 4d 70` they work. They take the HF path (RXS only, the HF/V-UHF relay on HF). LPF 6 is byte 1 `08` (set) / `04` (reset) of the 24-bit frame. Records 19–24 were entered in turn, so the preamp bits of byte 0 are each record's stored ones. DAC 2 channel 4 changed with the frequency inside records 23–24.
+- **Transmit from 25 MHz up** [VM, UNLK (ARM P0_4) held high so that stock keeps transmitting]: the HF changes (byte 0 → 0, byte 1 bit 0 set, byte 2 bit 6 → bit 7), plus byte 4 bit 6 → bit 7: 28.5 MHz `00 39 8c a1 91`, 50.1 MHz `00 f1 a2 91 81`, 70.2 MHz `00 f1 a1 91 81`. The relays get the HF pulses (`40 02 00` on, `40 01 00` off). DAC 1 channel 1 is `76` on 50.1 MHz and `61` on 70.2 MHz. The 02 word has no HF bit from 25 MHz up: USB `020001A0` on 28.5 and 50.1 MHz, `020001A4` on 7.1 MHz.
 - Byte 1 of the 40-bit frame is byte 17 of the band record, with bit 0 set when the preamp is off (`0e`→`0f`, `46`→`47`, `1c`→`1d`; record 9 had P.AMP1, so `1c`). Byte 2 is byte 16 of the record (`54` below 1.6 MHz, else `4c`), byte 4 is byte 11 (`32`, `51`, `4a`, `7a`).
 - P3 is the port-3 data register (`0xFCFE300C`): `2402` on HF, `6402` on VHF, `a402` on UHF. Bit 13 RXS, 14 VRXS, 15 URXS.
 - On V/UHF DAC 2 channels 2 and 3 move with the frequency: tracking filters. As in WFM, the values are per radio (calibration), so these blank-EEPROM ones are only a starting point.

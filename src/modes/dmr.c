@@ -36,6 +36,7 @@
 #include "dv_call.h"
 #include "txmod.h"
 #include "ambe.h"
+#include "settings.h"
 
 #define RATE LINK_RATE
 #define CALL_TIMEOUT (400 * (RATE / 1000))     /* samples */
@@ -233,7 +234,8 @@ static void dmr_rx_samples(const int16_t *x, int n)
 
 /* ---- transmitting ---- */
 
-#define TX_SRC 1                /* our DMR ID (no setting for it yet) */
+static uint32_t tx_src;          /* our ID (SET > My Station), at each start */
+#define TX_SRC  tx_src
 #define TX_DST 91               /* the talk group */
 #define TX_CC  1
 #define VOICE_HEADERS 3
@@ -329,6 +331,10 @@ static float next_symbol(void)
 
 static void dmr_tx_start(void)
 {
+    struct settings s;
+
+    settings_get(&s);
+    tx_src = s.dmr_id;
     int16_t zero[AMBE_N];
 
     txmod_rrc(&mod, RATE, 4800, 0.2f, 648.0f);

@@ -76,6 +76,7 @@
 #define HSK0        (1u << 6)
 #define HSK1        (1u << 7)
 #define DSP_PD      (1u << 14)      /* P7: the C5517 (DV DSP) GP16/INT0 */
+#define DRESDD      (1u << 8)       /* P4: the C5517's reset, low = in reset */
 #define RESL        (1u << 6)       /* P10 */
 #define RTD         (1u << 5)       /* P0 */
 
@@ -134,6 +135,13 @@ void dsp_pins(void)
 {
     STBCR10 &= ~MSTP_RSPI3;
     (void)STBCR10;
+    /* The C5517 (DV DSP) held in reset: we do not use it (the vocoders
+     * run on the ARM). Left an input, P4_8 reads low but does not hold
+     * it: the C5517 then tries to boot as SPI master from RBT_*_DV, which
+     * only stock's FPGA connects, and until it has booted it holds BCLK
+     * low, so none of the SHARC's SPORTs gets a frame [HW, 2026-12-15:
+     * docs/fpga/PLAN.md, step 12]. */
+    out_pin(4, DRESDD, 0);
     out_pin(10, RESL, 1);
     out_pin(2, NCONFIG, 1);
     in_pin(2, NSTATUS);
@@ -147,7 +155,8 @@ void dsp_pins(void)
 }
 
 /* RSPI3 as 0x20119304 sets it up for the FPGA's and the SHARC's commands:
- * bytes, 8.3 MHz, mode 0, DSPCS its select */
+ * bytes, mode 0, DSPCS its select. The clock: P1 66.67 MHz / (2 x (SPBR 1
+ * + 1) x 2^BRDV 3, SPCMD0 bits 3..2) = 2.08 MHz */
 static void rspi3_command(void)
 {
     pins_function(3, 0x000F, 8);

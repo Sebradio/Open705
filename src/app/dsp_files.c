@@ -12,12 +12,15 @@
 
 #define FPGA_FILE  "FPGA.BIN"
 #define PROG_FILE  "DSPPROG.BIN"
+#define OURS_FILE  "FPGATEST.BIN"       /* our FPGA design: started with if there */
 #define FPGA_ROOM  (512 * 1024)         /* the flash keeps 0x80000 for it */
 #define PROG_ROOM  (256 * 1024)         /* and 0x40000 for the program */
 
 static uint8_t fpga_data[FPGA_ROOM] __attribute__((aligned(4)));
 static uint8_t prog_data[PROG_ROOM] __attribute__((aligned(4)));
+static uint8_t ours_data[FPGA_ROOM] __attribute__((aligned(4)));
 static struct dsp_image fpga = { fpga_data, 0 }, prog = { prog_data, 0 };
+static struct dsp_image ours = { ours_data, 0 };
 static volatile int done;               /* dsp_files_load() has run */
 
 /* \IC-705\@name into @img's buffer (@room bytes); its size, 0 if none */
@@ -50,6 +53,7 @@ void dsp_files_load(void)
     if (ic705_dir || !card_open()) {
         load(FPGA_FILE, &fpga, FPGA_ROOM);
         load(PROG_FILE, &prog, PROG_ROOM);
+        load(OURS_FILE, &ours, FPGA_ROOM);
     }
     __asm__ volatile("" ::: "memory");  /* the files in place before the flag */
     done = 1;
@@ -61,4 +65,17 @@ void dsp_files_wait(uint32_t ms, const struct dsp_image **f, const struct dsp_im
         vTaskDelay(pdMS_TO_TICKS(10));
     *f = done && fpga.size ? &fpga : 0;
     *p = done && prog.size ? &prog : 0;
+}
+
+const struct dsp_image *dsp_files_ours(void)
+{
+    return done && ours.size ? &ours : 0;
+}
+
+const struct dsp_image *dsp_files_fpga(const char *name)
+{
+    if (!ic705_dir && card_open())
+        return 0;
+    load(name, &fpga, FPGA_ROOM);
+    return fpga.size ? &fpga : 0;
 }

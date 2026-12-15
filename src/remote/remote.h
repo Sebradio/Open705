@@ -116,6 +116,7 @@ int cmd_md(int argc, char **argv);
 int cmd_mw(int argc, char **argv);
 int cmd_go(int argc, char **argv);
 int cmd_dsp(int argc, char **argv);
+int cmd_fpga(int argc, char **argv);
 int cmd_fm(int argc, char **argv);
 int cmd_tx(int argc, char **argv);
 int cmd_bt(int argc, char **argv);

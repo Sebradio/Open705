@@ -40,6 +40,7 @@
 
 #include "scope.h"
 #include "fmath.h"
+#include "rx.h"
 
 #define N      1024             /* samples per block, FFT points */
 #define LOGN   10
@@ -77,6 +78,25 @@ static int span_khz = 50;       /* across, from the 30 word */
 static int fdec = 30;           /* the 31 word: decimation */
 static int gain = 68;           /*   and the FPGA's gain step G */
 volatile int scope_sweeps;      /* sweeps made (for the test) */
+
+/* Our FPGA's scope (rx_ours; fpga/rtl/scope_set.sv, fpga/model/scope.py),
+   any span: the ARM's words
+     18 ss RRRR   the decimation R: the samples come at 64512 / R kHz, the
+                  CIC's gain R^4 / 2^ss
+     19 nnnnnn    the span across, in 100 Hz
+   The 30 word still carries the tag. A screen bin is then
+     2 (10 log10 P - 20 log10 (R^4 / 2^ss) + 6.02 log2 (1536 / span kHz)
+        + SC_OURS) + SC_OFFSET
+   The span term is stock's G (0.602 x 10 log2 f, f = 1536 / span): stock
+   draws a carrier 20 dB higher each time the span is ten times narrower
+   [HW, 2026-12-14, a HackRF carrier: 130 at 1000 kHz, 170 at 100], and
+   so do we. SC_OURS puts ours on stock's there: our carrier came at 112
+   at both spans with only the CIC's gain taken out and 45.1 dB. */
+#define SC_OURS 50.4f
+static int ours_r = 51;         /* R */
+static int ours_span = 10000;   /* the span, 100 Hz */
+static float ours_gain = 34.3f; /* the CIC's gain, dB (18) */
+static float ours_db = 10.8f;   /* in place of 0.602 G (bin_scale) */
 
 void scope_start(void)
 {
@@ -119,6 +139,13 @@ void scope_command(int w)
   } else if (top == 0x31) {
     fdec = w & 0x1FF;
     gain = (w >> 9) & 0x7F;
+  } else if (top == 0x18) {
+    int r = w & 0xFFFF, ss = (w >> 16) & 0x3F;
+
+    ours_r = r > 0 ? r : 1;
+    ours_gain = 6.0206f * (4.0f * log2f_((float)ours_r) - (float)ss);
+  } else if (top == 0x19) {
+    ours_span = w & 0xFFFFFF;
   }
 }
 
@@ -126,11 +153,15 @@ void scope_command(int w)
    / f. Once a sweep: divisions are slow on the SHARC (no divider). */
 static void bin_scale(void)
 {
-  float fs = 1536.0f / (float)(fdec > 0 ? fdec : 1);    /* kHz */
+  float fs = rx_ours ? 64512.0f / (float)ours_r                 /* kHz */
+                     : 1536.0f / (float)(fdec > 0 ? fdec : 1);
+  float span = rx_ours ? (float)ours_span * 0.1f : (float)span_khz;   /* kHz */
   float k = (float)N / fs;                              /* FFT bins a kHz */
 
-  per = (float)span_khz * k * (1.0f / BINS);
-  lo = N / 2 - (float)span_khz * k * 0.5f;
+  per = span * k * (1.0f / BINS);
+  lo = N / 2 - span * k * 0.5f;
+  if (rx_ours)
+    ours_db = SC_OURS - ours_gain + 6.0206f * log2f_(1536.0f / span);
 }
 
 /* One screen bin b: the largest power in the FFT bins under it, in dB,
@@ -151,7 +182,7 @@ static void screen_bin(int b)
       if (pk > p)
         p = pk;
     }
-  v = 2.0f * (3.0103f * log2f_(p) + 0.602f * (float)gain) + SC_OFFSET;
+  v = 2.0f * (3.0103f * log2f_(p) + (rx_ours ? ours_db : 0.602f * (float)gain)) + SC_OFFSET;
   bins[b] = v < 0 ? 0 : v > 511 ? 511 : (int)v;
 }
 

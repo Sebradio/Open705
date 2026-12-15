@@ -22,6 +22,7 @@ struct bt_state {
     int link_auto;              /* open the audio link when audio is wanted (console "bt link") */
     volatile int ptt;           /* the headset's PTT button held (1E frames) */
     int volume;                 /* the headset's volume level (21 frames), not used yet */
+    int log_frames;             /* log every frame in and out ("BT >", "BT <"): console "bt log" */
 };
 
 extern struct bt_state bt;
