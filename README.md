@@ -2,102 +2,101 @@
 
 [English](README.en.md) · **[安装手册](docs/install.zh.md)** · [支持这个项目](#支持这个项目)
 
-Icom IC-705 的开源固件：ARM 主程序、自己的 SHARC DSP 程序、自己的 FPGA 设计，以及模拟和数字语音模式。
-它从 SD 卡启动；电台的原厂固件原封不动，不插卡时照常启动。
+Open705 是 Icom IC-705 的开源替代固件，覆盖电台的全部可编程部分：ARM 主程序、SHARC DSP 程序和 FPGA 设计。
+它从 SD 卡启动，不改动电台内的原厂固件；拔掉 SD 卡或开机时按住 POWER，电台照常进入原厂固件。
 
-这是独立项目，与 Icom 无关，不由 Icom 制作、支持或认可。在你的电台上使用，风险自负。
+> 本项目与 Icom 无关，不由 Icom 制作、支持或认可。使用风险自负。
 
 <p align="center">
-  <img src="docs/images/screen-wfm.png" width="320" alt="FM 广播和频谱">
+  <img src="docs/images/screen-wfm.png" width="320" alt="WFM 广播：RDS、S 表和频谱">
   <img src="docs/images/screen-mode.png" width="320" alt="模式选择">
   <img src="docs/images/screen-menu.png" width="320" alt="菜单">
 </p>
 
-## 原厂没有的功能
+## 原厂固件没有的功能
 
-- **WFM 的 RDS**：顶行显示电台名和滚动文字（歌名等）
-- **0–32 MHz 宽频谱**：一屏看完整个 HF，宽度在 SPAN 弹窗里任意设（原厂最多 ±500 kHz）
-- **200–400 MHz 接收**（只收不发）
-- **更多数字语音模式**：DMR、YSF、P25、NXDN（4800/9600）和 M17 收发（原厂只有 D-STAR）
-- **电台自己的网页**：在浏览器里看屏幕、听接收音频、点触摸屏、按键、转旋钮、用控制台，
-  不用装软件；另有 TCP 端口 7050 的命令行
-- **SET > Battery 页**：充电状态、电池电压、充放电电流、外接电源的电压、电流和类型
-- **REF Adjust 对着 WWV 或 CHU 自动校准**参考振荡器
-- **USB 命令行**：不拔卡就能更新程序、截屏、看日志、模拟按键和触摸
-- **全部开源**：ARM 程序、SHARC DSP 程序和 FPGA 设计都能自己改、自己编译
+| 功能 | 说明 |
+|---|---|
+| WFM 的 RDS | 显示电台名（PS）和电台文字（RT），可在 SET > Function 中关闭 ¹ |
+| 0–32 MHz 频谱 | 一屏显示整个 HF，宽度可任意设定；原厂最大 ±500 kHz ¹ |
+| 200–400 MHz 接收 | 原厂不开放的频段，仅接收 |
+| 多种数字语音 | DMR、YSF、P25、NXDN（4800/9600）、M17 收发；原厂仅 D-STAR |
+| 内置网页 | 浏览器中显示屏幕、播放接收音频，可触摸、按键、调旋钮，无需安装软件 |
+| 电源信息页 | SET > Battery：充电状态、电池电压、充放电电流、外接电源参数 |
+| 参考频率自动校准 | 以 WWV 或 CHU 为基准，自动校准参考振荡器 |
+| 命令行控制 | 经 USB 或 Wi-Fi（TCP 7050）：更新程序、截屏、查看日志、模拟操作 |
+| 完全开源 | ARM、SHARC、FPGA 三部分均可修改和自行编译 |
 
-以上 RDS 和宽频谱需要我们自己的 FPGA（卡上放 `FPGATEST.BIN`，见下面）。
+¹ 需要使用 Open705 的 FPGA 设计（见下文）。
 
-## 功能
+## 功能一览
 
-- 接收：SSB、CW、RTTY、AM、FM、WFM 广播，带滤波器、AGC、NB、NR、陷波、
-  前置放大/衰减和频谱显示；200–400 MHz 也能收（原厂不开放这一段），只收不发
-- WFM 的 RDS：在顶行显示电台名和滚动文字（歌名等），SET > Function > RDS 可关；
-  需要我们自己的 FPGA（原厂 FPGA 不给 RDS 所在的 57 kHz）
-- 原厂样式的表头：一根梳状条，上面 S 刻度，下面一行点一下切换 Po、SWR、ALC、COMP、VD、ID；
-  放大频谱时有原厂那样的小表头（S/Po 等）
-- 数字语音收发：D-STAR、DMR、YSF、P25、NXDN（4800/9600）和 M17，声码器在 ARM 上运行
-- 发射：FM、SSB、AM 和各数字模式，HF 到 50 MHz 和 144/430 MHz
-  （测试期间接假负载、小功率；SSB/AM 见“尚未实现”）
-- **我们自己的 FPGA**（`fpga/`，测试中）：HF 接收、WFM（给 SHARC 192 kHz 的复合信号，RDS 就从这里来）、
-  频谱、发射（HF、50 MHz 和 V/UHF，功率和原厂相当）都已在电台上跑通。频谱最宽能看
-  0–32 MHz 整个 HF（原厂最多 ±500 kHz），SPAN 弹窗里可以任意设宽度。
-  卡上放 `FPGATEST.BIN` 就用我们的 FPGA 启动；起不来时自动换回原厂的 `FPGA.BIN`，电台总能开机
-- 蓝牙耳机音频和 PTT
-- Wi-Fi：电台自己的网页（端口 80），在浏览器里看屏幕、听接收音频、点触摸屏、按键、转旋钮、
-  用控制台；也可以通过 TCP 端口 7050 用命令行。网络设置在卡上的 `WIFI.TXT` 里，
-  或者在 SET > WLAN Set 里改（见 `docs/card.md`）
-- GPS：接收机、GPS 页面（卫星图、网格、位置），状态栏的时钟用 GPS 时间，
-  加上 SET > Time Set 里设的时区
-- 开机时也能充电（和原厂一样），RX/TX 和 CHARGE 指示灯；SET > Battery 页显示充电状态、
-  电池电压、充电和放电电流、外接电源的电压、电流和类型
-- 参考振荡器校准（SET > Function > REF Adjust，用 WWV 或 CHU）；从 EEPROM 读取接收校准
-- 触摸界面（LVGL）、主旋钮、按键和各旋钮
+**接收**
+- SSB、CW、RTTY、AM、FM、WFM；滤波器、AGC、NB、NR、陷波、前置放大和衰减
+- 从 EEPROM 读取本机的接收校准（V/UHF 跟踪滤波器、各波段 S 表）
 
-## 启动过程
+**发射**
+- FM、SSB、AM 及全部数字模式；HF 至 50 MHz、144 MHz、430 MHz
+- 手咪和蓝牙耳机 PTT；RF POWER 调节功率
 
-1. `hook/` 在你自己的官方固件包（`705E140.dat`）里给 loader 打补丁，用电台自带的
-   固件升级功能安装。重新安装官方固件包即可去掉。
-2. 装好补丁后，短按 POWER 开机，如果 SD 卡上有 `\IC-705\BOOT.BIN`，就启动它
-   （`src/boot`）；按住 POWER 开机则启动原厂固件。见 `docs/card.md`。
-3. `BOOT.BIN` 启动 `\IC-705\APP.BIN`（`src/app`）；如果 USB 接着电脑，则停在
-   remote mode，由 `tools/ic705_update.py` 通过 USB 串口发送新程序。
-4. `APP.BIN` 加载 FPGA：卡上有 `FPGATEST.BIN`（我们的设计）就用它，否则或失败时用 `FPGA.BIN`
-   （原厂的）；再从 `DSPPROG.BIN` 加载 SHARC。
+**数字语音**
+- D-STAR、DMR、YSF、P25、NXDN、M17，声码器运行在 ARM 上
+- SET > My Station 设置呼号和各模式 ID
 
-## 尚未实现
+**显示与操作**
+- 原厂布局的主屏幕和触摸操作；主旋钮、按键和各旋钮
+- 原厂样式的条形表：上排 S 刻度，下排可切换 Po、SWR、ALC、COMP、VD、ID；放大频谱时显示紧凑表头
+- 频谱和瀑布图，CENTER / FIX、EXPD、SPAN 设置
 
-目前还缺的功能，菜单和按键里点到会显示 "not yet"：
+**连接**
+- Wi-Fi：内置网页和 TCP 命令行；网络在 SET > WLAN Set 或卡上 `WIFI.TXT` 中设置
+- 蓝牙耳机：音频和 PTT
+- GPS：卫星图、网格坐标、位置；状态栏时钟取自 GPS 时间
 
-- **蓝牙配对**：还不能在 Open705 里配对新设备。以前在原厂固件里配对过的耳机可以直接用：
-  开机后自动连接，音频和 PTT 都正常。
-- **Wi-Fi**：网页还不能发射（话筒、PTT），也不能长按按键；没有 CI-V over LAN，
-  原厂的 RS-BA1 和 Icom 的 app 都连不上。
-- **发射**：FM 和数字模式能用；HF、28、50 MHz 和 V/UHF 都在假负载上小功率测过（10% 约 1.0–1.2 W）。
-  SSB（USB/LSB）和 AM 的基本链路已经通了，
-  还缺：功率控制和 ALC（RF POWER 10% 以上出功率是否跟设置走没验证过）、
-  话筒增益校准、COMP（语音压缩）、TBW（发射带宽，现在固定 300–2700 Hz）、AM 过调制保护。
-  CW 和 RTTY 只会在按住 PTT 时发一个载波：没有电键和自动键，RTTY 没有 FSK。
-- **SET 菜单**：有 Function（只有 REF Adjust）、Time Set、WLAN Set 和我们加的 Battery，
-  其他各组还没有。
-- **菜单功能**：AUDIO、VOICE、METER、SWR、MEMORY、SCAN、MPAD、RECORD、DV MEMORY、CS、
-  DV A-RPLY、DV GW、PICTURE、DTMF、PRESET。
-- **按键**：SPEECH、CALL、MPAD、SCAN、TWIN PBT 按下、话筒的 V/M。
-- **CI-V 控制**、**给电脑用的 USB 音频**：都还没有。USB 目前只用来更新程序和命令行。
-- **WFM 立体声**：要我们的 FPGA 给的复合信号，SHARC 端还没做（RDS 已经有了）。
-- **粗体字**：界面文字用 Atkinson Hyperlegible，目前只有 Regular，粗体的地方暂时也是 Regular。
+**电源与校准**
+- 开机状态下充电，RX/TX 和 CHARGE 指示灯
+- SET > Function > REF Adjust：参考振荡器校准
 
-## 开发计划
+### Open705 的 FPGA（测试中）
 
-比"尚未实现"更大的工作：
+`fpga/` 中是我们自己的 FPGA 设计，已在电台上实现 HF 接收、WFM（向 SHARC 输出 192 kHz 复合信号）、
+宽频谱，以及 HF、50 MHz 和 V/UHF 发射，输出功率与原厂相当。将它以 `FPGATEST.BIN` 放到卡上即启用；
+若加载失败，系统自动改用原厂的 `FPGA.BIN`，保证电台始终能够启动。
 
-- **让我们的 FPGA 成为默认**（`docs/fpga/PLAN.md`，第 10–13 步）：现在要在卡上放
-  `FPGATEST.BIN` 才用它。还要做完：所有波段的接收检查、发射的谐波和杂散对照原厂、
-  然后 `FPGA.BIN` 就换成我们的，原厂的留作按键切换。之后可以做 WFM 立体声、
-  连续不断的宽频谱、第二接收机。
-- **自己的副 CPU 固件**（STM32L051，管锁相环、按键、背光）：原厂程序的规格和升级协议已经整理好
-  （`docs/ic705/SUBCPU.md`、`SUBCPU_UPDATE.md`），`src/sub/` 里是我们程序的框架，
-  不动 Icom 的 8 KB 引导程序，所以坏了也能重新刷。还没有装到电台上。
+## 启动流程
+
+1. `hook/` 为你自己的官方固件包（`705E140.dat`）中的引导程序打补丁，通过电台自带的固件升级功能安装；
+   重新安装官方固件包即可移除。
+2. 短按 POWER 开机时，若 SD 卡上有 `\IC-705\BOOT.BIN` 则启动它（`src/boot`）；按住 POWER 开机进入原厂固件。
+   详见 `docs/card.md`。
+3. `BOOT.BIN` 启动 `\IC-705\APP.BIN`（`src/app`）；若 USB 已连接电脑，则进入 remote mode，
+   由 `tools/ic705_update.py` 经 USB 串口更新程序。
+4. `APP.BIN` 加载 FPGA（优先 `FPGATEST.BIN`，否则 `FPGA.BIN`），再从 `DSPPROG.BIN` 加载 SHARC。
+
+## 当前限制
+
+未实现的菜单项和按键会显示 "not yet"。
+
+| 项目 | 现状 |
+|---|---|
+| 发射 | FM 和数字模式可用，各波段均已在假负载上以小功率验证。SSB 和 AM 链路已通，尚缺 ALC、话筒增益校准、COMP、TBW 设置（固定 300–2700 Hz）和 AM 过调制保护。CW、RTTY 仅在按住 PTT 时发出载波，暂无电键、自动键和 FSK |
+| 蓝牙 | 不能配对新设备；原厂固件中配对过的耳机可直接使用 |
+| Wi-Fi | 网页端暂不能发射；没有 CI-V over LAN，RS-BA1 和 Icom 应用无法连接 |
+| CI-V、USB 音频 | 尚未实现；USB 目前只用于更新程序和命令行 |
+| SET 菜单 | 已有 Function、Time Set、WLAN Set、My Station 和 Battery，其余分组尚未实现 |
+| 菜单功能 | AUDIO、VOICE、METER、SWR、MEMORY、SCAN、MPAD、RECORD、DV MEMORY、CS、DV A-RPLY、DV GW、PICTURE、DTMF、PRESET |
+| 按键 | SPEECH、CALL、MPAD、SCAN、TWIN PBT 按下、话筒 V/M |
+| WFM 立体声 | FPGA 已输出复合信号，SHARC 端解码尚未实现 |
+| 字体 | 界面字体 Atkinson Hyperlegible 目前只有 Regular 字重 |
+
+## 路线图
+
+- **以 Open705 的 FPGA 为默认**（`docs/fpga/PLAN.md` 第 10–13 步）：完成全波段接收测试，
+  发射谐波和杂散与原厂对比，然后以我们的设计替代 `FPGA.BIN`，原厂设计保留为按键切换。
+  后续可实现 WFM 立体声、连续宽频谱和第二接收机。
+- **副 CPU 固件**（STM32L051，负责锁相环、按键和背光）：原厂程序的规格和升级协议已整理在
+  `docs/ic705/SUBCPU.md` 和 `SUBCPU_UPDATE.md`，程序框架在 `src/sub/`。
+  它保留 Icom 的 8 KB 引导程序，出错时始终可以重新刷写；尚未在电台上使用。
 
 ## 编译
 
