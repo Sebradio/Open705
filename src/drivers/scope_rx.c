@@ -271,11 +271,77 @@ static void sweep_done(void)
 void (*scope_rx_sample)(int tag, int16_t s);
 void (*scope_fcal_sample)(int tag, int16_t s);
 void (*scope_audio_sample)(int16_t s);
+void (*scope_rds_sample)(int tag, int16_t s);
+
+struct scope_check scope_check;
+
+/* "fpga check" (scope_rx.h): one word of patterns.sv's SPORT4A */
+static void check_word(uint32_t w, int par)
+{
+    struct scope_check *c = &scope_check;
+
+    if (c->id_slot < 0) {
+        if (w != c->id)
+            return;                     /* not yet in step: wait for the ID */
+        c->id_slot = par;
+    }
+    if (par == c->id_slot) {
+        if (w == c->id)
+            c->ids++;
+        else
+            c->bad_id++;
+        return;
+    }
+    uint32_t v = w >> 8;
+    uint32_t want = (c->last + 1) & 0xFFFFFF;
+
+    if (c->have_last && (v != want || (w & 0xFF))) {
+        if (!c->bad_count) {
+            c->first_want = want << 8;
+            c->first_got = w;
+            c->first_at = c->frames;
+        }
+        c->bad_count++;
+    }
+    c->last = v;
+    c->have_last = 1;
+    c->frames++;
+}
+
+struct scope_snap scope_snap;
+
+/* "fpga snap" (scope_rx.h): one word of adc_snap.sv's bursts */
+static void snap_word(uint32_t w)
+{
+    struct scope_snap *s = &scope_snap;
+    unsigned tag = w >> 24;
+
+    if (tag == 0x5A) {                  /* a burst starts: from here */
+        s->n = 0;
+        s->state = 2;
+    } else if (s->state != 2 || tag != 0x5B) {
+        if (s->state == 2)              /* broken off: wait for the next */
+            s->state = 1;
+        return;
+    }
+    s->s[s->n++] = (uint16_t)(w >> 8);
+    if (s->n == SCOPE_SNAP)
+        s->state = 3;
+}
 
 /* every word as it came, @par its slot */
 static void word(uint32_t w, int par)
 {
     unsigned top = w >> 30;
+
+    if (scope_check.on) {               /* "fpga check": nothing else then */
+        check_word(w, par);
+        return;
+    }
+    if (scope_snap.state == 1 || scope_snap.state == 2) {   /* "fpga snap" */
+        snap_word(w);
+        return;
+    }
 
     if ((w >> 24) == SCOPE_TAG_RX || (w >> 24) == SCOPE_TAG_MIC) {
         if (scope_rx_sample)            /* a digital mode's sample (scope_rx.h) */
@@ -285,6 +351,11 @@ static void word(uint32_t w, int par)
     if ((w >> 24) == SCOPE_TAG_AUDIO) {
         if (scope_audio_sample)         /* the receive audio, for the web page */
             scope_audio_sample((int16_t)(w >> 8));
+        return;
+    }
+    if ((w >> 24) == SCOPE_TAG_RDS_I || (w >> 24) == SCOPE_TAG_RDS_Q) {
+        if (scope_rds_sample)           /* WFM's RDS (modes/rds.c) */
+            scope_rds_sample((int)(w >> 24), (int16_t)(w >> 8));
         return;
     }
     if ((w >> 24) == SCOPE_TAG_FCAL_I || (w >> 24) == SCOPE_TAG_FCAL_Q) {

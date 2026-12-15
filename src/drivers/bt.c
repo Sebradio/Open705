@@ -174,7 +174,8 @@ void bt_send(uint8_t cmd, const uint8_t *data, int n)
     }
     put_byte(0xFD);
     hex[k] = 0;
-    LOGI("BT > %02x%s", cmd, hex);
+    if (bt.log_frames)
+        LOGI("BT > %02x%s", cmd, hex);
 }
 
 /* ------------------------------------------------------------ frames in */
@@ -216,6 +217,8 @@ static void log_frame(int n)
     char hex[3 * 40 + 1];
     int k = 0;
 
+    if (!bt.log_frames)                     /* off by default: one every second */
+        return;
     for (int i = 2; i < n && k < (int)sizeof hex - 4; i++)
         k += format(hex + k, (int)sizeof hex - k, " %02x", frame[i]);
     hex[k] = 0;

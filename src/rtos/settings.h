@@ -49,6 +49,16 @@ struct settings {
     uint8_t scope_expd;                 /* the scope enlarged (EXPD); 0: normal */
     uint8_t scope_view;                 /* ui_scope_show: 0 both, 1 spectrum, 2 waterfall */
     uint8_t charge_off;                 /* 1: no charging while on (charger.c); 0 as stock's default */
+    /* byte 131 was padding: files saved then hold whatever it had */
+    uint8_t old_padding4[1];
+    /* SET > My Station (app/menu_ui.c): who we are on the air; empty or 0
+     * is not set, and the modes that need it do not transmit */
+    char my_call[9];                    /* D-STAR, M17, YSF: up to 8 characters, NUL-ended */
+    char my_note[5];                    /* D-STAR's MY2 (the call sign's note): up to 4 */
+    uint32_t dmr_id;                    /* 1 .. 16776415 */
+    uint32_t p25_id;                    /* the P25 unit ID, 1 .. 16777215 */
+    uint16_t nxdn_id;                   /* 1 .. 65519 */
+    uint8_t rds_off;                    /* 1: no RDS line in WFM (SET > Function); files before it: 0, on */
 };
 
 /* the remote task, once the card is open: the newer good file, or the

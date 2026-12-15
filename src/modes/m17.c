@@ -34,6 +34,7 @@
 #include "c2enc.h"
 #include "txmod.h"
 #include "call_rx.h"
+#include "settings.h"
 
 void (*dv_voice)(int codec, const uint8_t *b, int n);
 
@@ -51,7 +52,6 @@ void (*dv_voice)(int codec, const uint8_t *b, int n);
 #define ALIVE_EVERY (500 * RATE / 1000)        /* CI_ALIVE again (call_rx.c ends a call after 1.5 s) */
 #define VOICE_METRIC 64         /* a stream frame with more coded bits wrong: silence (m17_radio.c:
                                    noise has some 130, a frame has no CRC) */
-#define TX_SRC "VA3BPF"
 #define TX_CAN 0
 /* the transmit audio (about +-1 at full FM deviation, int16 Q15 here) to
  * the encoder's int16 scale: as the SHARC's tx_m17.c */
@@ -295,7 +295,12 @@ static float next_symbol(void)
 static void m17_tx_start(void)
 {
     txmod_rrc(&mod, M17_RATE, 4800, 0.5f, 800.0f);
-    m17_lsf_make(lsf, 0, TX_SRC, TX_CAN);
+    {
+        struct settings s;              /* who we are: SET > My Station */
+
+        settings_get(&s);
+        m17_lsf_make(lsf, 0, s.my_call, TX_CAN);
+    }
     m17_tx_preamble(cur);
     pos = 0;
     kind = 0;

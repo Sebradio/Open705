@@ -54,6 +54,7 @@ static int tcb_tx[4];
 static int tx_n;                /* words in the frame being sent, 0: none */
 static int tx_lead;             /* bytes the DMA fetched before any clock */
 static int tx_done;             /* the frame count when it looked read, -1 */
+static int tx_done_c;           /* and the core's cycle count then */
 
 static int rd;                  /* the next byte in buf_c */
 static int word, got;           /* the word being put together, its bytes */
@@ -156,9 +157,13 @@ int arm_word(int now, int *w)
        1 us) before SPIB is switched back. */
     if (NTX - REG(CSPIB) < 4 * tx_n + tx_lead || !(REG(SPISTATB) & 1))
       return 0;
-    if (tx_done < 0)
+    if (tx_done < 0) {
       tx_done = now;
-    if (now - tx_done < 1)
+      tx_done_c = cycles();
+    }
+    /* an audio frame later; or 20000 cycles (50 us at 393 MHz) when no
+       frames come, so that debugging words are answered even then */
+    if (now - tx_done < 1 && cycles() - tx_done_c < 20000)
       return 0;
     receive();
     tx_n = 0;

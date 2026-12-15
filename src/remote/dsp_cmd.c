@@ -13,6 +13,7 @@
 #include "bt.h"
 #include "gps.h"
 #include "dsp.h"
+#include "fpga_test.h"
 #include "lib.h"
 #include "pins.h"
 #include "radio.h"
@@ -29,6 +30,7 @@ void watchdog_feed(void) __attribute__((weak));
 /* app/dsp_files.c, in the app only (for "dsp img") */
 void dsp_files_wait(uint32_t ms, const struct dsp_image **fpga, const struct dsp_image **prog)
     __attribute__((weak));
+const struct dsp_image *dsp_files_fpga(const char *name) __attribute__((weak));
 
 static void show_pins(void)
 {
@@ -255,6 +257,237 @@ int cmd_dsp(int argc, char **argv)
         if (fpga() == DSP_OK && boot() == DSP_OK)
             versions();
         show_pins();
+    } else {
+        return CMD_USAGE;
+    }
+    return CMD_OK;
+}
+
+/* "fpga try [NAME]|read [MS]|frm [MS]|sharc|check [S]|snap|stock": our own FPGA design on trial
+ * (docs/fpga/PLAN.md, drivers/fpga_test.c).
+ *   try     the receiver stops, the SHARC is held in reset, and
+ *           \IC-705\NAME (FPGATEST.BIN) is configured
+ *   read    two read-outs of fpga/rtl/listen.sv, MS ms apart (1000): each
+ *           channel's edges, its rate and its level
+ *   frm     FRM's rate over MS ms (100, at most 200: interrupts are off),
+ *           for fpga/rtl/clocks.sv
+ *   sharc   the SHARC booted through the FPGA on trial (fpga/rtl/boot.sv
+ *           and later) with the card's program, DSPPROG.BIN, its versions,
+ *           then the receiver runs again on what our FPGA sends
+ *   check   patterns.sv's SPORT4A as the SHARC passes it on: every frame
+ *           for S seconds (2, at most 4), the count one up, the ID right
+ *   snap    adc_snap.sv's next burst: 4096 raw ADC samples in hex
+ *           (tools/fpga_snap.py draws their spectrum)
+ *   stock   stock's FPGA from the image flash, the SHARC, the receiver */
+static const char *const listen_ch[] = {        /* fpga/rtl/listen.sv's order */
+    "J1", "J2", "N1", "P1", "P2",
+    "R3", "T3", "R5", "T5", "R6", "T6", "R7", "T7", "T8",
+    "R11", "T11", "R12", "T12", "R13", "T13", "T14", "T15", "T9",
+    "N15", "N16", "P16", "R16",
+    "FP_CLK", "FP_STB", "FP_TXD",
+};
+#define LISTEN_ID   0x4C530002u
+#define LISTEN_N    (int)(sizeof listen_ch / sizeof listen_ch[0])
+
+static int fpga_trial;                  /* our FPGA configured, from "try" to "stock" */
+#define PATTERNS_ID 0x4C530500u         /* fpga/rtl/patterns.sv's SPORT4A slot 1 */
+
+static uint32_t gray_to_bin(uint32_t g)
+{
+    for (uint32_t s = g >> 1; s; s >>= 1)
+        g ^= s;
+    return g;
+}
+
+static void fpga_read(uint32_t ms)
+{
+    static uint32_t a[LISTEN_N + 3], b[LISTEN_N + 3];
+    uint32_t ta, tb, dt;
+
+    fpga_test_read(a, LISTEN_N + 3, &ta);
+    delay_ms(ms);
+    fpga_test_read(b, LISTEN_N + 3, &tb);
+    if (a[0] != LISTEN_ID || b[0] != LISTEN_ID || b[1] != LISTEN_N) {
+        say("not listen.sv: words %08lx %08lx, %08lx %08lx (want %08lx %08x)\n",
+            (unsigned long)a[0], (unsigned long)a[1], (unsigned long)b[0], (unsigned long)b[1],
+            (unsigned long)LISTEN_ID, LISTEN_N);
+        return;
+    }
+    dt = tb - ta;
+    say("listen.sv, %d channels, read %lu.%03lu ms apart\n", LISTEN_N,
+        (unsigned long)(dt / TICKS_PER_MS), (unsigned long)(dt % TICKS_PER_MS * 1000 / TICKS_PER_MS));
+    say("ch ball         edges           Hz  level\n");
+    for (int i = 0; i < LISTEN_N; i++) {
+        /* the FPGA counts the channel halved: twice the count */
+        uint32_t e = 2 * (gray_to_bin(b[i + 2]) - gray_to_bin(a[i + 2]));
+        uint64_t hz = (uint64_t)e * TICKS_PER_SEC / (dt ? dt : 1);
+
+        /* say() has no "%-6s": the name padded by hand */
+        say("%2d %s%s %12lu %12lu  %d\n", i, listen_ch[i], "      " + strlen(listen_ch[i]),
+            (unsigned long)e, (unsigned long)hz, (int)(b[LISTEN_N + 2] >> i & 1));
+    }
+}
+
+int cmd_fpga(int argc, char **argv)
+{
+    const char *c = argv[0];
+    int ok = 1;
+
+    if (same_text(c, "try")) {
+        const char *name = argc > 1 ? argv[1] : "FPGATEST.BIN";
+        const struct dsp_image *img;
+        uint32_t n;
+        int e;
+
+        if (!dsp_files_fpga) {
+            say("only in APP.BIN\n");
+            return CMD_OK;
+        }
+        if (!(img = dsp_files_fpga(name))) {
+            say("%s: not on the card, or over 512 KiB\n", name);
+            return CMD_OK;
+        }
+        radio_hold = 1;                 /* the dsp task lets go of the link */
+        for (int i = 0; i < 100 && !radio_held; i++)
+            delay_ms(10);
+        if (!radio_held)
+            say("(the receiver was not running)\n");
+        e = fpga_test_config(img, &n);
+        fpga_trial = 1;                 /* until "fpga stock", whatever came of it */
+        say("%s, %lu bytes: %s; CONF_DONE %d\n", name, (unsigned long)img->size, dsp_error(e),
+            !!(PPR(2) & (1u << 7)));
+        if (e != DSP_OK)
+            say("our FPGA is not configured: \"fpga stock\" brings stock's back\n");
+    } else if (same_text(c, "read")) {
+        uint32_t ms = argc > 1 ? parse_number(argv[1], 10, &ok) : 1000;
+
+        if (!ok || ms < 10 || ms > 4000)
+            return CMD_USAGE;
+        if (!radio_hold) {
+            say("no FPGA on trial: \"fpga try\" first\n");
+            return CMD_OK;
+        }
+        fpga_read(ms);
+    } else if (same_text(c, "frm")) {
+        uint32_t ms = argc > 1 ? parse_number(argv[1], 10, &ok) : 100;
+        uint32_t n, dt;
+        uint64_t mhz;
+
+        if (!ok || ms < 10 || ms > 200)     /* interrupts off meanwhile */
+            return CMD_USAGE;
+        if (!radio_hold) {
+            say("no FPGA on trial: \"fpga try\" first\n");
+            return CMD_OK;
+        }
+        fpga_test_frm(ms, &n, &dt);
+        mhz = dt ? (uint64_t)n * TICKS_PER_SEC * 1000 / dt : 0;
+        say("FRM: %lu rising edges in %lu ticks: %lu.%03lu Hz\n", (unsigned long)n,
+            (unsigned long)dt, (unsigned long)(mhz / 1000), (unsigned long)(mhz % 1000));
+    } else if (same_text(c, "sharc")) {
+        const struct dsp_image *f = 0, *p = 0;
+        int e;
+
+        if (!fpga_trial || !radio_hold) {
+            say("no FPGA on trial, or the receiver runs already: \"fpga try\" first\n");
+            return CMD_OK;
+        }
+        if (dsp_files_wait)
+            dsp_files_wait(0, &f, &p);  /* DSPPROG.BIN, ours */
+        dsp_pins();                     /* P3 back to RSPI3, the SHARC in reset */
+        e = dsp_reload(p);
+        say("the SHARC%s through our FPGA: %s; versions", p ? " (DSPPROG.BIN)" : "", dsp_error(e));
+        for (int k = 0; k < 6; k++)
+            say(" %08lx", (unsigned long)dsp_status.ver[k]);
+        say("\n");
+        if (e == DSP_OK) {              /* the receiver again, on what our FPGA sends */
+            /* our FPGA's formats from here on: the SHARC is told (1A), the
+             * scope may go wider (rx_scope.sv; the older designs on trial
+             * have no scope and send WFM at 48 kHz: not for those) */
+            radio_fpga_ours = 1;
+            if (radio.hz)
+                radio_restart(radio.hz, radio.mode);
+            radio_sub_resend();         /* hf_rx.sv tunes from FP_* (fp_freq.sv) */
+            radio_hold = 0;
+            say("the receiver runs: \"fpga stock\" to go back\n");
+        }
+    } else if (same_text(c, "check")) {
+        /* patterns.sv's SPORT4A, through the SHARC to SSIF5, every word
+         * for S seconds (scope_rx.c check_word()) */
+        uint32_t s = argc > 1 ? parse_number(argv[1], 10, &ok) : 2;
+        uint32_t r0 = scope_stats.restarts;
+        struct scope_check *k = &scope_check;
+
+        if (!ok || s < 1 || s > 4)
+            return CMD_USAGE;
+        if (!fpga_trial || radio_hold || !scope_stats.on) {
+            say("no receiver on our FPGA: \"fpga try\", then \"fpga sharc\"\n");
+            return CMD_OK;
+        }
+        scope_use_ssif(5);
+        memset(k, 0, sizeof *k);
+        k->id = PATTERNS_ID;
+        k->id_slot = -1;
+        k->on = 1;
+        for (uint32_t t = 0; t < s * 100; t++) {
+            delay_ms(10);
+            if (watchdog_feed)
+                watchdog_feed();
+        }
+        k->on = 0;
+        scope_use_ssif(3);
+        say("%lu frames checked in %lu s (%lu a second), ID words %lu\n",
+            (unsigned long)k->frames, (unsigned long)s, (unsigned long)(k->frames / s),
+            (unsigned long)k->ids);
+        say("count not one up: %lu; ID slot not %08lx: %lu; DMA restarts: %lu\n",
+            (unsigned long)k->bad_count, (unsigned long)PATTERNS_ID, (unsigned long)k->bad_id,
+            (unsigned long)(scope_stats.restarts - r0));
+        if (k->bad_count)
+            say("first: after %lu good frames, want %08lx, got %08lx\n",
+                (unsigned long)k->first_at, (unsigned long)k->first_want,
+                (unsigned long)k->first_got);
+    } else if (same_text(c, "snap")) {
+        /* adc_snap.sv's next burst of 4096 raw ADC samples, through the
+         * SHARC to SSIF5 (scope_rx.c snap_word()), 16 a line in hex, for
+         * tools/fpga_snap.py */
+        struct scope_snap *s = &scope_snap;
+
+        if (!fpga_trial || radio_hold || !scope_stats.on) {
+            say("no receiver on our FPGA: \"fpga try\", then \"fpga sharc\"\n");
+            return CMD_OK;
+        }
+        scope_use_ssif(5);
+        s->state = 1;
+        for (int t = 0; t < 300 && s->state != 3; t++) {     /* a burst: 43 ms */
+            delay_ms(10);
+            if (watchdog_feed)
+                watchdog_feed();
+        }
+        scope_use_ssif(3);
+        if (s->state != 3) {
+            say("no whole burst in 3 s (%d samples)\n", s->n);
+            s->state = 0;
+            return CMD_OK;
+        }
+        s->state = 0;
+        say("snap %d\n", SCOPE_SNAP);
+        for (int i = 0; i < SCOPE_SNAP; i++)
+            say("%04x%s", s->s[i], i % 16 == 15 ? "\n" : " ");
+    } else if (same_text(c, "stock")) {
+        const struct dsp_image *f = 0, *p = 0;
+        int e;
+
+        if (dsp_files_wait)
+            dsp_files_wait(0, &f, &p);  /* the SHARC program the radio started with */
+        radio_fpga_ours = 0;
+        if (radio.scope_khz > 1000)     /* stock's scope goes to 1000 kHz */
+            radio.scope_khz = 1000;
+        e = fpga_test_stock(p);
+        say("stock's FPGA, the SHARC%s: %s\n", p ? " (DSPPROG.BIN)" : "", dsp_error(e));
+        if (e == DSP_OK && radio.hz)
+            radio_restart(radio.hz, radio.mode);
+        radio_sub_resend();             /* stock's FPGA too tunes from FP_* */
+        radio_hold = 0;
+        fpga_trial = 0;
     } else {
         return CMD_USAGE;
     }
@@ -610,6 +843,8 @@ int cmd_bt(int argc, char **argv)
                 say(" %02x", bt.link[i]);
             say("\n");
         }
+    } else if (same_text(argv[0], "log") && argc == 2) {
+        bt.log_frames = same_text(argv[1], "on");   /* every frame in and out */
     } else if (same_text(argv[0], "link") && argc == 2) {
         bt.link_auto = same_text(argv[1], "on");
         if (!bt.link_auto && bt.audio)

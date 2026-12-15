@@ -37,6 +37,7 @@
 #include "dv_call.h"
 #include "txmod.h"
 #include "ambe.h"
+#include "settings.h"
 
 #define RATE LINK_RATE
 #define CALL_TIMEOUT (320 * (RATE / 1000))     /* samples: 4 NXDN48 frames */
@@ -163,7 +164,8 @@ static void nxdn_rx_samples_(const int16_t *x, int n)
 /* ---- transmitting ---- */
 
 #define TX_RAN  1
-#define TX_SRC  1               /* our ID (no setting for it yet) */
+static uint16_t tx_src;          /* our ID (SET > My Station), at each start */
+#define TX_SRC  tx_src
 #define TX_DST  1               /* the group called */
 #define TX_LEAD 144             /* symbols of +3 -3 before the preamble (nxdn_radio.c's) */
 #define QN 12                   /* AMBE frames queued at most */
@@ -273,6 +275,10 @@ static float next_symbol(void)
 
 static void tx_start(void)
 {
+    struct settings s;
+
+    settings_get(&s);
+    tx_src = s.nxdn_id;
     int16_t zero[AMBE_N];
 
     if (nxdn96)

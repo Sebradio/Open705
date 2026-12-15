@@ -48,5 +48,40 @@ extern void (*scope_fcal_sample)(int tag, int16_t s);
  * radio_want_audio), 16 kHz: handed to scope_audio_sample if set. */
 #define SCOPE_TAG_AUDIO 0x1A
 extern void (*scope_audio_sample)(int16_t s);
+/* WFM's RDS subcarrier as 6 kHz complex baseband (src/dsp/rds.c): an I
+ * word, then its Q; handed to scope_rds_sample if set. */
+#define SCOPE_TAG_RDS_I 0x18
+#define SCOPE_TAG_RDS_Q 0x19
+extern void (*scope_rds_sample)(int tag, int16_t s);
+
+/* "fpga check": fpga/rtl/patterns.sv's SPORT4A, as the SHARC copies it to
+ * SSIF5, checked word by word while scope_check.on: in one slot the ID,
+ * in the other the frame count, one up each frame (bits 31..8), the low
+ * byte 0. The slot is the ID's, taken from the first ID seen. */
+struct scope_check {
+    volatile int on;
+    uint32_t id;                        /* the ID to expect */
+    uint32_t frames;                    /* count words checked */
+    uint32_t ids;                       /* ID words seen */
+    uint32_t bad_count, bad_id;         /* count words not one up; ID slot words not the ID */
+    uint32_t first_want, first_got;     /* the first count word that was wrong */
+    uint32_t first_at;                  /* ... after this many good ones */
+    int id_slot;                        /* -1 until the first ID */
+    int have_last;
+    uint32_t last;                      /* the last count, bits 23..0 */
+};
+extern struct scope_check scope_check;
+
+/* "fpga snap": one burst of fpga/rtl/adc_snap.sv's samples, as the SHARC
+ * copies SPORT4A to SSIF5: a word {5A, sample, 00} starts a burst, then
+ * {5B, sample, 00} for the other 4095. scope_snap.state: 1 waits for the
+ * start, 2 collects, 3 done (0 idle). */
+#define SCOPE_SNAP 4096
+struct scope_snap {
+    volatile int state;
+    int n;
+    uint16_t s[SCOPE_SNAP];             /* the samples, as adc_in.sv's raw */
+};
+extern struct scope_snap scope_snap;
 
 #endif

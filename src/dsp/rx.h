@@ -23,6 +23,8 @@
    justified): SPORT4A, the main receiver's IQ, and SPORT4B, the FPGA's
    wide-FM demodulator (slot 0 the audio; slot 1 bursts like the scope's,
    not used: docs/ic705/DSP.md). */
+extern int rx_ours;             /* our FPGA's formats (main.c, the 1A word) */
+
 struct rx_frame {
   int i, q;                     /* SPORT4A slots 0, 1 */
   int fm, fm1;                  /* SPORT4B slots 0, 1 */

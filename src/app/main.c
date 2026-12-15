@@ -26,6 +26,7 @@
 #include "lcd.h"
 #include "lib.h"
 #include "log.h"
+#include "menu_ui.h"
 #include "lv_port.h"
 #include "power.h"
 #include "radio.h"
@@ -51,6 +52,7 @@
 #include "wifi.h"
 #include "netcon.h"
 #include "web.h"
+#include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
 
 #define APP_NAME "IC-705 LVGL 0.2 (FreeRTOS " tskKERNEL_VERSION_NUMBER ", LVGL 9.2.2)"
 
@@ -304,6 +306,7 @@ static void power_task(void *arg)
 static void dsp_task(void *arg)
 {
     const struct dsp_image *fpga, *prog;
+    int started;
 
     bt_init();                          /* Bluetooth: its task, at the same time as */
     bt_start();                         /* the DSP's start (it needs nothing of it) */
@@ -319,7 +322,28 @@ static void dsp_task(void *arg)
             radio_ref_trim(s.ref_trim - 1);  /* radio_init() starts its PWM with it */
 
     }
-    if (dsp_start(fpga, prog) == DSP_OK) {
+    radio_tx_check = menu_ui_tx_missing;        /* who we are (SET > My Station) */
+    /* Our FPGA (FPGATEST.BIN on the card) if it is there, else stock's;
+     * and stock's if ours does not start: the radio always comes up */
+    {
+        const struct dsp_image *ours = dsp_files_ours();
+        int e = -1;                     /* not started yet */
+
+        if (ours) {
+            radio_fpga_ours = 1;
+            e = dsp_start(ours, prog);
+            if (e != DSP_OK) {
+                LOGW("our FPGA (FPGATEST.BIN) did not start: %s; stock's", dsp_error(e));
+                radio_fpga_ours = 0;
+            } else {
+                LOGI("started on our FPGA (FPGATEST.BIN)");
+            }
+        }
+        if (e != DSP_OK)
+            e = dsp_start(fpga, prog);
+        started = e == DSP_OK;
+    }
+    if (started) {
         struct settings s;
 
         /* where the radio was left (SETTINGS.BIN; the card was read
@@ -329,6 +353,7 @@ static void dsp_task(void *arg)
         radio_volume(s.rx_saved ? s.af : 0x36);
         radio_bt_volume(s.bt_af);       /* the headset's (stock's 0x33 if none saved) */
         radio_mic_gain = s.multi_saved ? s.mic_gain : 50;
+        radio_tx_power = s.multi_saved ? s.rf_power : 100;  /* RF POWER as the MULTI popup shows it */
         if (s.rx_saved) {
             radio.rf_gain = s.rf;       /* goes out with radio_set() */
             radio_sql(s.sql);
@@ -409,6 +434,8 @@ int main(void)
         remote_add_link(&web_links[i]); /* and on the web page */
     web_set_input(ui_remote_input);
     scope_audio_sample = web_audio_sample;  /* the receive audio for it */
+    rds_start();                        /* WFM's RDS (modes/rds.c) */
+    scope_rds_sample = rds_sample;
     remote_task_start(APP_NAME, info);
     vTaskStartScheduler();
     vAssertCalled(__FILE__, __LINE__);

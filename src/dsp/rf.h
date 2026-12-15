@@ -15,4 +15,22 @@ void rf_gain(int w);
    ADC, the transmit DAC and FLAG4/5 as stock does. */
 void rf_txrx(int w);
 
+/* Ours, debugging: the word 6E aa aa vv writes vv to the receive ADC's
+   (AD9266) register aaaa, then 0xFF = 1 so it takes effect. For the
+   FPGA's work: its test patterns (register 0x0D) show the bit order. */
+void rf_adc(int w);
+
+/* Ours, debugging: the word 6D 00 aa vv writes vv to the transmit DAC's
+   (AD9706) register aa: 6D000001 turns it on while receiving, 6D00000F
+   off again. For the FPGA's work: its bit order (PLAN.md, step 12). The
+   next 00 word's transmit or receive edge writes register 0 again. */
+void rf_dac(int w);
+
+/* Ours, debugging: the word 6C bbbbbb sends three bytes to the DAC as
+   they are, the first highest: for a serial port whose format (DATADIR,
+   LNGINS) is not known (docs/fpga/PLAN.md, step 12). */
+void rf_dac3(int w);
+/* ours, debugging: 6B d n iiii, a register read back (rf.c) */
+void rf_read(int w);
+
 #endif
