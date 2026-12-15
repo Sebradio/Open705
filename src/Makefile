@@ -55,7 +55,7 @@ DRIVERS := drivers/sd.c drivers/usb.c drivers/lcd.c drivers/power.c drivers/subl
            drivers/keys.c drivers/dials.c drivers/adc.c drivers/touch.c \
            drivers/eeprom.c drivers/i2c.c drivers/charger.c drivers/input.c drivers/dsp.c drivers/rf.c drivers/radio.c \
            drivers/scope_rx.c drivers/call_rx.c drivers/bt.c drivers/gps.c \
-           drivers/play_tx.c
+           drivers/play_tx.c drivers/fpga_test.c
 FS      := fs/fat.c
 REMOTE  := remote/console.c remote/transfer.c remote/debug.c remote/card.c \
            remote/restart.c remote/dsp_cmd.c remote/tramp.S
@@ -79,7 +79,7 @@ MODES      := modes/m17.c modes/m17_core.c modes/m17_demod.c modes/fsk4.c modes/
               modes/c2enc.c modes/dsp_math.c modes/dv_call.c modes/dmr.c modes/dmr_demod.c modes/dmr_l2.c \
               modes/p25.c modes/p25_demod.c modes/p25_frame.c modes/p25_fec.c modes/p25_tsbk.c \
               modes/ysf.c modes/ysf_core.c modes/nxdn.c modes/nxdn_core.c \
-              modes/dstar.c modes/dstar_core.c modes/dstar_demod.c
+              modes/dstar.c modes/dstar_core.c modes/dstar_demod.c modes/rds.c
 # Wi-Fi: the module's port and task, and TI's host driver
 WIFI       := wifi/nwp.c wifi/wifi.c wifi/netcon.c wifi/web.c wifi/web_page.S \
               $(addprefix $(SL_SRC)/,device.c driver.c flowcont.c fs.c netapp.c netcfg.c netutil.c nonos.c \

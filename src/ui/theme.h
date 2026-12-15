@@ -30,6 +30,7 @@
 #define UI_VIOLET   0x9678FF            /* data segments, data spots */
 
 /* fonts (src/ui/fonts, made by tools/mkfonts.sh from Montserrat) */
+LV_FONT_DECLARE(ui_font_semi_10)        /* the bar meter's figures */
 LV_FONT_DECLARE(ui_font_semi_12)        /* the smallest: scales, captions, tags */
 LV_FONT_DECLARE(ui_font_semi_14)        /* secondary text */
 LV_FONT_DECLARE(ui_font_bold_16)        /* values, chips, tile names */

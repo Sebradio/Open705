@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cut the SD card's DSP files from an image of the IC-705's DSP/FPGA
+r"""Cut the SD card's DSP files from an image of the IC-705's DSP/FPGA
 flash (IC553, 2 MiB): dsp.image.bin from decoder/ic705_decode.py, or a dump
 of the chip itself:
 

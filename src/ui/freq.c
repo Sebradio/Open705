@@ -75,7 +75,7 @@ lv_obj_t *ui_freq_create(lv_obj_t *parent, int x, int y)
 
     f->zeros = ui_text(o, BIG, 0x343E4E, "");
     f->main = ui_text(o, BIG, UI_FG, "");
-    f->hz = ui_text(o, SMALL, UI_AMBER, "");
+    f->hz = ui_text(o, SMALL, UI_FG, "");    /* the colour of the big digits */
     lv_obj_set_pos(f->zeros, 0, 0);
     /* the small digits on the big ones' baseline */
     lv_obj_set_pos(f->hz, 6 * f->digit_w + f->dot_w, ascent(BIG) - ascent(SMALL));

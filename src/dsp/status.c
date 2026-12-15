@@ -101,10 +101,23 @@ int status_command(int w)
                    0x40020014 (CRAT 2, PLLM 20, PLLD 2) once board.c's
                    pll_init() has the PLL running; bit 15 or 24: still in
                    bypass
+         DB000070  rf.c's rf_rd: the last register read back (6B word)
+         DB000071  SPORT4A's DMA index (IISP4A) + 0x40000000
+         DB000072  SPORT4B's (IISP4B) + 0x40000000
+         DB000073  SPCTL4 (SPORT4's control) + 0x40000000, low 30 bits
          DB0001F0  (no answer) main.c's maxima cleared */
     int k = w & 0xFF;
 
-    if (k == 0x20) {
+    if (k == 0x71) {
+      dbg_word = (REG(0x0840) & 0xFFFFF) | 0x40000000;
+    } else if (k == 0x72) {
+      dbg_word = (REG(0x0844) & 0xFFFFF) | 0x40000000;
+    } else if (k == 0x73) {
+      dbg_word = (REG(0x0800) & 0x3FFFFFFF) | 0x40000000;
+    } else if (k == 0x70) {
+      extern volatile int rf_rd;        /* rf.c */
+      dbg_word = rf_rd;
+    } else if (k == 0x20) {
       dbg_word = backlog_max;
     } else if (k == 0x21) {
       dbg_word = frame_max;

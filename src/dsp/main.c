@@ -33,6 +33,7 @@
                 vocoders run on the ARM, src/modes)
        tx.c     the transmitter's modulators
        fcal.c   the carrier's IQ for the ARM's reference calibration
+       rds.c    WFM's RDS subcarrier to baseband for the ARM (src/modes/rds.c)
 
    g21k's C: int and float are 32 bits, C89 (declarations first). */
 
@@ -45,12 +46,18 @@
 #include "status.h"
 #include "armlink.h"
 #include "fcal.h"
+#include "rds.h"
 
 /* Read by tools/sharc/test_dsp_boot.py through the build's symbol dump:
    keep their names. */
 volatile int frames;            /* audio frames done */
 volatile int af_word;           /* the last AF gain word, 0: none yet */
 volatile int cmd_words;         /* command words received */
+/* Our FPGA (fpga/rtl/rx_scope.sv) is the one running: the ARM's word 1A 00
+   00 01, after it has booted this program through it (stock's FPGA: 0, as
+   at start). SPORT4B then carries wide FM's whole composite at 192 kHz
+   (wfm.c) and the scope's samples are set by the 18 and 19 words (scope.c). */
+int rx_ours;
 /* How close the loop came to losing frames (board.h), for debugging:
    status.c answers DB000020 and DB000021 with them, DB0001F0 clears them */
 volatile int backlog_max;       /* the most input words waiting */
@@ -269,8 +276,8 @@ static int probe_word(void)
 
 /* One command word from the ARM: its polls and version requests
    (status.c), the AF gain, the receiver's set-up and RF gain, the
-   squelch, the scope's span. The others (NB, NR, notch, ... in
-   docs/ic705/DSP.md) are not used yet. */
+   squelch, the scope's span, and our debugging words (7x, 6E). The
+   others (NB, NR, notch, ... in docs/ic705/DSP.md) are not used yet. */
 static void command(int w)
 {
   int top = (w >> 24) & 0xFF;
@@ -286,8 +293,10 @@ static void command(int w)
     mic_gain(w);
   else if (top == 0x01)
     squelch_open = (w >> 11) & 1;   /* the ARM's squelch: closed, muted */
-  else if (top == 0x30 || top == 0x31)
-    scope_command(w);           /* the scope's span */
+  else if (top == 0x30 || top == 0x31 || top == 0x18 || top == 0x19)
+    scope_command(w);           /* the scope's span (18, 19: ours) */
+  else if (top == 0x1A)
+    rx_ours = w & 1;            /* ours: our FPGA's formats */
   else if (top == 0x7A) {       /* ours, debugging: an IOP address */
     iop_addr = (w >> 8) & 0xFFFF;
     iop_hi = w & 0xFF;
@@ -318,6 +327,14 @@ static void command(int w)
     tx_tone(w);                 /* and its tone */
   else if (top == 0x7F)
     link_audio_word(w);         /* ours: the remote audio (armlink.h) */
+  else if (top == 0x6E)
+    rf_adc(w);                  /* ours, debugging: an ADC register (rf.h) */
+  else if (top == 0x6D)
+    rf_dac(w);                  /* ours, debugging: a DAC register (rf.h) */
+  else if (top == 0x6C)
+    rf_dac3(w);                 /* ours, debugging: three bytes to the DAC (rf.h) */
+  else if (top == 0x6B)
+    rf_read(w);                 /* ours, debugging: a register read back (rf.h) */
   else if (top == 0x00) {
     transmitting = (w >> 23) & 1;
     rf_txrx(w);
@@ -485,6 +502,8 @@ int main(void)
     if (!t)
       t = fcal_out;             /* or the calibration's IQ */
     link_out = fcal_out = 0;
+    if (!t)
+      t = rds_word();             /* or RDS's baseband (rds.c), in WFM */
     if (!t) {
       t = link_audio_out;       /* or the remote audio, in a frame they left free */
       link_audio_out = 0;

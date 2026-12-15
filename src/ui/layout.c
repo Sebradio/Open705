@@ -285,6 +285,13 @@ static void build_label(lv_obj_t *parent, const struct json *n)
     lv_obj_t *o = ui_text(parent, font(prop(n, "font"), &ui_font_semi_14),
                           colour(prop(n, "color"), UI_FG), json_str(json_get(n, "text"), ""));
 
+    if (json_get(n, "w")) {             /* a fixed width: "..." when longer */
+        lv_obj_set_width(o, json_int(json_get(n, "w"), 100));
+        /* one line high too: with the height left to the text LVGL wraps a
+         * long one onto more lines instead of the dots */
+        lv_obj_set_height(o, lv_font_get_line_height(lv_obj_get_style_text_font(o, 0)));
+        lv_label_set_long_mode(o, LV_LABEL_LONG_DOT);
+    }
     place(o, n);
     tap(o, n);
     if (json_get(n, "bind"))
@@ -371,6 +378,8 @@ static void build(lv_obj_t *parent, const struct json *n)
         o = ui_meter_create(parent, 0, 0);
         if (json_get(n, "w"))
             lv_obj_set_width(o, json_int(json_get(n, "w"), UI_METER_WIDTH));
+        if (json_int(json_get(n, "compact"), 0))
+            ui_meter_set_compact(o);
         bind(o, K_METER, n, 0, 0);
     } else if (same(type, "freq")) {
         o = ui_freq_create(parent, 0, 0);

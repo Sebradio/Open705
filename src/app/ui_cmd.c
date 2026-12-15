@@ -29,6 +29,7 @@
 #include "refcal.h"
 #include "watchdog.h"
 #include "wifi.h"
+#include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
 
 #define LAYOUT_FILE "LAYOUT.JSN"
 
@@ -320,6 +321,49 @@ static int cmd_smeter(int argc, char **argv)
     return CMD_OK;
 }
 
+/* "rds [clear]": WFM's RDS (modes/rds.c), what the station sends and how
+ * the decoder does */
+static int cmd_rds(int argc, char **argv)
+{
+    if (argc == 1 && same_text(argv[0], "clear")) {
+        rds_clear();
+        say("cleared\n");
+        return CMD_OK;
+    }
+    if (argc)
+        return CMD_USAGE;
+    if (rds.pi >= 0)
+        say("PI %04X  PTY %d  TP %d TA %d %s\n", rds.pi, rds.pty, rds.tp, rds.ta, rds.ms ? "music" : "speech");
+    else
+        say("no PI yet\n");
+    say("PS \"%s\"%s\n", rds.ps, rds.ps_have == 15 ? "" : " (not all of it yet)");
+    say("RT \"%s\"\n", rds.rt);
+    if (rds.ct_valid)
+        say("CT %04d-%02d-%02d %02d:%02d local\n", rds.ct_year, rds.ct_mon, rds.ct_day, rds.ct_hour, rds.ct_min);
+    {
+        int f10 = (int)(rds.freq_hz * 10.0f), c10 = (int)(rds.chip_hz * 10.0f);
+
+        say("%s; %lu samples, %lu bits, blocks %lu good %lu mended %lu bad, %lu groups, %lu syncs; level %d\n",
+            rds.synced ? "synced" : "searching", (unsigned long)rds.samples, (unsigned long)rds.bits,
+            (unsigned long)rds.blocks_ok, (unsigned long)rds.blocks_fixed, (unsigned long)rds.blocks_bad,
+            (unsigned long)rds.groups,
+            (unsigned long)rds.syncs, (int)rds.level);
+        say("carrier %s%d.%d Hz, chip clock %d.%d Hz, pairing same-sign %d%% / %d%%, %lu flips\n",
+            f10 < 0 ? "-" : "+", (f10 < 0 ? -f10 : f10) / 10, (f10 < 0 ? -f10 : f10) % 10,
+            c10 / 10, c10 % 10, (int)(rds.same0 * 100), (int)(rds.same1 * 100),
+            (unsigned long)rds.align_flips);
+        say("after the loop: I %d%%, Q %d%% of the power\n",
+            (int)(100 * rds.pi_pow / (rds.pi_pow + rds.pq_pow + 1e-9f)),
+            (int)(100 * rds.pq_pow / (rds.pi_pow + rds.pq_pow + 1e-9f)));
+    }
+    say("groups:");
+    for (int i = 0; i < 32; i++)
+        if (rds.group_count[i])
+            say(" %d%c %lu", i / 2, i & 1 ? 'B' : 'A', (unsigned long)rds.group_count[i]);
+    say("\n");
+    return CMD_OK;
+}
+
 /* a scan, and its list once there: some seconds, the watchdog fed (this
  * is the remote task) */
 static void scan_wait(void)
@@ -370,6 +414,7 @@ const struct remote_command ui_commands[] = {
     { "call", "[show OFF|LINE|CARD]", 0, "the digital voice call now, or the last (drivers/call_rx.c); how it shows", cmd_call },
     { "refcal", "[start|stop|meas]", 0, "the reference's calibration; meas: a carrier near here, measured (refcal.c)", cmd_refcal },
     { "smeter", "", 0, "the S-meter: the DSP's field, stock's S value, dB over S9 (radio.c)", cmd_smeter },
+    { "rds", "[clear]", 0, "WFM's RDS: the station's PI, PTY, PS name, radio text, time; the decoder's state (modes/rds.c)", cmd_rds },
     { "wifi", "[on|off|scan|join SSID [PW]|console on|off|pass [PW]|powersave on|off]", 0, "Wi-Fi: its state; on or off, a scan, a network to join; the command line on TCP port 7050, its password; 802.11 power save (wifi/wifi.c)", cmd_wifi },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },

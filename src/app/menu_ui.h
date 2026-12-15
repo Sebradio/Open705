@@ -27,5 +27,8 @@ int menu_ui_input(const struct input_event *e);
 void menu_ui_update(int dv);
 /* a short note in the middle of the screen, ~1.5 s ("not yet") */
 void menu_ui_note(const char *text);
+/* SET > My Station: what @mode would send that is not set ("MY CALL",
+ * "DMR ID" ...), 0 if nothing (drivers/radio.c radio_tx_check) */
+const char *menu_ui_tx_missing(int mode);
 
 #endif

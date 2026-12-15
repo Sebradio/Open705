@@ -21,6 +21,9 @@
         "side": { "font": "semi_14", "color": "dim" },
         "key": { "font": "semi_14", "color": "key_text" },
         "value": { "font": "bold_16", "color": "fg" },
+        // the transmit figures beside the meter: the meter's own size
+        "mkey": { "font": "semi_12", "color": "key_text" },
+        "mvalue": { "font": "semi_12", "color": "fg" },
     },
 
     "main": [
@@ -40,6 +43,14 @@
         { "type": "label", "style": "tag", "x": 304, "y": 29, "bind": "tag_att" },
         { "type": "label", "style": "tag", "x": 338, "y": 29, "bind": "tag_agc" },
         { "type": "label", "style": "tag", "x": 386, "y": 29, "bind": "tag_split" },
+        // WFM's RDS where the tags above are (none of them in WFM): the
+        // station's name in a fixed width (8 characters: a name that
+        // scrolls does not move the text), then its text; the program
+        // ends the text before RIT when that shows (radio_ui.c)
+        { "type": "label", "id": "rds_ps", "font": "bold_16", "color": "fg", "x": 92, "y": 26, "w": 84,
+          "bind": "rds_ps" },
+        { "type": "label", "id": "rds_rt", "font": "semi_14", "color": "dim", "x": 182, "y": 28, "w": 292,
+          "bind": "rds_rt" },
         { "type": "label", "font": "semi_14", "color": "amber", "align": "top_right",
           "x": -6, "y": 29, "bind": "rit" },
 
@@ -49,32 +60,40 @@
             { "type": "label", "style": "side", "x": 6, "y": 22, "bind": "band" },
             // 60 px digits, as on the stock screen; the bar under them
             // shows the tuning step
-            { "type": "freq", "id": "freq", "align": "top_right", "x": -82, "y": 0, "bind": "freq" },
+            // (Saira's digits, line height to their top: y 19 keeps their
+            // bottom where Montserrat's was)
+            { "type": "freq", "id": "freq", "align": "top_right", "x": -100, "y": 19, "bind": "freq" },
             { "type": "label", "font": "bold_16", "color": "fg", "align": "top_right",
               "x": -6, "y": 16, "bind": "vfo" },
             { "type": "label", "style": "side", "align": "top_right", "x": -6, "y": 38, "bind": "step" },
 
-            { "type": "meter", "x": 3, "y": 67, "w": 300, "bind": "meter" },
+            // the meter's scale from the frequency's left end to between its 10 and
+            // 1 kHz digits (its tag before it)
+            { "type": "meter", "x": 38, "y": 67, "w": 249, "bind": "meter" },
 
-            // while transmitting: the meters in figures, beside the meter
+            // while transmitting: the meters in figures, beside the meter;
+            // the figures right-aligned in two columns (their units in line,
+            // "100%" inside the screen), in the meter's size
             { "type": "panel", "x": 312, "y": 66, "w": 168, "h": 42, "bg": "none", "bind": "tx_row",
               "children": [
-                { "type": "label", "style": "key",   "x": 0,   "y": 1,  "text": "Po" },
-                { "type": "label", "style": "value", "x": 24,  "y": 0,  "bind": "m_po" },
-                { "type": "label", "style": "key",   "x": 96,  "y": 1,  "text": "SWR" },
-                { "type": "label", "style": "value", "x": 134, "y": 0,  "bind": "m_swr" },
-                { "type": "label", "style": "key",   "x": 0,   "y": 21, "text": "ID" },
-                { "type": "label", "style": "value", "x": 24,  "y": 20, "bind": "m_id" },
-                { "type": "label", "style": "key",   "x": 96,  "y": 21, "text": "ALC" },
-                { "type": "label", "style": "value", "x": 134, "y": 20, "bind": "m_alc" },
+                { "type": "label", "style": "mkey",  "x": 0,   "y": 1,  "text": "Po" },
+                { "type": "label", "style": "mvalue", "align": "top_right", "x": -78, "y": 0,  "bind": "m_po" },
+                { "type": "label", "style": "mkey",  "x": 94,  "y": 1,  "text": "SWR" },
+                { "type": "label", "style": "mvalue", "align": "top_right", "x": -4,  "y": 0,  "bind": "m_swr" },
+                { "type": "label", "style": "mkey",  "x": 0,   "y": 21, "text": "ID" },
+                { "type": "label", "style": "mvalue", "align": "top_right", "x": -78, "y": 20, "bind": "m_id" },
+                { "type": "label", "style": "mkey",  "x": 94,  "y": 21, "text": "ALC" },
+                { "type": "label", "style": "mvalue", "align": "top_right", "x": -4,  "y": 20, "bind": "m_alc" },
               ] },
           ] },
 
         // the scope enlarged: the signal and the frequency on one line
         { "type": "panel", "x": 0, "y": 52, "w": 480, "h": 34, "bg": "none", "bind": "scope_expd",
           "children": [
-            { "type": "label", "font": "bold_18", "color": "green", "x": 6, "y": 7, "bind": "s_text" },
-            { "type": "label", "id": "freq_line", "font": "freq_36", "color": "fg", "x": 150, "y": -6,
+            // the small meter, as stock's: "S/SWR" before a bar, S over it
+            // (the lower scale while transmitting; a touch switches it)
+            { "type": "meter", "x": 4, "y": 9, "w": 144, "compact": 1, "bind": "meter" },
+            { "type": "label", "id": "freq_line", "font": "freq_36", "color": "fg", "x": 150, "y": 4,
               "bind": "freq_text" },
             { "type": "label", "font": "bold_16", "color": "fg", "align": "top_right",
               "x": -6, "y": 2, "bind": "vfo" },
@@ -87,7 +106,7 @@
             { "name": "MODE",    "bind": "key_mode",   "tap": "mode" },
             { "name": "FILTER",  "bind": "key_filter", "tap": "filter" },
             { "name": "AGC",     "bind": "key_agc",    "tap": "agc" },
-            { "name": "SPAN",    "bind": "key_span",   "tap": "span" },
+            { "name": "SPAN",    "bind": "key_span",   "tap": "span", "hold": "span_panel" },
             // stock's EXPD/SET: a touch enlarges the scope or not; held,
             // both pictures -> the spectrum -> the waterfall
             // (CENTER / FIX: the chip in the scope's header)

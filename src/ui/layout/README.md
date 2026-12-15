@@ -48,17 +48,17 @@ A widget is an object with a `"type"`. Widgets inside a `panel` go in its
 | type | properties | |
 |---|---|---|
 | `panel` | `w`, `h`, `bg`, `bg_top` (gradient), `border`, `border_width`, `radius`, `bind`, `tap`, `children` | a box; a 1-pixel-wide panel makes a rule; `"bg": "none"`: no fill, only a holder; with `bind` shown only while the value is on |
-| `label` | `text`, `font`, `color`, `bind`, `tap` | text |
+| `label` | `text`, `font`, `color`, `w`, `bind`, `tap` | text; with `w`, that wide and ending in "…" when longer |
 | `chip` | `w`, `h`, `text`, `font`, `look`, `radius`, `bind`, `tap` | a small rounded tag; hidden while its bound text is empty |
 | `freq` | `bind` | the large frequency readout with the step bar |
 | `smeter` | `bind` | the S-meter arc, 124 × 74 |
-| `meter` | `bind`, `w` | the stock-style bar meter, 160 (or `w`) × 40: S (Po while transmitting) over a scale a touch moves on (Po, SWR, ALC, COMP, VD, ID) |
+| `meter` | `bind`, `w`, `compact` | the stock-style bar meter, 160 (or `w`) × 40: one bar, the S scale over it, under it a scale a touch moves on (Po, SWR, ALC, COMP, VD, ID); the bar reads S while receiving, the lower scale while transmitting. `compact: 1`: 22 high, as stock's enlarged-scope meter: "S/SWR" (S and the lower scale's tag) before the bar, the S scale over it (the lower scale's while transmitting) |
 | `status_bar` | `bind` | the top line, 480 × 22: supply, GPS / Wi-Fi / Bluetooth / USB / SD icons, clock |
 | `scope` | `id`, `y`, `h`, `expd_y` | spectrum and waterfall, 480 × `h` (117 if not given) from `y`; enlarged (EXPD) from `expd_y` to the same bottom. One at most |
 | `softkeys` | `y`, `keys`: up to 8 of `{ "name", "text", "bind", "tap", "hold" }` | the row of keys at the bottom; `hold`: what holding the key does |
 
-Fonts: `semi_12`, `semi_14`, `bold_16`, `bold_18`, `bold_28`, and `freq_36` (digits and `.` only). Nothing is smaller than 12 px: that is the
-size of the stock firmware's smallest text (its meter scales).
+Fonts: `semi_10`, `semi_12`, `semi_14`, `bold_16`, `bold_18`, `bold_28` (Atkinson Hyperlegible), and `freq_36` (Saira, digits and
+`.` only). `semi_10` is for meter and scope figures, as small as the stock screen's.
 
 Chip looks: `off`, `on`, `cyan`, `green`, `outline`, `grey`.
 
@@ -102,5 +102,6 @@ Colours: `"#RRGGBB"`, a name from `"colors"`, or one of the theme's:
 | `span` | the scope's next span, as the stock SPAN key: ±2.5k, ±5k, ±10k, ±25k, ±50k, ±100k, ±250k, ±500k, then round again |
 | `scope_expd` | the scope enlarged or back to normal (stock's EXPD), kept in the settings |
 | `scope_view` | the scope's pictures: both, the spectrum alone, the waterfall alone, then round again; kept in the settings |
+| `span_panel` | the SPAN popup: any width (presets, MULTI, FULL), CENTER/FIX, FIX edges by keypad (ui/span_popup.h) |
 
 The popups (mode, band, FUNC, MULTI) are still laid out in C.

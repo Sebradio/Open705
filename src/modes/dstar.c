@@ -31,6 +31,7 @@
 #include "dv_call.h"
 #include "txmod.h"
 #include "ambe.h"
+#include "settings.h"
 
 #define RATE LINK_RATE
 #define CALL_TIMEOUT (300 * (RATE / 1000))     /* samples: 15 frames (dstar_radio.c's) */
@@ -188,7 +189,6 @@ static void dstar_rx_samples(const int16_t *x, int n)
 
 /* ---- transmitting ---- */
 
-#define TX_MY1  "VA3BPF"        /* our callsign (no setting for it yet) */
 #define TX_LEAD 64              /* bits of bit sync (dstar_radio.c's) */
 #define QN 12                   /* AMBE frames queued at most */
 
@@ -262,7 +262,12 @@ static void dstar_tx_start(void)
     ambe_enc_init_dstar(&enc);
     nin = 0;
     q_rd = q_n = 0;
-    dstar_header_make(header, TX_MY1, "", "CQCQCQ", "DIRECT", "DIRECT");
+    {
+        struct settings s;              /* who we are: SET > My Station (MY1, MY2) */
+
+        settings_get(&s);
+        dstar_header_make(header, s.my_call, s.my_note, "CQCQCQ", "DIRECT", "DIRECT");
+    }
     for (; n < TX_LEAD; n++)
         bits[n] = (uint8_t)!(n & 1);    /* 1010... */
     memcpy(&bits[n], dstar_frame_sync, DSTAR_SYNC_BITS);

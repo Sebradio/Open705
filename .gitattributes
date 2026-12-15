@@ -1,0 +1,6 @@
+# private/ (gitea only, never GitHub): big binaries through git LFS
+private/**/*.tgz filter=lfs diff=lfs merge=lfs -text
+private/**/*.run filter=lfs diff=lfs merge=lfs -text
+private/**/*.qdz filter=lfs diff=lfs merge=lfs -text
+private/**/*.pdf filter=lfs diff=lfs merge=lfs -text
+private/**/*.exe filter=lfs diff=lfs merge=lfs -text

@@ -27,6 +27,7 @@
 #define SPIFLG  0x1001
 #define SPISTAT 0x1002          /* bit 0 SPIF: done; bit 3 TXS: TXSPI full */
 #define TXSPI   0x1003
+#define RXSPI   0x1004
 #define SPIBAUD 0x1005
 
 /* As stock: master, 8-bit words, MSB first, a transfer started by each
@@ -169,6 +170,64 @@ void rf_txrx(int w)
     att_write(att < 0 ? 0 : att);
   }
   rx_bit = rx, tx_bit = tx;
+}
+
+void rf_adc(int w)
+{
+  dev_write(7, w & 0xFFFFFF, 3);        /* address aaaa, value vv */
+  dev_write(7, 0x00FF01, 3);            /* take effect */
+}
+
+void rf_dac(int w)
+{
+  dev_write(6, w & 0xFFFF, 2);          /* instruction aa (a write), value vv */
+}
+
+void rf_dac3(int w)
+{
+  dev_write(6, w & 0xFFFFFF, 3);        /* three bytes as they are */
+}
+
+/* ours, debugging: a register read back from the ADC (dev 7) or the DAC
+   (dev 6), to tell whether the SPI reaches them (docs/fpga/PLAN.md, step
+   12). Word 6B d n iiii: n bytes (1 or 2) of instruction iiii, then one
+   byte read. Both parts have a three-wire port (SDIO): for the byte read
+   the SHARC's MOSI (DPI P01) is made an input, and our FPGA's trx.sv hands
+   SDIO (or a line of bank 2, word 20) back on the SHARC's MISO (DPI P02,
+   C9). Slow (SPIBAUD 100, about 600 kHz), for the FPGA to turn the line
+   round. The answer: rf_rd, the byte + dev << 20 + 0x10000, read with
+   DB000070 (status.c). Known values: the ADC's chip ID (8001) 0x78; the
+   DAC's version (8D) 0x0D, once its register 0 has SDIODIR (0081). */
+volatile int rf_rd;
+
+void rf_read(int w)
+{
+  int dev = (w >> 20) & 0xF, n = (w >> 16) & 0xF, pben, v, i;
+
+  REG(SPICTL) = SPI_OFF;
+  REG(SPIBAUD) = 100;
+  REG(SPICTL) = SPI_ON;
+  cs(dev, 1);
+  delay(200);
+  while (n-- > 0)
+    spi_byte(w >> (8 * n));
+  for (i = 0; i < 4; i++)
+    v = REG(RXSPI);             /* empty it: a full RXSPI takes nothing new */
+  pben = REG(0x1C20);           /* DPI_PBEN0: P01's enable is bits 5..0 */
+  REG(0x1C20) = pben & ~0x3F;   /* MOSI an input */
+  delay(200);
+  REG(TXSPI) = 0;
+  for (i = 10000; i > 0 && !(REG(SPISTAT) & 0x01); i--)
+    ;
+  delay(2000);
+  v = REG(RXSPI) & 0xFF;
+  REG(0x1C20) = pben;
+  cs(dev, 0);
+  delay(200);
+  REG(SPICTL) = SPI_OFF;
+  REG(SPIBAUD) = 10;
+  REG(SPICTL) = SPI_ON;
+  rf_rd = v | dev << 20 | 0x10000;
 }
 
 void rf_start(void)

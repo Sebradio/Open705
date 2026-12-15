@@ -32,6 +32,7 @@
 #include "dv_call.h"
 #include "txmod.h"
 #include "ambe.h"
+#include "settings.h"
 
 #define RATE LINK_RATE
 #define CALL_TIMEOUT (350 * (RATE / 1000))     /* samples: 3.5 frames */
@@ -194,7 +195,8 @@ static void ysf_rx_samples(const int16_t *x, int n)
 
 /* ---- transmitting ---- */
 
-#define TX_SRC  "VA3BPF"        /* our callsign (no setting for it yet) */
+static char tx_src[11];        /* our call sign (SET > My Station), at each start */
+#define TX_SRC  tx_src
 #define TX_DST  "**********"    /* ALL (group / CQ) */
 #define TX_LEAD 192             /* the preamble's dibits (40 ms), ysf_radio.c's */
 #define TX_FT   6               /* the V/D mode 2 frames' DCH: 0 .. 6 */
@@ -290,6 +292,14 @@ static float next_symbol(void)
 
 static void ysf_tx_start(void)
 {
+    struct settings s;
+    int n = 0;
+
+    settings_get(&s);
+    for (; n < 8 && s.my_call[n]; n++)  /* up to 8, the rest NUL */
+        tx_src[n] = s.my_call[n];
+    for (; n < 11; n++)
+        tx_src[n] = 0;
     int16_t zero[AMBE_N];
 
     txmod_rrc(&mod, RATE, 4800, 0.2f, 900.0f);

@@ -45,6 +45,7 @@ struct radio_state {
     volatile int scope_khz;             /* the band scope's span, kHz across; 0 none */
     volatile int scope_fix;             /* 0 CENTER: on the station; 1 FIX: moves by spans */
     volatile uint32_t scope_centre;     /* the window's centre, Hz */
+    volatile uint32_t scope_lo, scope_hi;   /* FIX: edges set by hand (SPAN popup), Hz; 0: by spans */
     volatile int rit_on, rit;           /* RIT, and its offset in Hz: the receiver at hz + rit */
 };
 extern struct radio_state radio;
@@ -82,6 +83,7 @@ void radio_funcs(int nb, int nr, int notch);    /* 0 off, 1 on, -1 as it is */
 int radio_mode_filter(int mode);       /* the filter @mode is on, or will be (-1 none) */
 int radio_func_ok(int func, int mode);  /* RADIO_FUNC_* there, on the band it is on */
 void radio_sub_apply(void);             /* from the task that owns the sub-CPU link */
+void radio_sub_resend(void);            /* the frequency to FP_* again (a new FPGA) */
 
 /* what other tasks ask for; radio_poll() (the RSPI3 owner) does it */
 extern volatile uint32_t radio_want_hz;
@@ -94,6 +96,7 @@ extern volatile int radio_audio_out;
 extern volatile int radio_sub_readings;    /* 0 auto, 1 speaker, 2 BT headset, 3 both */
 extern volatile int radio_want_rf_gain;
 extern volatile int radio_want_scope_khz;   /* the band scope's span, kHz across */
+extern volatile uint32_t radio_want_scope_lo, radio_want_scope_hi;  /* FIX edges by hand */
 extern volatile int radio_want_scope_fix;   /* 0 CENTER, 1 FIX; -1 nothing asked */
 extern volatile int radio_want_rit_on;      /* 0/1; -1 nothing asked */
 extern volatile int radio_want_rit;         /* the offset, Hz; RADIO_RIT_NONE nothing asked */
@@ -120,6 +123,10 @@ int radio_rx_led(void);                /* 1: the RX LED on (squelch open, or a d
  * radio_tx_drive, when 0..FF, the drive by hand instead (-1: from the
  * power). */
 extern volatile int radio_want_tx, radio_want_dsp_flash;
+/* radio_hold = 1: radio_poll() stops using the DSP link (once a
+ * transmission is over) and sets radio_held, so that the remote task may
+ * reconfigure the FPGA ("fpga", remote/dsp_cmd.c); 0: it goes on. */
+extern volatile int radio_hold, radio_held;
 /* A digital mode's transmission ends with its protocol's terminator, made
  * after the PTT is let go (modes/, the voc task: app/voc_cmd.c).
  * radio_tx_hold: set by the mode's task while it transmits. When the
@@ -183,6 +190,14 @@ void radio_scope_span(int khz);
 void radio_scope_fix(int fix);          /* CENTER (0) or FIX (1); the RSPI3 task */
 /* the window's centre for a station at @hz, with the span and mode now */
 uint32_t radio_scope_centre(uint32_t hz);
+extern int radio_fpga_ours;              /* our FPGA runs (remote/dsp_cmd.c "fpga sharc") */
+int radio_scope_max_khz(void);           /* the widest span now */
+/* the app: what @mode would send that is not set ("MY CALL"), 0 nothing;
+ * a transmission is refused then, and counted for the screen's note */
+extern const char *(*radio_tx_check)(int mode);
+extern volatile const char *radio_tx_refused;
+extern volatile int radio_tx_refused_band;  /* 1: radio_tx_refused is the whole reason */
+extern volatile unsigned radio_tx_refusals;
 
 /* the reference oscillator's trim, 0..0x1FF (radio.c, REFV) */
 extern int radio_ref;
