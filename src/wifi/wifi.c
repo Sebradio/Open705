@@ -281,14 +281,17 @@ static void start(void)
             break;
         sl_Stop(0);                     /* the driver's state too: else "already started" */
         nwp_power(0);
-        if (role != SL_ERROR_CALIB_FAIL || tries) {
+        if (tries == 2) {
             set_state(WIFI_FAILED);
             say_msg("the module did not start (%d)", role);
             return;
         }
-        /* off too short a time before (see stop): off a while, once more */
-        LOGW("the module's calibration failed: off 3 s, then again");
-        vTaskDelay(pdMS_TO_TICKS(3000));
+        /* off too short a time before (see stop): off a while, again. A
+         * calibration that failed can be followed by another failure
+         * (-4110 seen after quick restarts of APP.BIN): three tries, off
+         * 3 s then 6 s */
+        LOGW("the module did not start (%d): off %d s, then again", role, 3 * (tries + 1));
+        vTaskDelay(pdMS_TO_TICKS(3000 * (tries + 1)));
     }
     running = 1;
     restart_needed = 0;

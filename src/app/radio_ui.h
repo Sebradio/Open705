@@ -22,6 +22,9 @@ struct settings;
 void radio_ui_remember(struct settings *s);
 
 void radio_ui_create(void);             /* the main screen, built-in layout, not shown */
+/* "ui warn" (ui_cmd.c): the PA protection's bubble for five seconds with
+ * made-up figures, to see it without transmitting */
+extern volatile int radio_ui_warn_test;
 /* Builds the main screen from a layout file's @text (0: the built-in one)
  * and puts it in place of the old one; @result says what came of it.
  * 0 if done; on a mistake the old screen stays, and the screen says why. */

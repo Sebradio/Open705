@@ -42,9 +42,9 @@ static void show(int k)
     if (!mp.tile[k])
         return;
     ui_tile_style(mp.tile[k], sel ? UI_TILE_CYAN : UI_TILE_NORMAL);
-    lv_obj_set_style_text_color(mp.name[k], ui_c(sel ? UI_BG0 : UI_FG), 0);
-    lv_obj_set_style_text_color(mp.left[k], ui_c(sel ? 0x0A2832 : UI_DIM), 0);
-    lv_obj_set_style_text_color(mp.value[k], ui_c(sel ? UI_BG0 : UI_FG), 0);
+    lv_obj_set_style_text_color(mp.name[k], ui_c(UI_FG), 0);
+    lv_obj_set_style_text_color(mp.left[k], ui_c(sel ? 0xC8E4FF : UI_DIM), 0);
+    lv_obj_set_style_text_color(mp.value[k], ui_c(UI_FG), 0);
     if (lv_strcmp(lv_label_get_text(mp.left[k]), it->left))
         lv_label_set_text(mp.left[k], it->left);
     if (lv_strcmp(lv_label_get_text(mp.value[k]), it->value))
@@ -54,7 +54,7 @@ static void show(int k)
 
         lv_obj_remove_flag(mp.bar[k], LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_width(mp.fill[k], lv * BAR_W / 100 > 0 ? lv * BAR_W / 100 : 1);
-        lv_obj_set_style_bg_color(mp.fill[k], ui_c(it->amber ? UI_AMBER : sel ? UI_BG0 : UI_CYAN), 0);
+        lv_obj_set_style_bg_color(mp.fill[k], ui_c(it->amber ? UI_AMBER : sel ? UI_FG : UI_CYAN), 0);
     } else {
         lv_obj_add_flag(mp.bar[k], LV_OBJ_FLAG_HIDDEN);
     }
@@ -90,7 +90,6 @@ void ui_multi_popup_open(struct ui_multi_item *items, ui_multi_adjust_cb adjust)
             continue;                   /* an empty place */
         t = ui_box(mp.card, PLACE_X, PLACE_Y + k * PITCH, PLACE_W, PLACE_H);
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_color(t, ui_c(0x34445C), LV_STATE_PRESSED);
         lv_obj_add_event_cb(t, on_place, LV_EVENT_CLICKED, (void *)(intptr_t)k);
         mp.tile[k] = t;
         mp.name[k] = ui_text(t, &ui_font_semi_14, UI_FG, items[k].name);

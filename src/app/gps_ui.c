@@ -236,7 +236,6 @@ static lv_obj_t *key(int i, int y, const char *name, lv_obj_t **text)
     lv_obj_t *k = ui_box(g.root, 6 + i * 94, y, 88, KEY_H), *l;
 
     ui_tile_style(k, UI_TILE_NORMAL);
-    lv_obj_set_style_bg_color(k, ui_c(0x34445C), LV_STATE_PRESSED);
     lv_obj_add_flag(k, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(k, on_key, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     l = ui_text(k, &ui_font_bold_16, UI_FG, name);

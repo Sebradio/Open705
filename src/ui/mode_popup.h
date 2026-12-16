@@ -37,7 +37,6 @@ struct ui_mode_item {
 };
 
 struct ui_filter_item {
-    const char *name;                   /* "FIL2" */
     int bw_hz;                          /* drawn and shown as "2.4k"; 0 = none */
     bool enabled;
 };

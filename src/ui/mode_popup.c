@@ -28,7 +28,7 @@ static struct {
     bool enabled;
 } md[UI_MODE_PAGE];
 static struct {
-    lv_obj_t *tile, *name, *bw;
+    lv_obj_t *tile, *bw;
     bool enabled;
 } fil[UI_FILTER_MAX];
 static int nmd, nfil, md_cur = -1, fil_cur = -1;
@@ -61,24 +61,23 @@ static void show_mode(int i)
 
     ui_tile_style(md[i].tile, !en ? UI_TILE_OFF : cur ? UI_TILE_CYAN : UI_TILE_NORMAL);
     enable_tile(md[i].tile, en);
-    lv_obj_set_style_text_color(md[i].name, ui_c(!en ? UI_FAINT : cur ? UI_BG0 : UI_FG), 0);
+    lv_obj_set_style_text_color(md[i].name, ui_c(!en ? UI_FAINT : UI_FG), 0);
     if (md[i].sub)
-        lv_obj_set_style_text_color(md[i].sub, ui_c(!en ? UI_FAINT : cur ? 0x0A2832 : UI_DIM), 0);
+        lv_obj_set_style_text_color(md[i].sub, ui_c(!en ? UI_FAINT : cur ? 0xC8E4FF : UI_DIM), 0);
 }
 
-/* filter tile @i as it is now: dim, current (amber, its passband amber) or not */
+/* filter tile @i as it is now: dim, current (blue, its passband white) or not */
 static void show_filter(int i)
 {
     bool cur = i == fil_cur, en = fil[i].enabled;
 
-    ui_tile_style(fil[i].tile, !en ? UI_TILE_OFF : cur ? UI_TILE_AMBER : UI_TILE_NORMAL);
+    ui_tile_style(fil[i].tile, !en ? UI_TILE_OFF : cur ? UI_TILE_CYAN : UI_TILE_NORMAL);
     enable_tile(fil[i].tile, en);
     if (cur)
-        lv_obj_add_state(fil[i].tile, LV_STATE_CHECKED);    /* draw_passband: amber */
+        lv_obj_add_state(fil[i].tile, LV_STATE_CHECKED);    /* draw_passband: white */
     else
         lv_obj_remove_state(fil[i].tile, LV_STATE_CHECKED);
-    lv_obj_set_style_text_color(fil[i].name, ui_c(!en ? UI_FAINT : cur ? UI_AMBER : UI_DIM), 0);
-    lv_obj_set_style_text_color(fil[i].bw, ui_c(en ? UI_FG : UI_FAINT), 0);
+    lv_obj_set_style_text_color(fil[i].bw, ui_c(!en ? UI_FAINT : UI_FG), 0);
     lv_obj_invalidate(fil[i].tile);
 }
 
@@ -114,7 +113,7 @@ static void draw_passband(lv_event_t *e)
     lv_layer_t *layer = lv_event_get_layer(e);
     int bw = (int)(intptr_t)lv_obj_get_user_data(o);
     bool on = lv_obj_has_state(o, LV_STATE_CHECKED);
-    lv_color_t col = ui_c(on ? UI_AMBER : UI_CYAN);
+    lv_color_t col = ui_c(on ? UI_FG : UI_CYAN);
     lv_draw_triangle_dsc_t tri;
     lv_draw_line_dsc_t line;
     lv_area_t a;
@@ -160,7 +159,6 @@ static lv_obj_t *tile(lv_obj_t *card, int x, int y, int w, int h, int value)
 {
     lv_obj_t *t = ui_box(card, x, y, w, h);
 
-    lv_obj_set_style_bg_color(t, ui_c(0x34445C), LV_STATE_PRESSED);
     lv_obj_add_event_cb(t, on_tile, LV_EVENT_CLICKED, (void *)(intptr_t)value);
     return t;
 }
@@ -206,7 +204,7 @@ static void show_page(int p)
     for (int i = 0; i < ntabs; i++) {
         ui_tile_style(tab[i], i == p ? UI_TILE_CYAN : UI_TILE_NORMAL);
         lv_obj_set_style_text_color(lv_obj_get_child(tab[i], 0),
-                                    ui_c(i == p ? UI_BG0 : UI_FG), 0);
+                                    ui_c(UI_FG), 0);
     }
 }
 
@@ -240,7 +238,6 @@ void ui_mode_popup_open(const struct ui_mode_item *modes, int n, int current,
 
         lv_obj_set_ext_click_area(t, 4);
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_color(t, ui_c(0x34445C), LV_STATE_PRESSED);
         lv_obj_add_event_cb(t, on_tab, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         l = ui_text(t, &ui_font_bold_16, UI_FG, i ? "2" : "1");
         lv_obj_center(l);
@@ -274,14 +271,12 @@ void ui_filter_popup_open(const char *title, const struct ui_filter_item *f, int
         lv_obj_add_event_cb(t, draw_passband, LV_EVENT_DRAW_MAIN_END, 0);
         fil[i].tile = t;
         fil[i].enabled = f[i].enabled;
-        fil[i].name = ui_text(t, &ui_font_semi_14, UI_DIM, f[i].name);
-        lv_obj_set_pos(fil[i].name, 10, 8);
         if (hz >= 1000)
             lv_snprintf(bw, sizeof bw, "%d.%dk", hz / 1000, hz % 1000 / 100);
         else
             lv_snprintf(bw, sizeof bw, "%d", hz);
         fil[i].bw = ui_text(t, &ui_font_bold_18, UI_FG, hz ? bw : "-");
-        lv_obj_align(fil[i].bw, LV_ALIGN_TOP_RIGHT, -10, 6);
+        lv_obj_align(fil[i].bw, LV_ALIGN_TOP_MID, 0, 6);  /* its width alone: no number */
         show_filter(i);
     }
 }

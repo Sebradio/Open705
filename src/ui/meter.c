@@ -18,8 +18,8 @@
 #define ROW_H  13                       /* a row of figures (the font's line) */
 #define FIG_UP (-1)                     /* the rows from the meter's top: the S figures (baseline 9), */
 #define RULE_UP 12                      /* the rule under them, ticks up, */
-#define BAR_Y  14                       /* the bar, */
-#define BAR_H  5
+#define BAR_Y  15                       /* the bar, 2 px clear of either rule, */
+#define BAR_H  4
 #define RULE_LOW 21                     /* the lower rule, ticks up to the bar, */
 #define FIG_LOW 22                      /* the lower figures (cap top 25) */
 #define LINE   0x787E88                 /* the rules and ticks, dim grey */

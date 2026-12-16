@@ -1,7 +1,10 @@
 /* The status bar along the top of the main screen (status_bar.c), laid
  * out as the stock screen's:
  *
- *   8.2V              gps wifi bt                     usb sd  12:34
+ *   TX 8.2V           gps wifi bt                     usb sd  12:34
+ *
+ * "TX", red in a red frame as stock's, while transmitting; its place
+ * stays while receiving, so the supply does not move.
  *
  * The icons are drawn shapes, coloured by state: grey off, amber on the
  * way, green working, red failed. The functions' tags (P.AMP1, NB...) and
@@ -15,6 +18,7 @@
 #define UI_STATUS_HEIGHT 22                  /* its height */
 
 struct ui_status {
+    bool tx;                            /* transmitting */
     int volts_x10;                      /* supply; < 0 unknown */
     int minutes;                        /* the clock: minutes of the day, local time; < 0 unknown */
     enum { UI_GPS_OFF, UI_GPS_NO_FIX, UI_GPS_FIX } gps;

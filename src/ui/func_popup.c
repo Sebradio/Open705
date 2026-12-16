@@ -46,10 +46,10 @@ void ui_func_popup_set(int i, const struct ui_func_item *it)
     else
         lv_obj_remove_flag(tiles[i].tile, LV_OBJ_FLAG_CLICKABLE);
     lv_label_set_text(tiles[i].name, it->name);
-    lv_obj_set_style_text_color(tiles[i].name, ui_c(!it->enabled ? UI_FAINT : lit ? UI_BG0 : UI_FG), 0);
+    lv_obj_set_style_text_color(tiles[i].name, ui_c(!it->enabled ? UI_FAINT : UI_FG), 0);
     lv_label_set_text(tiles[i].value, it->enabled ? it->value : "-");
     lv_obj_set_style_text_color(tiles[i].value,
-                                ui_c(!it->enabled ? UI_FAINT : lit ? 0x0A2832 : UI_DIM), 0);
+                                ui_c(!it->enabled ? UI_FAINT : lit ? 0xC8E4FF : UI_DIM), 0);
 }
 
 void ui_func_popup_open(const struct ui_func_item *items, int n, const char *where,
@@ -67,7 +67,6 @@ void ui_func_popup_open(const struct ui_func_item *items, int n, const char *whe
     for (int i = 0; i < ntiles; i++) {
         lv_obj_t *t = ui_box(card, 14 + i * 88, 30, 82, 64);
 
-        lv_obj_set_style_bg_color(t, ui_c(0x34445C), LV_STATE_PRESSED);
         lv_obj_add_event_cb(t, on_tile, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         tiles[i].tile = t;
         tiles[i].name = ui_text(t, &ui_font_bold_16, UI_FG, "");
