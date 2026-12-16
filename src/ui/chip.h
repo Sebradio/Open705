@@ -12,6 +12,8 @@ enum ui_chip_look {
     UI_CHIP_GREEN,                      /* dark text on green: band and mode */
     UI_CHIP_OUTLINE,                    /* cyan text, cyan outline: the filter */
     UI_CHIP_GREY,                       /* dark text on grey: the other VFO's letter */
+    UI_CHIP_KEY,                        /* white text on a raised grey key (ui_tile_style): the filter */
+    UI_CHIP_KEY_ON,                     /* white text on a raised blue key: the mode */
 };
 
 /* A chip at x, y, @w wide (0: as wide as the text plus padding) and @h high */

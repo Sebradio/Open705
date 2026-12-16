@@ -52,7 +52,6 @@ void ui_band_popup_open(const struct ui_band_item *items, int current, const cha
         ui_tile_style(t, !it->enabled ? UI_TILE_OFF : cur ? UI_TILE_CYAN : UI_TILE_NORMAL);
         if (it->enabled) {
             lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_style_bg_color(t, ui_c(0x34445C), LV_STATE_PRESSED);
             lv_obj_add_event_cb(t, on_tile, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         }
         /* "FM RADIO": two lines in a smaller font, as the stock key */
@@ -64,7 +63,7 @@ void ui_band_popup_open(const struct ui_band_item *items, int current, const cha
         else
             sp = 0;
         l = ui_text(t, sp ? &ui_font_semi_14 : &ui_font_bold_18,
-                    !it->enabled ? UI_FAINT : cur ? UI_BG0 : UI_FG, text);
+                    !it->enabled ? UI_FAINT : UI_FG, text);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
     }

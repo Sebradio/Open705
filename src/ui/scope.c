@@ -373,8 +373,8 @@ static void relayout(lv_obj_t *o, struct scope *s)
         lv_obj_add_flag(s->wf, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_y(s->marker_wf, WY);
     lv_obj_set_height(s->marker_wf, WH ? WH : 1);
-    lv_obj_set_pos(s->frame, 0, SY);
-    lv_obj_set_height(s->frame, SH + WH);
+    lv_obj_set_pos(s->frame, 0, 0);     /* round it all: the header, the pictures, the frequencies */
+    lv_obj_set_height(s->frame, HH + SH + WH + UI_SCOPE_AXIS_H);
     lv_obj_set_y(s->edge[0], SY);
     lv_obj_align(s->edge[1], LV_ALIGN_TOP_RIGHT, -3, SY);
     for (int k = 0; k < COLS - 1; k++) {
@@ -430,11 +430,19 @@ lv_obj_t *ui_scope_create(lv_obj_t *parent, int y)
     lv_obj_set_pos(s->edge[0], 3, SY);
     s->edge[1] = label(o, UI_FG, "");
     lv_obj_align(s->edge[1], LV_ALIGN_TOP_RIGHT, -3, SY);
-    /* a frame round the spectrum and the waterfall, as stock's */
+    /* a frame round the whole scope (header, spectrum, waterfall, the
+     * frequencies under them), as stock's */
     s->frame = ui_box(o, 0, SY, W, 1);
     lv_obj_set_style_border_width(s->frame, 1, 0);
     lv_obj_set_style_border_color(s->frame, ui_c(C_FRAME), 0);
     lv_obj_remove_flag(s->frame, LV_OBJ_FLAG_CLICKABLE);
+    {                                   /* ... and a line between the header and the spectrum */
+        lv_obj_t *l = ui_box(o, 0, SY - 1, W, 1);
+
+        lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(l, ui_c(C_FRAME), 0);
+        lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    }
     s->marker_wf = ui_box(o, 0, WY, 1, WH);
     lv_obj_set_style_bg_opa(s->marker_wf, LV_OPA_COVER, 0);
     lv_obj_add_flag(s->marker_wf, LV_OBJ_FLAG_HIDDEN);

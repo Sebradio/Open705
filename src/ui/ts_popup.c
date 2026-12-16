@@ -35,7 +35,7 @@ static void show(int i)
     bool c = i == cur;
 
     ui_tile_style(tiles[i].tile, c ? UI_TILE_CYAN : UI_TILE_NORMAL);
-    lv_obj_set_style_text_color(tiles[i].label, ui_c(c ? UI_BG0 : UI_FG), 0);
+    lv_obj_set_style_text_color(tiles[i].label, ui_c(UI_FG), 0);
 }
 
 static void on_tile(lv_event_t *e)
@@ -67,7 +67,6 @@ void ui_ts_popup_open(const char *title, const char *const *names, int n, int cu
         lv_obj_t *t = ui_box(card, 14 + i % COLS * PITCH, 30 + i / COLS * 46, TILE_W, 40);
 
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_color(t, ui_c(0x34445C), LV_STATE_PRESSED);
         lv_obj_add_event_cb(t, on_tile, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         tiles[i].tile = t;
         tiles[i].label = ui_text(t, &ui_font_bold_16, UI_FG, names[i]);

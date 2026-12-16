@@ -24,6 +24,11 @@ lv_obj_t *ui_chip_create(lv_obj_t *parent, const lv_font_t *font, int x, int y, 
 
 void ui_chip_set_look(lv_obj_t *c, enum ui_chip_look look)
 {
+    if (look == UI_CHIP_KEY || look == UI_CHIP_KEY_ON) {   /* touched: looks a key */
+        ui_tile_style(c, look == UI_CHIP_KEY_ON ? UI_TILE_CYAN : UI_TILE_NORMAL);
+        lv_obj_set_style_text_color(c, ui_c(UI_FG), 0);
+        return;
+    }
     static const struct { uint32_t text, bg, edge; uint8_t filled, outlined; } looks[] = {
         [UI_CHIP_OFF]     = { UI_FAINT, 0,        UI_EDGE_DIM, 0, 1 },
         [UI_CHIP_ON]      = { UI_FG,    0,        UI_EDGE,     0, 1 },

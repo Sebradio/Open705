@@ -1,19 +1,21 @@
-/* The soft keys: a row of panels, each with a name label, a value label and
- * an underline; a press lightens the key, a click calls back with its
- * index. A key given a hold (ui_softkeys_hold) calls the hold callback
+/* The soft keys: a row of raised tiles (ui_tile_style), each with a name
+ * label and a value label (or the name alone); the active key blue; a
+ * press lightens the key, a click calls back with its index. A key given a hold (ui_softkeys_hold) calls the hold callback
  * when held, and then not the click one at the release. */
 #include "softkeys.h"
 #include "popup.h"
 #include "theme.h"
 
 struct key {
-    lv_obj_t *obj, *name, *value, *bar;
-    bool active, enabled;
+    lv_obj_t *obj, *name, *value;
+    const lv_font_t *alone;             /* the name alone: its font (ui_softkeys_font) */
+    bool active, enabled, two;          /* ...; showing a name and a value */
     bool holds, held;                   /* it has a hold; this press was one */
 };
 
 struct keys {
     int count;
+    bool names_only;                    /* the values not shown: the names alone */
     ui_softkey_cb cb, hold_cb;
     struct key key[UI_SOFTKEYS_MAX];
 };
@@ -57,22 +59,23 @@ static void on_long(lv_event_t *e)
 
 static void restyle(struct key *k)
 {
-    uint32_t edge = k->active ? UI_CYAN : 0x283444;
-
-    lv_obj_set_style_border_color(k->obj, ui_c(edge), 0);
-    lv_obj_set_style_text_color(k->value, ui_c(!k->enabled ? UI_FAINT : k->active ? UI_CYAN : UI_FG), 0);
-    lv_obj_set_style_text_color(k->name, ui_c(k->enabled ? UI_DIM : UI_FAINT), 0);
-    if (k->active)
-        lv_obj_remove_flag(k->bar, LV_OBJ_FLAG_HIDDEN);
-    else
-        lv_obj_add_flag(k->bar, LV_OBJ_FLAG_HIDDEN);
+    ui_tile_style(k->obj, !k->enabled ? UI_TILE_OFF : k->active ? UI_TILE_CYAN : UI_TILE_NORMAL);
+    /* the name white, the value under it dimmer; a name alone white */
+    lv_obj_set_style_text_color(k->name, ui_c(k->enabled ? UI_FG : UI_FAINT), 0);
+    lv_obj_set_style_text_color(k->value, ui_c(!k->enabled ? UI_FAINT : !k->two ? UI_FG
+                                                : k->active ? 0xC8E0FF : 0xA8B2C2), 0);
 }
 
 lv_obj_t *ui_softkeys_create(lv_obj_t *parent, int count, ui_softkey_cb cb)
 {
-    lv_obj_t *o = ui_box(parent, 0, UI_SOFTKEYS_Y, LV_HOR_RES, UI_SOFTKEYS_HEIGHT);
+    return ui_softkeys_create_right(parent, count, count, cb);
+}
+
+lv_obj_t *ui_softkeys_create_right(lv_obj_t *parent, int count, int slots, ui_softkey_cb cb)
+{
+    int w = LV_HOR_RES / (slots > count ? slots : count), x = LV_HOR_RES - count * w;
+    lv_obj_t *o = ui_box(parent, x, UI_SOFTKEYS_Y, LV_HOR_RES - x, UI_SOFTKEYS_HEIGHT);
     struct keys *ks = lv_malloc_zeroed(sizeof *ks);
-    int w = LV_HOR_RES / count;
 
     ks->count = count > UI_SOFTKEYS_MAX ? UI_SOFTKEYS_MAX : count;
     ks->cb = cb;
@@ -81,22 +84,14 @@ lv_obj_t *ui_softkeys_create(lv_obj_t *parent, int count, ui_softkey_cb cb)
     for (int i = 0; i < ks->count; i++) {
         struct key *k = &ks->key[i];
 
-        k->obj = ui_box(o, i * w + 2, 0, w - 4, UI_SOFTKEYS_HEIGHT);
-        ui_panel_style(k->obj, 6, UI_KEY, UI_KEY_HI, 0x283444);
+        k->obj = ui_box(o, i * w + 1, 0, w - 2, UI_SOFTKEYS_HEIGHT);
         lv_obj_add_flag(k->obj, LV_OBJ_FLAG_CLICKABLE);
-        /* pressed: lighter */
-        lv_obj_set_style_bg_color(k->obj, ui_c(0x34445C), LV_STATE_PRESSED);
-        lv_obj_set_style_bg_grad_color(k->obj, ui_c(0x222E40), LV_STATE_PRESSED);
         lv_obj_add_event_cb(k->obj, on_click, LV_EVENT_CLICKED, ks);
         lv_obj_add_event_cb(k->obj, on_press, LV_EVENT_PRESSED, ks);
         lv_obj_add_event_cb(k->obj, on_long, LV_EVENT_LONG_PRESSED, ks);
-        k->name = ui_text(k->obj, &ui_font_semi_12, UI_DIM, "");
+        k->name = ui_text(k->obj, &ui_font_semi_14, UI_FG, "");
         k->value = ui_text(k->obj, &ui_font_bold_16, UI_FG, "");
-        k->bar = ui_box(k->obj, 0, 0, 20, 2);
-        lv_obj_set_style_bg_opa(k->bar, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(k->bar, ui_c(UI_CYAN), 0);
-        lv_obj_set_style_radius(k->bar, 1, 0);
-        lv_obj_align(k->bar, LV_ALIGN_BOTTOM_MID, 0, -1);
+        k->alone = &ui_font_bold_16;
         k->enabled = true;
         restyle(k);
     }
@@ -111,7 +106,7 @@ void ui_softkeys_set(lv_obj_t *o, int i, const char *name, const char *value, bo
     if (i < 0 || i >= ks->count)
         return;
     k = &ks->key[i];
-    if (!value)
+    if (!value || ks->names_only)
         value = "";
     /* with no value the name takes the value's place, centred */
     const char *top = value[0] ? name : "", *big = value[0] ? value : name;
@@ -119,12 +114,18 @@ void ui_softkeys_set(lv_obj_t *o, int i, const char *name, const char *value, bo
     if (lv_strcmp(lv_label_get_text(k->name), top) || lv_strcmp(lv_label_get_text(k->value), big)) {
         lv_label_set_text(k->name, top);
         lv_label_set_text(k->value, big);
-        if (value[0]) {
-            lv_obj_align(k->name, LV_ALIGN_TOP_MID, 0, 2);
-            lv_obj_align(k->value, LV_ALIGN_BOTTOM_MID, 0, -3);
+        k->two = value[0] != 0;
+        if (k->two) {
+            /* two lines of 14 px in 30: the labels' empty rows (over the
+             * capitals, under the baseline) outside the key */
+            lv_obj_set_style_text_font(k->value, &ui_font_semi_14, 0);
+            lv_obj_align(k->name, LV_ALIGN_TOP_MID, 0, -2);
+            lv_obj_align(k->value, LV_ALIGN_BOTTOM_MID, 0, 2);
         } else {
+            lv_obj_set_style_text_font(k->value, k->alone, 0);
             lv_obj_align(k->value, LV_ALIGN_CENTER, 0, 0);
         }
+        restyle(k);
     }
     if (active != k->active) {
         k->active = active;
@@ -146,8 +147,10 @@ void ui_softkeys_font(lv_obj_t *o, int i, const lv_font_t *font)
 {
     struct keys *ks = lv_obj_get_user_data(o);
 
-    if (i >= 0 && i < ks->count)
+    if (i >= 0 && i < ks->count) {
+        ks->key[i].alone = font;
         lv_obj_set_style_text_font(ks->key[i].value, font, 0);
+    }
 }
 
 void ui_softkeys_return(lv_obj_t *o, int i)
@@ -168,4 +171,11 @@ void ui_softkeys_hold(lv_obj_t *o, int i, ui_softkey_cb cb)
         return;
     ks->hold_cb = cb;
     ks->key[i].holds = true;
+}
+
+void ui_softkeys_names_only(lv_obj_t *o)
+{
+    struct keys *ks = lv_obj_get_user_data(o);
+
+    ks->names_only = true;
 }

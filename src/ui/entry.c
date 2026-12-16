@@ -68,9 +68,8 @@ static void key(lv_obj_t *card, int x, int y, int w, int h, const char *label, i
 
     lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
     ui_tile_style(t, hi ? UI_TILE_CYAN : UI_TILE_NORMAL);
-    lv_obj_set_style_bg_color(t, ui_c(0x34445C), LV_STATE_PRESSED);
     lv_obj_add_event_cb(t, on_key, LV_EVENT_CLICKED, (void *)(intptr_t)k);
-    l = ui_text(t, &ui_font_bold_16, hi ? UI_BG0 : UI_FG, label);
+    l = ui_text(t, &ui_font_bold_16, UI_FG, label);
     lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
 }
 

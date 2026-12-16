@@ -114,7 +114,7 @@ static void show(void)
         else
             lv_obj_remove_flag(tile[i].tile, LV_OBJ_FLAG_HIDDEN);
         ui_tile_style(tile[i].tile, off ? UI_TILE_OFF : cur ? UI_TILE_CYAN : UI_TILE_NORMAL);
-        lv_obj_set_style_text_color(tile[i].label, ui_c(off ? UI_FAINT : cur ? UI_BG0 : UI_FG), 0);
+        lv_obj_set_style_text_color(tile[i].label, ui_c(off ? UI_FAINT : UI_FG), 0);
     }
     for (int k = 0; k < 2; k++) {
         if (view.fix)
@@ -131,8 +131,8 @@ static void show(void)
         bool off = full_khz > view.max_khz, cur = view.khz == full_khz;
 
         ui_tile_style(full_t, off ? UI_TILE_OFF : cur ? UI_TILE_CYAN : UI_TILE_NORMAL);
-        lv_obj_set_style_text_color(full_l, ui_c(off ? UI_FAINT : cur ? UI_BG0 : UI_FG), 0);
-        lv_obj_set_style_text_color(full_cap, ui_c(off ? UI_FAINT : cur ? UI_BG0 : UI_DIM), 0);
+        lv_obj_set_style_text_color(full_l, ui_c(off ? UI_FAINT : UI_FG), 0);
+        lv_obj_set_style_text_color(full_cap, ui_c(off ? UI_FAINT : cur ? UI_FG : UI_DIM), 0);
     }
 }
 
@@ -171,7 +171,6 @@ static lv_obj_t *tile_at(lv_obj_t *card, int x, int y, int w, int h, const char 
     lv_obj_t *t = ui_box(card, x, y, w, h), *l;
 
     lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(t, ui_c(0x34445C), LV_STATE_PRESSED);
     lv_obj_add_event_cb(t, cb, LV_EVENT_CLICKED, (void *)arg);
     ui_tile_style(t, UI_TILE_NORMAL);
     l = ui_text(t, &ui_font_bold_16, UI_FG, text);

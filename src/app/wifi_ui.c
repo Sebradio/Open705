@@ -48,7 +48,6 @@ static lv_obj_t *key(lv_obj_t *parent, int x, int y, int kw, int kh, int id, con
     lv_obj_t *k = ui_box(parent, x, y, kw, kh);
 
     ui_tile_style(k, UI_TILE_NORMAL);
-    lv_obj_set_style_bg_color(k, ui_c(0x34445C), LV_STATE_PRESSED);
     lv_obj_add_flag(k, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(k, on_key, LV_EVENT_CLICKED, (void *)(intptr_t)id);
     if (*name)
@@ -153,7 +152,6 @@ static void fill_list(const struct wifi_status *s)
         lv_obj_t *r = ui_box(w.list_rows, 0, i * (NET_H + 4), lv_obj_get_width(w.list_rows) - 8, NET_H), *l;
 
         ui_tile_style(r, UI_TILE_NORMAL);
-        lv_obj_set_style_bg_color(r, ui_c(0x34445C), LV_STATE_PRESSED);
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(r, on_net, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         l = ui_text(r, &ui_font_bold_16, UI_FG, s->scan[i].ssid);

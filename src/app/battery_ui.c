@@ -34,7 +34,6 @@ static lv_obj_t *key(lv_obj_t *parent, int x, int y, int kw, int kh, int id, con
     lv_obj_t *k = ui_box(parent, x, y, kw, kh);
 
     ui_tile_style(k, UI_TILE_NORMAL);
-    lv_obj_set_style_bg_color(k, ui_c(0x34445C), LV_STATE_PRESSED);
     lv_obj_add_flag(k, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(k, on_key, LV_EVENT_CLICKED, (void *)(intptr_t)id);
     if (*name)
