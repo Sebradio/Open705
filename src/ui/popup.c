@@ -96,10 +96,8 @@ lv_obj_t *ui_popup_push(int x, int y, int w, int h, const char *title, ui_popup_
     ret = ui_box(card, 0, 0, UI_POPUP_RETURN_W, UI_POPUP_RETURN_H);
     lv_obj_align(ret, LV_ALIGN_BOTTOM_RIGHT, -10, -8);
     lv_obj_set_ext_click_area(ret, 4);
-    ui_panel_style(ret, 6, UI_KEY, UI_KEY_HI, UI_CYAN);
+    ui_tile_style(ret, UI_TILE_NORMAL);
     lv_obj_add_flag(ret, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(ret, ui_c(0x34445C), LV_STATE_PRESSED);
-    lv_obj_set_style_bg_grad_color(ret, ui_c(0x222E40), LV_STATE_PRESSED);
     ui_return_icon(ret);
     lv_obj_add_event_cb(ret, on_close, LV_EVENT_CLICKED, 0);
     l->dim = dim;

@@ -79,6 +79,7 @@
 #include "theme.h"
 #include "bt.h"
 #include "usb.h"
+#include "warn.h"
 #include "wifi.h"
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
 
@@ -94,6 +95,9 @@ static const int spans[] = { 5, 10, 20, 50, 100, 200, 500, 1000,
 #define N_SPANS ((int)(sizeof spans / sizeof spans[0]))
 
 static lv_obj_t *screen, *scope;       /* the layout's screen; its scope, or 0 */
+/* the one-line frequency (EXPD) and its dim leading zeros, a label of their
+ * own just left of it, as the large digits' (freq.c) */
+static lv_obj_t *freq_line, *freq_zeros, *freq_mark;   /* ... and its step mark */
 static int demo;
 static int span_shown = -1;             /* the span the scope shows, kHz across */
 static int ready_shown = -1;            /* what the scope's note last said: */
@@ -611,9 +615,9 @@ static struct ui_mode_item modes[RADIO_MODES] = {
     { "DV", "D-STAR", false }, { "DMR", 0, false }, { "YSF", "C4FM", false }, { "P25", 0, false },
     { "M17", 0, false }, { "NXDN-N", "4800", false }, { "NXDN", "9600", false },
 };
-static struct ui_filter_item filters[] = {
-    { "FIL1", 0, false }, { "FIL2", 0, false }, { "FIL3", 0, false },
-};
+/* the three filters: known by their widths alone (the DSP's, any width
+ * it is given), not numbered */
+static struct ui_filter_item filters[3];
 
 /* each mode's FIL1..3 widths, Hz, from the passbands the stock screen showed
  * (DSP.md "Filter passband") [VM]; WFM has none */
@@ -847,6 +851,168 @@ static void on_freq(lv_event_t *e)
             ts_toggle();
             radio_ui_update();
         }
+    }
+}
+
+/* in "7.074.00", the index of the digit a tuning step of @step Hz moves
+ * (its highest: 8.33 kHz the 1 kHz digit), as freq.c; -1 none (under 10 Hz) */
+static int step_digit(const char *text, uint32_t step)
+{
+    static const uint32_t steps[] = { 1000000, 100000, 10000, 1000, 100, 10 };
+    int k = -1, dot1, dot2;
+
+    for (int i = 5; i >= 0; i--)
+        if (step >= steps[i])
+            k = i;
+    if (k < 0 || step > 9999999)
+        return -1;
+    for (dot1 = 0; text[dot1] && text[dot1] != '.'; dot1++)
+        ;
+    for (dot2 = dot1 + 1; text[dot2] && text[dot2] != '.'; dot2++)
+        ;
+    return k == 0 ? dot1 - 1 : k <= 3 ? dot1 + k : dot2 + k - 3;
+}
+
+/* "1.1 W" from mW */
+static void watts(char *t, int size, int mw)
+{
+    lv_snprintf(t, size, "%d.%d W", mw / 1000, mw % 1000 / 100);
+}
+
+/* The PA's protection on the screen (ui/warn.c): while it holds the power
+ * under RF POWER's, a bubble says why and what is left ("SWR 3.2: power
+ * reduced", "10 W -> 1.1 W") and a tag says "SWR" or "PA", until a second
+ * after it lets go; a transmission it ended, three seconds. A high SWR at
+ * a power too low to fold back (SWR_WARN for 0.3 s, until under
+ * SWR_CLEAR) is said too: the antenna may be off. */
+#define SWR_WARN  30
+#define SWR_CLEAR 25
+volatile int radio_ui_warn_test;
+
+/* an SWR x 10 as shown: "3.2", "23" from 10 up, ">99" for a total
+ * reflection (radio_tx_swr_x10's 999: too much to work out), "?" none */
+static const char *swr_text(int swr)
+{
+    static char t[8];
+
+    if (swr < 0)
+        return "?";
+    if (swr >= 999)
+        return ">99";
+    if (swr >= 100)
+        lv_snprintf(t, sizeof t, "%d", (swr + 5) / 10);
+    else
+        lv_snprintf(t, sizeof t, "%d.%d", swr / 10, swr % 10);
+    return t;
+}
+
+/* the warning's tag: "SWR 3.2" (@swr x 10), or with @swr -2 the PA's
+ * current, "PA 2.8A" */
+static const char *swr_tag(int swr, int ma)
+{
+    static char t[16];
+
+    if (swr == -2)
+        lv_snprintf(t, sizeof t, "PA %d.%dA", ma / 1000, ma % 1000 / 100);
+    else
+        lv_snprintf(t, sizeof t, "SWR %s", swr_text(swr));
+    return t;
+}
+
+static void tx_warning(void)
+{
+    static unsigned trips;
+    static TickType_t until;            /* the bubble stays till then */
+    static TickType_t high_since;       /* the SWR over SWR_WARN since, 0 not */
+    static int high;                    /* ... said */
+    TickType_t now = xTaskGetTickCount();
+    char a[40], b[40], w1[12], w2[12];
+    int swr = radio_tx.on ? radio_tx_swr : -1;
+
+    if (swr >= SWR_WARN) {
+        if (!high_since)
+            high_since = now;
+        if (now - high_since >= pdMS_TO_TICKS(300))
+            high = 1;
+    } else {
+        high_since = 0;
+        if (swr < SWR_CLEAR)
+            high = 0;
+    }
+
+    if (radio_ui_warn_test) {           /* "ui warn": made-up figures */
+        radio_ui_warn_test = 0;
+        ui_warn_show("SWR 3.2: power reduced", "10.0 W  ->  1.1 W", "SWR 3.2");
+        until = now + pdMS_TO_TICKS(5000);
+        return;
+    }
+    if (radio_tx_trips != trips) {
+        trips = radio_tx_trips;
+        lv_snprintf(a, sizeof a, "TX stopped: %s", (const char *)radio_tx_tripped);
+        ui_warn_show(a, "the PA drew too much", "PA");
+        until = now + pdMS_TO_TICKS(3000);
+        return;
+    }
+    if (radio_tx_fold != RADIO_FOLD_NONE && radio_tx.on) {
+        int swr = radio_tx_fold_swr, ma = radio_tx_fold_ma, po = radio_tx_po_mw(radio.band, radio_tx.now[0]);
+
+        if (radio_tx_fold == RADIO_FOLD_SWR) {
+            lv_snprintf(a, sizeof a, "SWR %s: power reduced", swr_text(swr));
+        } else {
+            lv_snprintf(a, sizeof a, "PA %d.%d A: power reduced", ma / 1000, ma % 1000 / 100);
+        }
+        watts(w1, sizeof w1, radio_tx_power * 100);         /* RF POWER of 10 W */
+        if (po >= 0) {
+            watts(w2, sizeof w2, po);
+            lv_snprintf(b, sizeof b, "%s  ->  %s", w1, w2);
+        } else {
+            lv_snprintf(b, sizeof b, "under the %s asked for", w1);
+        }
+        ui_warn_show(a, b, swr_tag(radio_tx_fold == RADIO_FOLD_SWR ? swr : -2, ma));
+        until = now + pdMS_TO_TICKS(1000);
+        return;
+    }
+    if (high) {                         /* high, but the power too low to fold back */
+        int po = radio_tx_po_mw(radio.band, radio_tx.now[0]);
+
+        lv_snprintf(a, sizeof a, "SWR %s: check the antenna", swr_text(swr));
+        if (po >= 0) {
+            watts(w2, sizeof w2, po);
+            lv_snprintf(b, sizeof b, "%s: low enough, not reduced", w2);
+        } else {
+            lv_snprintf(b, sizeof b, "low power: not reduced");
+        }
+        ui_warn_show(a, b, swr_tag(swr, 0));
+        until = now + pdMS_TO_TICKS(1000);
+        return;
+    }
+    if (until && (int32_t)(now - until) >= 0) {
+        until = 0;
+        ui_warn_hide();
+    }
+}
+
+/* the filter chip's picture: a passband (a trapezoid) at its left, in
+ * the chip's text colour */
+static void draw_filter_icon(lv_event_t *e)
+{
+    lv_obj_t *o = lv_event_get_target(e);
+    lv_draw_line_dsc_t d;
+    lv_area_t a;
+    int x, y;
+    static const int8_t pt[4][2] = { { 0, 9 }, { 4, 0 }, { 12, 0 }, { 16, 9 } };
+
+    lv_obj_get_coords(o, &a);
+    x = a.x1 + 8;
+    y = (a.y1 + a.y2) / 2 - 4;
+    lv_draw_line_dsc_init(&d);
+    d.color = lv_obj_get_style_text_color(o, 0);
+    d.width = 2;
+    d.round_start = d.round_end = 1;
+    for (int i = 0; i < 3; i++) {
+        d.p1.x = x + pt[i][0], d.p1.y = y + pt[i][1];
+        d.p2.x = x + pt[i + 1][0], d.p2.y = y + pt[i + 1][1];
+        lv_draw_line(lv_event_get_layer(e), &d);
     }
 }
 
@@ -1192,6 +1358,7 @@ static void get(int bind, struct ui_value *v)
     switch (bind) {
     case B_STATUS:
         status = (struct ui_status){
+            .tx = radio_tx.on != 0,
             .volts_x10 = radio_vd_mv < 0 ? -1 : (radio_vd_mv + 50) / 100,
             .minutes = local_minutes(),
         };
@@ -1227,6 +1394,32 @@ static void get(int bind, struct ui_value *v)
         lv_snprintf(text, sizeof text, "%lu.%03lu.%02lu", (unsigned long)(hz / 1000000),
                     (unsigned long)(hz / 1000 % 1000), (unsigned long)(hz % 1000 / 10));
         v->text = text;
+        if (freq_zeros) {               /* "0" / "00" before it, up to three MHz digits */
+            const lv_font_t *f = lv_obj_get_style_text_font(freq_line, 0);
+            const char *z = hz >= 100000000 ? "" : hz >= 10000000 ? "0" : "00";
+
+            if (lv_strcmp(lv_label_get_text(freq_zeros), z))
+                lv_label_set_text(freq_zeros, z);
+            /* the line's right end does not move (top_right in the layout),
+             * even before its new text is laid out: from there back over
+             * the figures, then the zeros */
+            int x = lv_obj_get_x(freq_line) + lv_obj_get_width(freq_line)
+                    - lv_text_get_width(text, lv_strlen(text), f, 0);
+            int at = step_digit(text, step_of(tuned_mode()));
+
+            lv_obj_set_pos(freq_zeros, x - lv_text_get_width(z, lv_strlen(z), f, 0),
+                           lv_obj_get_y(freq_line));
+            /* the step mark over its digit, as on the large frequency */
+            if (at < 0) {
+                lv_obj_add_flag(freq_mark, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                x += lv_text_get_width(text, at, f, 0) + ui_freq_digit_middle(f, text[at])
+                     - UI_FREQ_MARK_W / 2;      /* over the digit's middle as drawn */
+                lv_obj_set_pos(freq_mark, x, lv_obj_get_y(freq_line) + ui_freq_digit_top(f)
+                               - UI_FREQ_MARK_H - UI_FREQ_MARK_GAP);
+                lv_obj_remove_flag(freq_mark, LV_OBJ_FLAG_HIDDEN);
+            }
+        }
         break;
     }
     case B_S_TEXT: {                    /* the signal in figures (EXPD): "S7", "S9+20" */
@@ -1275,12 +1468,8 @@ static void get(int bind, struct ui_value *v)
             v->enabled = false;
             break;
         }
-        if (bind == B_FILTER)
-            lv_snprintf(text, sizeof text, "FIL%d %s", filter_now() + 1,
-                        bw_text(filter_bw[radio.mode][filter_now()]));
-        else
-            lv_snprintf(text, sizeof text, "FIL%d", filter_now() + 1);
-        v->text = text;
+        /* its width: "2.4k" (the chip draws a passband before it) */
+        v->text = bw_text(filter_bw[radio.mode][filter_now()]);
         break;
     case B_KEY_AGC: {
         static const char *const agc_names[3] = { "FAST", "MID", "SLOW" };
@@ -1401,12 +1590,20 @@ static void setup_scope(void)
     lv_obj_t *f;
 
     ready_shown = -1;                   /* a new scope: its note again */
+    freq_line = freq_zeros = freq_mark = 0;    /* the old screen's are gone */
+    if ((f = ui_layout_find("filter_chip"))) {     /* a passband before the width */
+        lv_obj_set_style_pad_left(f, 20, 0);
+        lv_obj_add_event_cb(f, draw_filter_icon, LV_EVENT_DRAW_MAIN_END, 0);
+    }
     if ((f = ui_layout_find("freq"))) {
         lv_obj_add_flag(f, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(f, on_freq, LV_EVENT_SHORT_CLICKED, 0);    /* not after a hold */
         lv_obj_add_event_cb(f, on_freq, LV_EVENT_LONG_PRESSED, 0);
     }
     if ((f = ui_layout_find("freq_line"))) {   /* the scope enlarged: the same */
+        freq_line = f;
+        freq_zeros = ui_text(lv_obj_get_parent(f), lv_obj_get_style_text_font(f, 0), 0x343E4E, "");
+        freq_mark = ui_freq_mark_create(lv_obj_get_parent(f));
         lv_obj_add_flag(f, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_ext_click_area(f, 6);
         lv_obj_add_event_cb(f, on_freq_line, LV_EVENT_SHORT_CLICKED, 0);
@@ -1733,6 +1930,7 @@ void radio_ui_update(void)
             menu_ui_note(t);
         }
     }
+    tx_warning();
     if (ui_span_popup_is_open()) {      /* the span and edges as they are now */
         struct ui_span_view v = span_view();
 

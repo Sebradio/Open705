@@ -163,7 +163,8 @@ struct radio_tx_state {
     uint32_t t0, until, ms;             /* ticks: started, ends; ms: the last one's length */
     uint32_t p3;                        /* RXS, VRXS, URXS as they were */
     uint8_t fidv, didv;                 /* the PA's bias used */
-    uint8_t drive;                      /* the drive used */
+    uint8_t drive;                      /* the drive used (lowered by the protection) */
+    uint32_t ms_on;                     /* polls since it started (the protection's) */
     volatile int now[3], max[3], idle[3];   /* FORL, REFL, IDL: now, highest, before */
     volatile int alcl, alcl_max, alcl_min;  /* the sub-CPU's ALC reading: last, highest, lowest */
     uint16_t an_rx[8], an_tx[8];        /* every ADC input before, during (last) */
@@ -198,6 +199,17 @@ extern const char *(*radio_tx_check)(int mode);
 extern volatile const char *radio_tx_refused;
 extern volatile int radio_tx_refused_band;  /* 1: radio_tx_refused is the whole reason */
 extern volatile unsigned radio_tx_refusals;
+/* a transmission the PA's protection ended (too much current; a high SWR
+ * only folds the power back): why ("PA 3.5 A"), and a count for the
+ * screen's note (radio.c tx_protect) */
+extern volatile const char *radio_tx_tripped;
+extern volatile unsigned radio_tx_trips;
+/* while the protection holds the power under RF POWER's: why, and the
+ * SWR x 10 (-1 none) and the PA's current (mA) at the last poll */
+enum { RADIO_FOLD_NONE, RADIO_FOLD_SWR, RADIO_FOLD_CURRENT };
+extern volatile int radio_tx_fold, radio_tx_fold_swr, radio_tx_fold_ma;
+/* the SWR x 10 while transmitting, -1 when there is none to give */
+extern volatile int radio_tx_swr;
 
 /* the reference oscillator's trim, 0..0x1FF (radio.c, REFV) */
 extern int radio_ref;

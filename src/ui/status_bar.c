@@ -15,7 +15,7 @@ static const struct { int x, w; } boxes[I_COUNT] = {
 };
 
 struct bar {
-    lv_obj_t *icon[I_COUNT], *volts, *clock;
+    lv_obj_t *icon[I_COUNT], *volts, *clock, *tx;
     struct ui_status shown;             /* what the icons draw from */
     bool first;
 };
@@ -171,8 +171,14 @@ lv_obj_t *ui_status_bar_create(lv_obj_t *parent)
 
     lv_obj_set_user_data(o, b);
     lv_obj_add_event_cb(o, on_delete, LV_EVENT_DELETE, b);
+    b->tx = ui_box(o, 4, 2, 30, 18);    /* "TX": a red frame, red letters */
+    lv_obj_set_style_radius(b->tx, 2, 0);
+    lv_obj_set_style_border_width(b->tx, 2, 0);
+    lv_obj_set_style_border_color(b->tx, ui_c(UI_RED), 0);
+    lv_obj_center(ui_text(b->tx, &ui_font_bold_16, UI_RED, "TX"));
+    lv_obj_add_flag(b->tx, LV_OBJ_FLAG_HIDDEN);
     b->volts = ui_text(o, &ui_font_semi_14, UI_GREEN, "--.-V");
-    lv_obj_set_pos(b->volts, 6, 2);
+    lv_obj_set_pos(b->volts, 40, 2);
     b->clock = ui_text(o, &ui_font_bold_16, UI_FG, "--:--");
     lv_obj_align(b->clock, LV_ALIGN_TOP_RIGHT, -6, 1);
     for (int i = 0; i < I_COUNT; i++) {
@@ -188,6 +194,12 @@ void ui_status_bar_set(lv_obj_t *o, const struct ui_status *s)
     struct bar *b = lv_obj_get_user_data(o);
     struct ui_status *was = &b->shown;
 
+    if (b->first || s->tx != was->tx) {
+        if (s->tx)
+            lv_obj_remove_flag(b->tx, LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(b->tx, LV_OBJ_FLAG_HIDDEN);
+    }
     if (b->first || s->volts_x10 != was->volts_x10) {
         if (s->volts_x10 < 0)
             lv_label_set_text(b->volts, "--.-V");

@@ -4,6 +4,7 @@
  *   ui demo | nodemo        made-up scope data, for screenshots
  *   ui reload [NAME]        the layout from \IC-705\NAME (LAYOUT.JSN)
  *   ui default              the built-in layout (src/ui/layout/main.jsonc)
+ *   ui warn                 the PA protection's bubble, 5 s, made-up figures
  *
  * At start-up \IC-705\LAYOUT.JSN, if the card has one, replaces the
  * built-in layout; a file with mistakes leaves it, and says why on the
@@ -26,6 +27,7 @@
 #include "call_ui.h"
 #include "voc_cmd.h"
 #include "radio.h"
+#include "radio_ui.h"
 #include "refcal.h"
 #include "watchdog.h"
 #include "wifi.h"
@@ -185,6 +187,11 @@ static int cmd_ui(int argc, char **argv)
     if (same_text(argv[0], "touch") || same_text(argv[0], "key") || same_text(argv[0], "dial")) {
         if (!cmd_inject(argc, argv))
             return CMD_USAGE;
+        say("ok\n");
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "warn")) {
+        radio_ui_warn_test = 1;
         say("ok\n");
         return CMD_OK;
     }
@@ -409,7 +416,7 @@ static int cmd_wifi(int argc, char **argv)
 }
 
 const struct remote_command ui_commands[] = {
-    { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|touch X Y [MS]|key NAME|dial NAME N", 1,
+    { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|warn|touch X Y [MS]|key NAME|dial NAME N", 1,
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
     { "call", "[show OFF|LINE|CARD]", 0, "the digital voice call now, or the last (drivers/call_rx.c); how it shows", cmd_call },
     { "refcal", "[start|stop|meas]", 0, "the reference's calibration; meas: a carrier near here, measured (refcal.c)", cmd_refcal },
