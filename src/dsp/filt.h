@@ -18,6 +18,14 @@ struct lp {
 /* The coefficients for cut-off hz (25 Hz .. 0.45 FS), states to zero. */
 void lp_design(struct lp *f, float hz);
 
+/* The same, in a shape, for the receive filter's SHAPE: LP_SHARP the
+   elliptic above, LP_SOFT an inverse Chebyshev of order 8 (rounded
+   shoulders, no ripple in the passband: 3 dB down at the cut-off, 70 dB
+   from 1.66 times it). */
+#define LP_SHARP 0
+#define LP_SOFT  1
+void lp_design_shape(struct lp *f, float hz, int shape);
+
 /* f's coefficients into g, g's states to zero. */
 void lp_copy(struct lp *g, const struct lp *f);
 

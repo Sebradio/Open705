@@ -65,7 +65,7 @@ volatile int frame_max;         /* the most cycles a machine took a frame */
 volatile int resyncs;           /* times the loop jumped to the newest input */
 
 static const struct rx_machine *rx = &rx_wfm;   /* the machine running */
-static struct rx_setup setup = { RX_WFM, 0.0f, 0.0f, 0.0f, 0.0f };
+static struct rx_setup setup = { RX_WFM, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
 static int setup_changed = 1;   /* the machine to pick and reset */
 static int squelch_open = 1;    /* the 01 word's bit 11 */
 static float speaker_gain;      /* 0 (off) until the ARM's AF word */
@@ -151,7 +151,9 @@ static void set(float *field, float v)
      21 0c cc ww   a narrow one: centre ccc in 0.625 Hz, width ww in
                    50 Hz; with ccc = 0 FM's, (ww - 9) in 500 Hz wide
      11 00 bb bb   the BFO: CW pitch, RTTY mark, Hz
-     23 00 RR AA   AA the AGC (agc_seconds); RR the RF gain (rf.c) */
+     23 00 RR AA   AA the AGC (agc_seconds); RR the RF gain (rf.c)
+     70 00 00 0s   ours: the filter's shape, s 0 SHARP, 1 SOFT (filt.h);
+                   stock's ARM program does not send it */
 static void receiver_word(int w)
 {
   int top = (w >> 24) & 0xFF;
@@ -175,6 +177,8 @@ static void receiver_word(int w)
 
     set(&setup.lo, centre - 0.5f * width);
     set(&setup.hi, centre + 0.5f * width);
+  } else if (top == 0x70) {
+    set(&setup.shape, (float)(w & 1));   /* filt.h LP_SHARP 0, LP_SOFT 1 */
   } else if (top == 0x11) {
     set(&setup.bfo, (float)(w & 0xFFFF));
   } else if (top == 0x23) {

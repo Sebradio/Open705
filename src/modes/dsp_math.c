@@ -12,6 +12,14 @@ static const float proto[LP_NBQ][3] = {        /* z0, p1, p0 */
   { 30.382475048f, 0.054690926f, 1.008610561f },
 };
 
+/* LP_SOFT's: the inverse Chebyshev of order 8 (dsp/filt.c soft_proto) */
+static const float soft_proto[LP_NBQ][3] = {    /* z0, p1, p0 */
+  { 2.867968156f, 0.315933496f, 1.014484770f },
+  { 3.990519526f, 0.999120688f, 1.126586562f },
+  { 8.938080597f, 1.772242148f, 1.335249005f },
+  { 72.485435487f, 2.405552162f, 1.536478272f },
+};
+
 /* Taylor series, |x| <= pi: the terms up to x^13 and x^14 */
 float sin_(float x)
 {
@@ -73,6 +81,11 @@ float sqrt_(float x)
 
 void lp_design(struct lp *f, float hz)
 {
+  lp_design_shape(f, hz, LP_SHARP);
+}
+
+void lp_design_shape(struct lp *f, float hz, int shape)
+{
   float w, c, c2;
   int k;
 
@@ -84,7 +97,8 @@ void lp_design(struct lp *f, float hz)
   c = cos_(w) / sin_(w);
   c2 = c * c;
   for (k = 0; k < LP_NBQ; k++) {
-    float z0 = proto[k][0], p1 = proto[k][1], p0 = proto[k][2];
+    const float *q = shape == LP_SOFT ? soft_proto[k] : proto[k];
+    float z0 = q[0], p1 = q[1], p0 = q[2];
     float a0 = c2 + p1 * c + p0;
     float g = p0 / z0 / a0;
 
@@ -95,6 +109,27 @@ void lp_design(struct lp *f, float hz)
     f->c[k][4] = (c2 - p1 * c + p0) / a0;
     f->s1[k] = f->s2[k] = 0.0f;
   }
+}
+
+/* |H|^2 at @hz: each biquad's (b0 + b1 z^-1 + b2 z^-2) / (1 + a1 z^-1 +
+ * a2 z^-2) at z = e^(j 2 pi hz / FS) */
+float lp_power(const struct lp *f, float hz)
+{
+  float w = 2.0f * PI * (hz < 0 ? -hz : hz) / FS, c1, s1, c2, s2, g = 1.0f;
+  int k;
+
+  if (w > PI)
+    w = PI;
+  c1 = cos_(w), s1 = sin_(w);
+  c2 = 2.0f * c1 * c1 - 1.0f, s2 = 2.0f * s1 * c1;
+  for (k = 0; k < LP_NBQ; k++) {
+    const float *b = f->c[k];
+    float nr = b[0] + b[1] * c1 + b[2] * c2, ni = -(b[1] * s1 + b[2] * s2);
+    float dr = 1.0f + b[3] * c1 + b[4] * c2, di = -(b[3] * s1 + b[4] * s2);
+
+    g *= (nr * nr + ni * ni) / (dr * dr + di * di);
+  }
+  return g;
 }
 
 float lp_run(struct lp *f, float x)

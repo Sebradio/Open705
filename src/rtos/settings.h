@@ -59,6 +59,12 @@ struct settings {
     uint32_t p25_id;                    /* the P25 unit ID, 1 .. 16777215 */
     uint16_t nxdn_id;                   /* 1 .. 65519 */
     uint8_t rds_off;                    /* 1: no RDS line in WFM (SET > Function); files before it: 0, on */
+    /* each analog mode's receive filter (RADIO_LSB .. RADIO_WFM; the filter
+     * popup): its width, Hz (0: none saved, the mode's default), its twin
+     * PBT, Hz, its shape (1 SOFT); files before them: 0, the defaults */
+    uint16_t filter_hz[8];
+    int16_t filter_pbt1[8], filter_pbt2[8];
+    uint8_t filter_soft[8];
 };
 
 /* the remote task, once the card is open: the newer good file, or the

@@ -1,5 +1,4 @@
-/* The mode popup and the filter popup (mode_popup.c), apart, as stock has
- * them:
+/* The mode popup (mode_popup.c; the filter popup is filter_popup.h):
  *
  *   MODE [1][2]                            20M  14.100.000
  *   [ LSB ][ USB ][ CW  ][ CW-R ]
@@ -10,10 +9,6 @@
  *   [D-STAR][      ][ C4FM ][      ]
  *   [ M17  ][NXDN-N][ NXDN ][      ]
  *   [      ][ 4800 ][ 9600 ][      ]
- *
- *   FILTER (USB)                           20M  14.100.000
- *   [  3.0k  ][  2.4k  ][  1.8k  ]               each with its passband
- *   [5.0k][4.0k][3.0k][2.4k][1.8k]               SSB: two wider, narrow tiles
  *
  * Eight modes a page; with more, the tabs [1][2] beside the title turn the
  * page (the current one cyan), as stock's MODE screen does, and the popup
@@ -29,7 +24,6 @@
 
 #define UI_MODE_PAGE  8                 /* modes a page */
 #define UI_MODE_MAX   16
-#define UI_FILTER_MAX 5
 
 struct ui_mode_item {
     const char *name;                   /* "USB" */
@@ -37,19 +31,9 @@ struct ui_mode_item {
     bool enabled;
 };
 
-struct ui_filter_item {
-    int bw_hz;                          /* drawn and shown as "2.4k"; 0 = none */
-    bool enabled;
-};
-
 /* @n modes (kept by the caller while the popup is open), @current marked
  * (-1 none); @where (may be 0) top right; @chosen gets the mode touched */
 void ui_mode_popup_open(const struct ui_mode_item *modes, int n, int current,
                         const char *where, void (*chosen)(int mode));
-
-/* @title ("FILTER (USB)"); @n filters, @current marked (-1 none); @where
- * (may be 0) top right; @chosen gets the filter touched */
-void ui_filter_popup_open(const char *title, const struct ui_filter_item *filters, int n,
-                          int current, const char *where, void (*chosen)(int filter));
 
 #endif

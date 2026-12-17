@@ -31,7 +31,7 @@ struct radio_state {
     volatile int volume;                /* AF gain 0..255 */
     volatile int bt_volume;             /* the Bluetooth headset's AF gain 0..255 */
     volatile int rf_gain;              /* RF gain 0..255, 255 full */
-    volatile int filter;                /* FIL1..3 as 0..2; -1 none (WFM) */
+    volatile int filter;                /* the filter's width, Hz; -1 none (WFM) */
     volatile int agc;                   /* RADIO_AGC_FAST .. SLOW */
     volatile int preamp;                /* RADIO_PAMP1 .. RADIO_ATT */
     volatile int nb, nr, notch;         /* as chosen; the modes without them leave them out */
@@ -76,14 +76,29 @@ void radio_bt_volume(int v);
 int radio_af_is_bt(void);               /* 1: the AF knob is the headset's (any task) */
 void radio_rf_gain(int v);              /* RF gain 0..255 */
 /* from the task that owns RSPI3; other tasks: the radio_want_ below */
-#define RADIO_FILTERS 5                 /* a mode's filters at most (SSB) */
-void radio_filter(int f);               /* 0 the widest .. count-1, kept per mode */
-int radio_filter_count(int mode);       /* the filters @mode has, widest first */
-int radio_filter_ok(int mode, int f);   /* @f can be chosen (the wide SSB ones: our DSP) */
+/* The receive filter, each mode its own (radio.c, "the receive filter") */
+#define RADIO_FILTERS 5                 /* a mode's presets at most (SSB) */
+struct radio_filter {
+    uint16_t hz;                        /* the width */
+    int16_t pbt1, pbt2;                 /* the twin PBT, Hz (SSB, CW, RTTY) */
+    uint8_t soft;                       /* the shape: 0 SHARP, 1 SOFT */
+};
+struct radio_filter_range {
+    int min_hz, max_hz, step_hz;        /* the width; step 0: the presets only (FM, DV) */
+    int pbt_max, pbt_step;              /* each PBT, +-; 0: none (AM, FM, DV) */
+    int shape;                          /* 1: SHARP / SOFT can be chosen (our DSP) */
+    int presets;                        /* their number, widest first */
+    uint16_t preset[RADIO_FILTERS];     /* Hz */
+};
+int radio_filter_range(int mode, struct radio_filter_range *r);    /* 0: no filter (WFM) */
+int radio_filter_get(int mode, struct radio_filter *f);            /* as it is; 0: none */
+/* kept for @mode, within its range; sent if the radio is in @mode (any task) */
+void radio_filter_put(int mode, const struct radio_filter *f);
+/* the passband @f gives in @mode, audio Hz (AM, FM: about the carrier) */
+int radio_filter_edges(int mode, const struct radio_filter *f, int *lo, int *hi);
 void radio_agc(int a);                  /* RADIO_AGC_FAST .. SLOW, kept per mode */
 void radio_preamp(int p);               /* RADIO_PAMP1 .. RADIO_ATT, kept per band (HF) */
 void radio_funcs(int nb, int nr, int notch);    /* 0 off, 1 on, -1 as it is */
-int radio_mode_filter(int mode);       /* the filter @mode is on, or will be (-1 none) */
 int radio_func_ok(int func, int mode);  /* RADIO_FUNC_* there, on the band it is on */
 void radio_sub_apply(void);             /* from the task that owns the sub-CPU link */
 void radio_sub_resend(void);            /* the frequency to FP_* again (a new FPGA) */

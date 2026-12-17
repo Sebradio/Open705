@@ -40,7 +40,7 @@ static void ssb_reset(const struct rx_setup *s)
      [HW, 2026-12-10]. */
   upper = s->mode == RX_USB || s->mode == RX_CW || s->mode == RX_RTTYR;
   fb = upper ? fa - s->bfo : s->bfo - fa;
-  lp_design(&lp_i, 0.5f * (s->hi - s->lo));
+  lp_design_shape(&lp_i, 0.5f * (s->hi - s->lo), (int)s->shape);
   lp_copy(&lp_q, &lp_i);
   nco_set(&down, -fb);
   nco_set(&up, fa);

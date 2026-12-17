@@ -19,7 +19,7 @@ static float pwr;
 
 static void am_reset(const struct rx_setup *s)
 {
-  lp_design(&lp_i, s->hi > 0.0f ? s->hi : 3000.0f);
+  lp_design_shape(&lp_i, s->hi > 0.0f ? s->hi : 3000.0f, (int)s->shape);
   lp_copy(&lp_q, &lp_i);
   agc_reset(s->agc_s);
   e1 = h = pwr = 0.0f;
