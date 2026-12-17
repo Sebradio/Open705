@@ -16,6 +16,7 @@
 #define FILTER_H 118                    /* title, one row of 80 */
 _Static_assert(14 + 3 * 88 + 82 <= TILES_END, "mode tiles under the return key");
 _Static_assert(14 + 2 * 118 + 110 <= TILES_END, "filter tiles under the return key");
+_Static_assert(14 + (UI_FILTER_MAX - 1) * 70 + 64 <= TILES_END, "narrow filter tiles too");
 
 static void (*chosen_cb)(int i);       /* the open popup's: a mode or a filter */
 static int max_bw;                      /* the widest filter: full tile width */
@@ -122,6 +123,8 @@ static void draw_passband(lv_event_t *e)
     if (!bw || !max_bw)
         return;
     lv_obj_get_coords(o, &a);
+    if (lv_area_get_width(&a) < 100)
+        slope = 3;                      /* the narrow tiles (five): a shorter skirt */
     cx = (a.x1 + a.x2) / 2;
     half = (lv_area_get_width(&a) / 2 - 10) * bw / max_bw;
     top = a.y1 + 34;
@@ -255,8 +258,8 @@ void ui_filter_popup_open(const char *title, const struct ui_filter_item *f, int
     chosen_cb = chosen;
     where_label(card, where);
 
-    /* one row of up to three, each with its passband, drawn relative to
-     * the widest */
+    /* one row, each with its passband, drawn relative to the widest:
+     * three wide tiles, or up to five narrow (SSB) */
     nfil = n < UI_FILTER_MAX ? n : UI_FILTER_MAX;
     fil_cur = current;
     max_bw = 0;
@@ -264,8 +267,8 @@ void ui_filter_popup_open(const char *title, const struct ui_filter_item *f, int
         if (f[i].bw_hz > max_bw)
             max_bw = f[i].bw_hz;
     for (int i = 0; i < nfil; i++) {
-        int hz = f[i].bw_hz;
-        lv_obj_t *t = tile(card, 14 + i * 118, 30, 110, 80, i | FILTER_BIT);
+        int hz = f[i].bw_hz, w = nfil > 3 ? 64 : 110;
+        lv_obj_t *t = tile(card, 14 + i * (w + (nfil > 3 ? 6 : 8)), 30, w, 80, i | FILTER_BIT);
 
         lv_obj_set_user_data(t, (void *)(intptr_t)hz);      /* draw_passband's */
         lv_obj_add_event_cb(t, draw_passband, LV_EVENT_DRAW_MAIN_END, 0);

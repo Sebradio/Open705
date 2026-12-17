@@ -76,7 +76,10 @@ void radio_bt_volume(int v);
 int radio_af_is_bt(void);               /* 1: the AF knob is the headset's (any task) */
 void radio_rf_gain(int v);              /* RF gain 0..255 */
 /* from the task that owns RSPI3; other tasks: the radio_want_ below */
-void radio_filter(int f);               /* FIL1..3 as 0..2, kept per mode */
+#define RADIO_FILTERS 5                 /* a mode's filters at most (SSB) */
+void radio_filter(int f);               /* 0 the widest .. count-1, kept per mode */
+int radio_filter_count(int mode);       /* the filters @mode has, widest first */
+int radio_filter_ok(int mode, int f);   /* @f can be chosen (the wide SSB ones: our DSP) */
 void radio_agc(int a);                  /* RADIO_AGC_FAST .. SLOW, kept per mode */
 void radio_preamp(int p);               /* RADIO_PAMP1 .. RADIO_ATT, kept per band (HF) */
 void radio_funcs(int nb, int nr, int notch);    /* 0 off, 1 on, -1 as it is */
