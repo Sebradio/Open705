@@ -25,6 +25,18 @@ static const float proto[LP_NBQ][3] = {        /* z0, p1, p0 */
   { 30.382475048f, 0.054690926f, 1.008610561f },
 };
 
+/* LP_SOFT's prototype, as proto[] above: the inverse Chebyshev of order 8
+   with its 3 dB point at 1 rad/s,
+       scipy.signal.cheb2ap(8, 70), scaled by 1 / 0.60206
+   no ripple in the passband (rounded shoulders: 0.5 dB down at 0.9 of the
+   cut-off), 34 dB down at 1.4 times it and 70 dB from 1.66 times */
+static const float soft_proto[LP_NBQ][3] = {    /* z0, p1, p0 */
+  { 2.867968156f, 0.315933496f, 1.014484770f },
+  { 3.990519526f, 0.999120688f, 1.126586562f },
+  { 8.938080597f, 1.772242148f, 1.335249005f },
+  { 72.485435487f, 2.405552162f, 1.536478272f },
+};
+
 #define PI 3.14159265f
 
 /* Taylor series, |x| <= pi: the terms up to x^13 and x^14 */
@@ -88,6 +100,11 @@ float sqrt_(float x)
 
 void lp_design(struct lp *f, float hz)
 {
+  lp_design_shape(f, hz, LP_SHARP);
+}
+
+void lp_design_shape(struct lp *f, float hz, int shape)
+{
   float w, c, c2;
   int k;
 
@@ -99,7 +116,8 @@ void lp_design(struct lp *f, float hz)
   c = cos_(w) / sin_(w);
   c2 = c * c;
   for (k = 0; k < LP_NBQ; k++) {
-    float z0 = proto[k][0], p1 = proto[k][1], p0 = proto[k][2];
+    const float *q = shape == LP_SOFT ? soft_proto[k] : proto[k];
+    float z0 = q[0], p1 = q[1], p0 = q[2];
     float a0 = c2 + p1 * c + p0;
     float g = p0 / z0 / a0;
 

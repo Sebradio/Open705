@@ -358,6 +358,13 @@ static void dsp_task(void *arg)
             radio.rf_gain = s.rf;       /* goes out with radio_set() */
             radio_sql(s.sql);
         }
+        for (int m = 0; m < 8; m++)     /* each mode's filter, as left */
+            if (s.filter_hz[m]) {
+                struct radio_filter f = { s.filter_hz[m], s.filter_pbt1[m], s.filter_pbt2[m],
+                                          s.filter_soft[m] };
+
+                radio_filter_put(m, &f);
+            }
         radio_set(radio_ui_start_hz(), radio_ui_start_mode());
         scope_start();
         /* the span left, else stock's in WFM: +-25 kHz */

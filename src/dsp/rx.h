@@ -38,6 +38,7 @@ struct rx_setup {
   float lo, hi;                 /* the passband, Hz */
   float bfo;                    /* the 11 word: CW pitch, RTTY mark, Hz */
   float agc_s;                  /* the AGC's time constant, s; 0: none */
+  float shape;                  /* the filter's: LP_SHARP, LP_SOFT (the 70 word) */
 };
 
 /* the 22 word's mode codes (docs/ic705/DSP.md, "Mode") */

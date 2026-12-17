@@ -735,51 +735,211 @@ int radio_mode_ok(int mode, uint32_t hz)
     return 1;
 }
 
-/* Each mode keeps its filter and its AGC, as the stock firmware does; 0 is
- * "not chosen yet": stock's FIL2, the one before the last (FM: the widest)
- * and MID */
-static uint8_t mode_filter[RADIO_MODES], mode_agc[RADIO_MODES];
+/* Each mode keeps its filter and its AGC, as the stock firmware does. Its
+ * AGC: 0 is "not chosen yet", MID. */
+static uint8_t mode_agc[RADIO_MODES];
 
-/* the filters @mode has: stock's three (DV: one), and in SSB two wider
- * before them, 5.0 and 4.0 kHz for eSSB (issue #31), stock's 0x20 word with
- * a higher top edge (src/dsp/main.c receiver_word: 0xC8 x 25 Hz = 5 kHz) */
-int radio_filter_count(int mode)
+/* ------------------------------------------------ the receive filter
+ *
+ * Each mode keeps its own filter: a width, the twin PBT and a shape (set
+ * in the filter popup, app/radio_ui.c). The twin PBT, as stock's: two
+ * filters of that width, each moved by its PBT; what passes is where they
+ * overlap, so the two turned together move the passband, turned apart
+ * narrow it from either side. The DSP is sent the passband's edges, in
+ * the 20 word (src/dsp/main.c receiver_word); our DSP program designs its
+ * low-pass from them at run time (src/dsp/filt.c), so any width will do,
+ * and the shape in our own 70 word. The presets are stock's FIL1..3 widths
+ * (in SSB two wider before them, for eSSB, issue #31).
+ *
+ * Where the passband lies, the PBT at 0:
+ *   SSB      about 1500 Hz, as stock's three are (0-3000, 300-2700,
+ *            600-2400); wider than 3 kHz, from 0
+ *   CW       about the pitch (600 Hz, the 11 word); RTTY about 2210 Hz,
+ *            between mark and space, as stock's narrow filters (21 words)
+ *   AM       -w/2 .. w/2 about the carrier; no PBT
+ *   FM, DV   the presets' own 21 words; FM's narrower ones FM-N */
+struct filter_range {
+    uint16_t min_hz, max_hz, step_hz;   /* step 0: the presets only */
+    uint16_t pbt_max, pbt_step;         /* each PBT +-; 0: none */
+    uint16_t centre;                    /* Hz, the passband's middle, PBT 0 (SSB: see above) */
+    uint8_t side;                       /* the 20 word's byte 2, high bits */
+    uint8_t shape;                      /* 1: SHARP / SOFT (our DSP) */
+    uint16_t preset[RADIO_FILTERS];     /* Hz, widest first, as modes[].filter[]; 0 none */
+};
+
+static const struct filter_range ranges[RADIO_MODES] = {
+    [RADIO_LSB]  = { 300, 5000, 50, 1200, 50, 1500, 0xC0, 1, { 5000, 4000, 3000, 2400, 1800 } },
+    [RADIO_USB]  = { 300, 5000, 50, 1200, 50, 1500, 0x80, 1, { 5000, 4000, 3000, 2400, 1800 } },
+    [RADIO_CW]   = { 50, 3600, 50, 1000, 50, 600, 0x40, 1, { 1200, 500, 250 } },
+    [RADIO_CWR]  = { 50, 3600, 50, 1000, 50, 600, 0x40, 1, { 1200, 500, 250 } },
+    [RADIO_RTTY] = { 50, 2700, 50, 1000, 50, 2210, 0x40, 1, { 2400, 500, 250 } },
+    [RADIO_AM]   = { 200, 10000, 200, 0, 0, 0, 0x00, 1, { 9000, 6000, 3000 } },
+    [RADIO_FM]   = { 0, 0, 0, 0, 0, 0, 0, 0, { 15000, 10000, 7000 } },
+#define DV_RANGE { 0, 0, 0, 0, 0, 0, 0, 0, { 15000 } }
+    [RADIO_DV] = DV_RANGE, [RADIO_DMR] = DV_RANGE, [RADIO_YSF] = DV_RANGE, [RADIO_P25] = DV_RANGE,
+    [RADIO_M17] = DV_RANGE, [RADIO_NXDN48] = DV_RANGE, [RADIO_NXDN96] = DV_RANGE,
+#undef DV_RANGE
+};
+
+/* as chosen; hz 0: not chosen yet, the default (stock's FIL2; FM FIL1) */
+static struct radio_filter mode_filt[RADIO_MODES];
+
+static int presets_of(int mode)
 {
     int n = 0;
 
-    if (mode < 0 || mode >= RADIO_MODES)
-        return 0;
-    while (n < RADIO_FILTERS && modes[mode].filter[n])
+    while (n < RADIO_FILTERS && ranges[mode].preset[n])
         n++;
     return n;
 }
 
-/* the wide SSB filters need our DSP program (its receiver takes any width);
- * stock's has never been seen with more than 3.6 kHz */
-int radio_filter_ok(int mode, int f)
+/* the widest @mode can have: stock's DSP program has never been seen with
+ * more than 3.6 kHz, so with it no more than that */
+static int max_hz(int mode)
 {
-    if (f < 0 || f >= radio_filter_count(mode))
-        return 0;
-    return dsp_from_sd || radio_filter_count(mode) - f <= 3;
+    const struct filter_range *r = &ranges[mode];
+
+    return !dsp_from_sd && r->max_hz > 3600 ? 3600 : r->max_hz;
 }
 
-static int filter_of(int mode)
+int radio_filter_range(int mode, struct radio_filter_range *out)
 {
-    int n = radio_filter_count(mode), f;
+    const struct filter_range *r;
+    int n;
 
-    if (!n)
-        return -1;                      /* WFM: no choice */
-    if (RADIO_MODE_DV(mode))
-        return 0;                       /* the one only */
-    f = mode_filter[mode] - 1;
-    if (!mode_filter[mode] || !radio_filter_ok(mode, f))
-        f = mode == RADIO_FM ? 0 : n - 2;
+    if (mode < 0 || mode >= RADIO_MODES || !(n = presets_of(mode)))
+        return 0;                       /* WFM: none */
+    r = &ranges[mode];
+    out->min_hz = r->min_hz;
+    out->max_hz = max_hz(mode);
+    out->step_hz = r->step_hz;
+    out->pbt_max = r->pbt_max;
+    out->pbt_step = r->pbt_step;
+    out->shape = r->shape && dsp_from_sd;
+    out->presets = n;
+    for (int i = 0; i < n; i++)
+        out->preset[i] = r->preset[i];
+    return 1;
+}
+
+/* @v within +-@max, on @step */
+static int pbt_clamp(int v, int max, int step)
+{
+    v = v < -max ? -max : v > max ? max : v;
+    return (v + (v < 0 ? -1 : 1) * step / 2) / step * step;
+}
+
+/* @f within @mode's range: the width on its steps (or a preset), each PBT
+ * on its steps, and the two no further apart than leaves 50 Hz between
+ * them (PBT1 gives way) */
+static void filter_clamp(int mode, struct radio_filter *f)
+{
+    const struct filter_range *r = &ranges[mode];
+    int n = presets_of(mode), hz = f->hz, p1 = f->pbt1, p2 = f->pbt2, preset = -1;
+
+    for (int i = 0; i < n; i++)
+        if (hz == r->preset[i])
+            preset = i;
+    if (!r->step_hz) {                  /* FM, DV: a preset */
+        if (preset < 0)
+            hz = r->preset[mode == RADIO_FM ? 0 : n - 1];
+    } else if (preset < 0 || hz > max_hz(mode)) {
+        hz = (hz + r->step_hz / 2) / r->step_hz * r->step_hz;
+        hz = hz < r->min_hz ? r->min_hz : hz > max_hz(mode) ? max_hz(mode) : hz;
+    }
+    if (!r->pbt_max)
+        p1 = p2 = 0;
+    else {
+        p1 = pbt_clamp(p1, r->pbt_max, r->pbt_step);
+        p2 = pbt_clamp(p2, r->pbt_max, r->pbt_step);
+        if (p1 - p2 > hz - 50)
+            p1 = p2 + (hz - 50) / r->pbt_step * r->pbt_step;
+        else if (p2 - p1 > hz - 50)
+            p1 = p2 - (hz - 50) / r->pbt_step * r->pbt_step;
+    }
+    f->hz = (uint16_t)hz;
+    f->pbt1 = (int16_t)p1;
+    f->pbt2 = (int16_t)p2;
+    f->soft = r->shape && f->soft ? 1 : 0;
+}
+
+/* @mode's filter as it is, its default if none chosen yet */
+static struct radio_filter filter_of(int mode)
+{
+    struct radio_filter f = mode_filt[mode];
+    int n = presets_of(mode);
+
+    if (!f.hz && n)
+        f.hz = ranges[mode].preset[mode == RADIO_FM || n < 3 ? 0 : n - 2];
+    if (n)
+        filter_clamp(mode, &f);
     return f;
 }
 
-int radio_mode_filter(int mode)
+int radio_filter_get(int mode, struct radio_filter *f)
 {
-    return mode >= 0 && mode < RADIO_MODES ? filter_of(mode) : -1;
+    if (mode < 0 || mode >= RADIO_MODES || !presets_of(mode))
+        return 0;
+    *f = filter_of(mode);
+    return 1;
+}
+
+/* a / b to the nearest, either sign (b > 0) */
+static int div_round(int a, int b)
+{
+    return a >= 0 ? (a + b / 2) / b : -((-a + b / 2) / b);
+}
+
+int radio_filter_edges(int mode, const struct radio_filter *f, int *lo, int *hi)
+{
+    const struct filter_range *r = &ranges[mode];
+    int w = f->hz, l, h;
+
+    if (mode == RADIO_LSB || mode == RADIO_USB) {
+        l = 1500 - w / 2;
+        if (l < 0)
+            l = 0;                      /* wider than 3 kHz: from 0 */
+        h = l + w;
+    } else {                            /* CW, RTTY about their centre; AM, FM, DV about 0 */
+        l = r->centre - w / 2;
+        h = r->centre + w / 2;
+        if (r->centre && l < 0)
+            l = 0, h = w;
+    }
+    /* the twin PBT: where the two moved filters overlap */
+    l += f->pbt1 > f->pbt2 ? f->pbt1 : f->pbt2;
+    h += f->pbt1 < f->pbt2 ? f->pbt1 : f->pbt2;
+    if (r->centre || mode == RADIO_LSB || mode == RADIO_USB) {
+        if (l < 0)
+            l = 0;                      /* not past the carrier */
+        if (h > 6375)
+            h = 6375;                   /* the 20 word's top: 0xFF x 25 Hz */
+        if (h < l + 50)
+            h = l + 50;
+    }
+    l = div_round(l * 2, 25) * 25 / 2;  /* the word's steps: 12.5 Hz low ... */
+    h = div_round(h, 25) * 25;          /* ... 25 Hz high */
+    *lo = l;
+    *hi = h;
+    return 1;
+}
+
+/* the 20 / 21 word for @f in @mode. Stock's own word where it has one (a
+ * preset, the PBT at 0): its DSP program has seen only those; FM and DV
+ * always. Otherwise the edges, in 12.5 Hz (low, signed, from 0x280) and
+ * 25 Hz (high). */
+static uint32_t filter_word(int mode, const struct radio_filter *f)
+{
+    const struct filter_range *r = &ranges[mode];
+    int n = presets_of(mode), lo, hi, l;
+
+    for (int i = 0; i < n; i++)
+        if (f->hz == r->preset[i] && (!r->step_hz || (!f->pbt1 && !f->pbt2 && !dsp_from_sd)))
+            return modes[mode].filter[i];
+    radio_filter_edges(mode, f, &lo, &hi);
+    l = 0x280 + div_round(lo * 2, 25);
+    return 0x20000000 | (uint32_t)(r->side | (l >> 8 & 3)) << 16 | (uint32_t)(l & 0xFF) << 8 |
+           (uint32_t)(hi / 25 & 0xFF);
 }
 
 static int agc_of(int mode)
@@ -838,16 +998,20 @@ static uint32_t func_word(int mode)
     return 0x00400006 | dd << 8;
 }
 
-/* the filter's 20/21 word, then 22 (FM-N for FM's FIL2 and FIL3) */
-static void filter_words(int mode, int f)
+/* the filter's 20/21 word, our DSP's 70 (the shape), then 22 (FM-N for
+ * FM's narrower ones) */
+static void filter_words(int mode, const struct radio_filter *f)
 {
-    cmd(modes[mode].filter[f]);
-    cmd(f && modes[mode].code_narrow ? modes[mode].code_narrow : modes[mode].code);   /* FM only */
+    cmd(filter_word(mode, f));
+    if (dsp_from_sd && ranges[mode].shape)
+        cmd(0x70000000 | f->soft);
+    cmd(f->hz < 15000 && modes[mode].code_narrow ? modes[mode].code_narrow : modes[mode].code);
 }
 
 static void mode_words(int mode, int band)
 {
-    int group = modes[mode].group, f = filter_of(mode);
+    int group = modes[mode].group;
+    struct radio_filter f = filter_of(mode);
 
     if (band >= 17 && mode != RADIO_WFM)
         group &= 3;                     /* from 25 MHz up: no HF bit */
@@ -856,10 +1020,10 @@ static void mode_words(int mode, int band)
     if (modes[mode].dem)
         cmd(func_word(mode));
     cmd(modes[mode].bfo);
-    if (f >= 0)
-        filter_words(mode, f);
+    if (f.hz)
+        filter_words(mode, &f);
     else
-        cmd(modes[mode].code);
+        cmd(modes[mode].code);          /* WFM */
     if (modes[mode].w42)
         cmd(modes[mode].w42);
     if (RADIO_MODE_DV(mode))
@@ -928,7 +1092,7 @@ int radio_set(uint32_t shown, int mode)
         mode_words(mode, band);
     radio.band = band;
     radio.mode = mode;
-    radio.filter = filter_of(mode);
+    radio.filter = filter_of(mode).hz ? filter_of(mode).hz : -1;
     radio.agc = agc_of(mode);
     cmd(0x13000000 | (hz / 100 & 0xFFFFFF));    /* in 100 Hz; the rest: the sub-CPU */
     scope_window(hz);                           /* 12, after 13 as stock */
@@ -968,18 +1132,32 @@ int radio_tune(uint32_t hz)
     return radio_set(hz, radio.mode);
 }
 
-/* a filter (0 the widest) in the mode the radio is in; each mode keeps its own */
-void radio_filter(int f)
+/* @mode's filter kept (within its range); for the mode the radio is in,
+ * radio_poll() sends it */
+void radio_filter_put(int mode, const struct radio_filter *f)
+{
+    struct radio_filter v = *f;
+
+    if (mode < 0 || mode >= RADIO_MODES || !presets_of(mode))
+        return;
+    filter_clamp(mode, &v);
+    mode_filt[mode] = v;
+    if (mode == radio.mode)
+        radio_want_filter = 1;
+}
+
+/* the filter of the mode the radio is in, to the DSP */
+static void filter_send(void)
 {
     int mode = radio.mode;
+    struct radio_filter f = filter_of(mode);
 
-    if (!radio.rx || !radio_filter_ok(mode, f) || !radio_func_ok(RADIO_FUNC_FILTER, mode))
+    if (!radio.rx || !f.hz || !radio_func_ok(RADIO_FUNC_FILTER, mode))
         return;
-    mode_filter[mode] = (uint8_t)(f + 1);
     cmd(0x01845E51);                    /* muted while the DSP changes */
-    filter_words(mode, f);
+    filter_words(mode, &f);
     cmd(audio_word(radio.squelch_open));
-    radio.filter = f;
+    radio.filter = f.hz;
 }
 
 /* AGC FAST / MID / SLOW in the mode the radio is in; FM and WFM: FAST only */
@@ -1514,7 +1692,7 @@ volatile uint32_t radio_want_scope_lo, radio_want_scope_hi;
 volatile int radio_want_scope_fix = -1;
 volatile int radio_want_rit_on = -1;
 volatile int radio_want_rit = RADIO_RIT_NONE;
-volatile int radio_want_filter = -1;
+volatile int radio_want_filter;        /* 1: the filter to send again */
 volatile int radio_want_agc = -1;
 volatile int radio_want_preamp = -1;
 volatile int radio_want_nb = -1, radio_want_nr = -1, radio_want_notch = -1;
@@ -2299,9 +2477,9 @@ void radio_poll(void)
         radio_rit(on, hz != RADIO_RIT_NONE ? hz : radio.rit);
     }
     /* filter, AGC, P.AMP, NB/NR/notch: taken once, then -1 again */
-    if ((v = radio_want_filter) >= 0) {
-        radio_want_filter = -1;
-        radio_filter(v);
+    if (radio_want_filter > 0) {
+        radio_want_filter = 0;
+        filter_send();
     }
     if ((v = radio_want_agc) >= 0) {
         radio_want_agc = -1;

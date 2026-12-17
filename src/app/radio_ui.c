@@ -65,6 +65,7 @@
 #include "meter.h"
 #include "menu_ui.h"
 #include "mode_popup.h"
+#include "filter_popup.h"
 #include "span_popup.h"
 #include "multi_popup.h"
 #include "popup.h"
@@ -615,37 +616,18 @@ static struct ui_mode_item modes[RADIO_MODES] = {
     { "DV", "D-STAR", false }, { "DMR", 0, false }, { "YSF", "C4FM", false }, { "P25", 0, false },
     { "M17", 0, false }, { "NXDN-N", "4800", false }, { "NXDN", "9600", false },
 };
-/* the filters: known by their widths alone (the DSP's, any width it is
- * given), not numbered */
-static struct ui_filter_item filters[RADIO_FILTERS];
-
-/* each mode's filter widths, Hz, widest first, as radio.c's modes[]: stock's
- * three from the passbands the stock screen showed (DSP.md "Filter
- * passband") [VM], in SSB after two wider for eSSB; WFM has none */
-static const uint16_t filter_bw[RADIO_MODES][RADIO_FILTERS] = {
-    [RADIO_LSB] = { 5000, 4000, 3000, 2400, 1800 },
-    [RADIO_USB] = { 5000, 4000, 3000, 2400, 1800 },
-    [RADIO_CW] = { 1200, 500, 250 },    [RADIO_CWR] = { 1200, 500, 250 },
-    [RADIO_RTTY] = { 2400, 500, 250 },  [RADIO_AM] = { 9000, 6000, 3000 },
-    [RADIO_FM] = { 15000, 10000, 7000 },
-};
-
-/* "2.4k", "500" */
+/* "2.4k", "2.65k", "500": a filter's width */
 static const char *bw_text(int hz)
 {
     static char text[8];
 
-    if (hz >= 1000)
+    if (hz >= 1000 && hz % 100 == 0)
         lv_snprintf(text, sizeof text, "%d.%dk", hz / 1000, hz % 1000 / 100);
+    else if (hz >= 1000)
+        lv_snprintf(text, sizeof text, "%d.%02dk", hz / 1000, hz % 1000 / 10);
     else
         lv_snprintf(text, sizeof text, "%d", hz);
     return text;
-}
-
-/* the filter the radio is on, or the one just asked for */
-static int filter_now(void)
-{
-    return radio_want_filter >= 0 ? radio_want_filter : radio.filter;
 }
 
 static int agc_now(void)
@@ -678,26 +660,79 @@ static void open_mode_popup(void)
     ui_mode_popup_open(modes, RADIO_MODES, tuned_mode(), where_text(), mode_chosen);
 }
 
-static void filter_chosen(int filter)
+/* The filter popup (ui/filter_popup.h): the filter of the mode the radio
+ * is in, as radio.c keeps it, and the graph's range for the mode */
+static void filter_view(struct ui_filter_view *v)
 {
-    radio_want_filter = filter;
+    int mode = radio.mode;
+    struct radio_filter_range r;
+    struct radio_filter f, f0;
+
+    radio_filter_range(mode, &r);
+    radio_filter_get(mode, &f);
+    f0 = f;
+    f0.pbt1 = f0.pbt2 = 0;
+    radio_filter_edges(mode, &f, &v->lo, &v->hi);
+    radio_filter_edges(mode, &f0, &v->lo0, &v->hi0);
+    v->mode = mode_names[mode];
+    v->hz = f.hz;
+    v->pbt[0] = f.pbt1;
+    v->pbt[1] = f.pbt2;
+    v->soft = f.soft;
+    v->min_hz = r.min_hz;
+    v->max_hz = r.max_hz;
+    v->step_hz = r.step_hz;
+    v->pbt_max = r.pbt_max;
+    v->pbt_step = r.pbt_step;
+    v->shape = r.shape;
+    v->presets = r.presets < UI_FILTER_PRESETS ? r.presets : UI_FILTER_PRESETS;
+    for (int i = 0; i < v->presets; i++)
+        v->preset[i] = r.preset[i];
+    /* the audio the passband can be in: SSB to 6 kHz, CW 4, RTTY 5; AM
+     * and FM about the carrier */
+    switch (mode) {
+    case RADIO_CW: case RADIO_CWR: v->axis_lo = 0, v->axis_hi = 4000; break;
+    case RADIO_RTTY: v->axis_lo = 0, v->axis_hi = 5000; break;
+    case RADIO_AM: v->axis_lo = -6000, v->axis_hi = 6000; break;
+    case RADIO_LSB: case RADIO_USB: v->axis_lo = 0, v->axis_hi = 6000; break;
+    default: v->axis_lo = -10000, v->axis_hi = 10000; break;
+    }
 }
 
-/* the filters of the mode the radio is in: none while it is not receiving,
- * and none in a mode without them (WFM) */
+/* a change in the popup: to radio.c (which sends it), the settings, and
+ * back to the popup as it now is */
+static void filter_set(int hz, int pbt1, int pbt2, bool soft)
+{
+    int mode = radio.mode;
+    struct radio_filter f = { (uint16_t)hz, (int16_t)pbt1, (int16_t)pbt2, (uint8_t)soft };
+    struct ui_filter_view v;
+    struct settings s;
+
+    radio_filter_put(mode, &f);
+    radio_filter_get(mode, &f);
+    if (mode < 8) {
+        settings_get(&s);
+        s.filter_hz[mode] = f.hz;
+        s.filter_pbt1[mode] = f.pbt1;
+        s.filter_pbt2[mode] = f.pbt2;
+        s.filter_soft[mode] = f.soft;
+        settings_set(&s);
+    }
+    filter_view(&v);
+    ui_filter_popup_refresh(&v);
+}
+
+/* none while the radio is not receiving, and none in WFM */
 static void open_filter_popup(void)
 {
-    static char title[24];
-    int mode = radio.mode, n = radio_filter_count(mode);
+    static const struct ui_filter_cbs cbs = { filter_set };
+    struct ui_filter_view v;
+    struct radio_filter f;
 
-    if (!radio.rx || !radio_func_ok(RADIO_FUNC_FILTER, mode))
+    if (!radio.rx || !radio_func_ok(RADIO_FUNC_FILTER, radio.mode) || !radio_filter_get(radio.mode, &f))
         return;
-    for (int i = 0; i < n; i++) {
-        filters[i].bw_hz = filter_bw[mode][i];
-        filters[i].enabled = radio_filter_ok(mode, i);      /* the wide: our DSP */
-    }
-    lv_snprintf(title, sizeof title, "FILTER (%s)", mode_names[mode]);
-    ui_filter_popup_open(title, filters, n, filter_now(), where_text(), filter_chosen);
+    filter_view(&v);
+    ui_filter_popup_open(&v, where_text(), &cbs);
 }
 
 /* ------------------------------------------------------------ FUNC popup */
@@ -1465,13 +1500,13 @@ static void get(int bind, struct ui_value *v)
     case B_KEY_MODE: v->text = mode_names[tuned_mode()]; break;
     case B_FILTER:
     case B_KEY_FILTER:
-        if (!radio.rx || filter_now() < 0) {
+        if (!radio.rx || radio.filter < 0) {
             v->text = bind == B_FILTER ? "" : "-";      /* the chip: hidden */
             v->enabled = false;
             break;
         }
         /* its width: "2.4k" (the chip draws a passband before it) */
-        v->text = bw_text(filter_bw[radio.mode][filter_now()]);
+        v->text = bw_text(radio.filter);
         break;
     case B_KEY_AGC: {
         static const char *const agc_names[3] = { "FAST", "MID", "SLOW" };
@@ -1833,6 +1868,8 @@ int radio_ui_input(const struct input_event *e)
             knob_turn(e->value);
         } else if (e->id == DIAL_MULTI && ui_span_popup_is_open()) {
             ui_span_popup_turn(e->value);       /* the SPAN popup's width */
+        } else if (e->id == DIAL_MULTI && ui_filter_popup_is_open()) {
+            ui_filter_popup_turn(e->value);     /* the filter's width or a PBT */
         } else if (e->id == DIAL_MULTI && rit_on_now() && !ui_multi_popup_is_open()) {
             rit_by(e->value);           /* RIT on: the knob is RIT's, as stock */
         } else if (e->id == DIAL_MULTI) {
@@ -1845,6 +1882,11 @@ int radio_ui_input(const struct input_event *e)
         if (e->id == KEY_MULTI_PUSH && ui_span_popup_is_open()) {
             if (e->value)
                 ui_span_popup_push();   /* the width: 1-2-5 or fine */
+            return 1;
+        }
+        if (e->id == KEY_MULTI_PUSH && ui_filter_popup_is_open()) {
+            if (e->value)
+                ui_filter_popup_push(); /* the width, PBT1, PBT2 */
             return 1;
         }
         /* MULTI with RIT on: held 1 s clears RIT (stock's CLR, done in
