@@ -226,6 +226,17 @@ and knobs (drag or wheel to turn, click to push), the receive audio (AUDIO,
 in the speaker grille), and below it the console (the log, then commands as
 on USB).
 
+With `TCI=ON` in `WIFI.TXT` (or `wifi tci on` on the console), programs that
+speak TCI reach the radio at `ws://ic705.local:40001/`: they can read and
+set the frequency and mode, read the S-meter and take the receive audio.
+It is receive only: a command that would transmit is refused. TCI has no
+password, so anyone on the network can tune the radio and listen; leave it
+off on a network you do not trust. To check it from a PC:
+
+```sh
+python3 tools/tci_rxcap.py --host ic705.local --seconds 10 rx.wav
+```
+
 ## Going back to stock
 
 Install the official package (`705E140.dat`, or a newer one from Icom)

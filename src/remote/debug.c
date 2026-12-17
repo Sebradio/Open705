@@ -88,6 +88,8 @@ int cmd_go(int argc, char **argv)
 
     if (!ok)
         return CMD_USAGE;
+    if (!remote_may_leave("go"))
+        return CMD_OK;
     say("go %08lx\n", a);
     usb_flush(100);
     cache_code_written();               /* the code "load" wrote is what runs */

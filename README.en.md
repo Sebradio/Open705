@@ -30,6 +30,7 @@ switch-on, the radio starts the stock firmware as usual.
 | Power page | SET > Battery: charger state, battery voltage, charge and discharge current, external supply |
 | Automatic reference calibration | The reference oscillator calibrated against WWV or CHU |
 | Command line | Over USB or Wi-Fi (TCP 7050): program updates, screenshots, the log, simulated input |
+| TCI, receive only | Frequency, mode, S-meter and receive audio over Wi-Fi (TCP 40001) for SDR programs and WSJT-X; `TCI=ON` in `WIFI.TXT`; transmitting commands are refused |
 | Fully open | The ARM, SHARC and FPGA parts can all be changed and built yourself |
 
 ¹ Needs Open705's FPGA design (see below).
@@ -183,6 +184,7 @@ when something goes wrong: `docs/install.md`
 | `src/boot/` | `BOOT.BIN`: starts `APP.BIN`, or remote mode over USB |
 | `src/app/` | `APP.BIN`: the radio program |
 | `src/ui/`, `src/gui/` | the screens; LVGL on the LCD |
+| `src/board/` | what differs from one radio to another: the memory map, the LCD, where the images are linked (`ic705/`) |
 | `src/drivers/`, `src/lib/`, `src/fs/`, `src/remote/`, `src/rtos/` | hardware, helpers, FAT, remote access, FreeRTOS on this chip |
 | `src/modes/`, `src/vocoder/` | the digital voice modes and their vocoders |
 | `src/wifi/` | the Wi-Fi module, the web page and the network command line |

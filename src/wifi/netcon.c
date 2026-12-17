@@ -25,6 +25,7 @@
 #include "nwp.h"
 #include "ring.h"
 #include "web_server.h"
+#include "tci_server.h"
 #include <ti/drivers/net/wifi/simplelink.h>
 
 #define RX_SIZE   8192                  /* from the client, for the console */
@@ -309,7 +310,7 @@ static void netcon_reads(SlFdSet_t *rd)
             ;                           /* until the socket or the ring has no more */
 }
 
-/* Both servers, port 7050 and the web page (web.c), in turn. What there
+/* The servers, port 7050, the web page (web.c) and TCI (tci_server.c), in turn. What there
  * is to send goes first, as much as the NWP takes. With nothing left,
  * sl_Select waits on all the sockets: the NWP answers it, and so wakes
  * this task (nwp.c), as soon as a client comes or data do; SELECT_MS is
@@ -331,12 +332,16 @@ int netcon_poll(int have_ip)
     if (listen_sd < 0)
         server_open();
     web_open();
-    left = netcon_send() | web_send();
+    tci_server_open();
+    /* TCI first: web_send asks the DSP for the audio for both */
+    left = tci_server_send();
+    left |= netcon_send() | web_send();
     if (left) {
         if (now_ms() - read_at >= SELECT_MS / 2) {
             read_at = now_ms();
             netcon_reads(0);
             web_reads(0);
+            tci_server_reads(0);
         }
         return 1;
     }
@@ -346,6 +351,7 @@ int netcon_poll(int have_ip)
     if (client_sd >= 0 && ring_room(&rx) >= SEGMENT)
         add_fd(client_sd, &rd, &nfds);  /* not while the console is behind */
     web_fds(&rd, &nfds);
+    tci_server_fds(&rd, &nfds);
     if (!nfds)
         return 0;
     tv.tv_sec = 0;
@@ -360,12 +366,14 @@ int netcon_poll(int have_ip)
     if (r > 0) {
         netcon_reads(&rd);
         web_reads(&rd);
+        tci_server_reads(&rd);
     }
     return 1;
 }
 
 void netcon_stop(void)
 {
+    tci_server_stop();
     web_stop();
     client_close(1);
     if (listen_sd >= 0) {
@@ -378,6 +386,7 @@ void netcon_stop(void)
 
 void netcon_lost(void)
 {
+    tci_server_lost();
     web_lost();
     client_sd = listen_sd = -1;         /* the module stopped: its sockets with it */
     session = 0;

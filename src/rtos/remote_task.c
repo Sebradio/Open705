@@ -89,6 +89,8 @@ static void leaving(void)
  * network starts without a cable (BOOT.BIN starts it at once) */
 static int cmd_restart(int argc, char **argv)
 {
+    if (!remote_may_leave("restart"))
+        return CMD_OK;
     say("restarting: APP.BIN again from the card\n");
     leaving();
     start_boot_run();                   /* back here only if it cannot */

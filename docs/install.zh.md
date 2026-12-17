@@ -199,6 +199,15 @@ python3 tools/ic705_update.py --host ic705.local src/build/app/APP.BIN --restart
 屏幕（用鼠标点击、拖动即触摸，滚轮转主旋钮）、按键和旋钮（拖动或滚轮旋转，单击按下）、
 接收音频（喇叭格栅里的 AUDIO），下方是控制台（先显示日志，之后可像 USB 一样输入命令）。
 
+在 `WIFI.TXT` 中设 `TCI=ON`（或在控制台输入 `wifi tci on`）后，支持 TCI 的软件可通过
+`ws://ic705.local:40001/` 连接电台：读取和设置频率、模式，读取 S 表，接收音频。仅接收，
+任何发射类命令都会被拒绝。TCI 没有密码，同一网络中的任何人都能调台和收听；在不信任的网络上请保持关闭。
+在电脑上检查：
+
+```sh
+python3 tools/tci_rxcap.py --host ic705.local --seconds 10 rx.wav
+```
+
 ## 恢复原厂
 
 用 SET > SD Card > Firmware Update 安装官方固件包（`705E140.dat`，或 Icom 更新的
