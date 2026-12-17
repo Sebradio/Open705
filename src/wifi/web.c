@@ -44,6 +44,7 @@
 #include "ring.h"
 #include "tiles.h"
 #include "web_server.h"
+#include "tci_server.h"
 #include "radio.h"
 #include "bt.h"
 #include "charger.h"
@@ -133,6 +134,16 @@ void web_audio_sample(int16_t s)
     audio[audio_in % AUDIO_N] = s;
     __asm__ volatile("" ::: "memory");  /* the sample in place before the count */
     audio_in++;
+}
+
+uint32_t web_audio_count(void)
+{
+    return audio_in;
+}
+
+int16_t web_audio_at(uint32_t i)
+{
+    return audio[i % AUDIO_N];
 }
 
 static uint32_t now_ms(void)
@@ -767,7 +778,9 @@ fail:
 
 int web_send(void)
 {
-    int left = 0, listeners = 0;
+    /* the TCI server's clients taking the audio count too: one owner of
+     * radio_want_audio, or each would stop it under the other */
+    int left = 0, listeners = tci_server_listeners();
 
     for (int i = 0; i < CONNS; i++) {
         struct conn *c = &conns[i];

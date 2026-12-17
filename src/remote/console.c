@@ -288,6 +288,8 @@ static int cmd_ls(int argc, char **argv)
 
 static int cmd_boot(int argc, char **argv)
 {
+    if (!remote_may_leave("boot"))
+        return CMD_OK;
     if (cfg && cfg->leaving)
         cfg->leaving();
     start_boot(0);                      /* back here only if it cannot */

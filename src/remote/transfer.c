@@ -160,6 +160,8 @@ int cmd_load(int argc, char **argv)
     rx.crc = parse_number(argv[2], 16, &ok3);
     if (!ok1 || !ok2 || !ok3 || !rx.size)
         return CMD_USAGE;
+    if (!remote_may_leave("load"))     /* what it loads is meant for "go" */
+        return CMD_OK;
     if (!ram_free(a, rx.size)) {
         say("error: %08lx..%08lx is not free RAM (%08lx..%08lx, %08lx..%08lx,"
             " not this program's %08lx..%08lx)\n", a, a + rx.size - 1,

@@ -26,6 +26,7 @@ Open705 是 Icom IC-705 的开源替代固件，覆盖电台的全部可编程�
 | 电源信息页 | SET > Battery：充电状态、电池电压、充放电电流、外接电源参数 |
 | 参考频率自动校准 | 以 WWV 或 CHU 为基准，自动校准参考振荡器 |
 | 命令行控制 | 经 USB 或 Wi-Fi（TCP 7050）：更新程序、截屏、查看日志、模拟操作 |
+| TCI（仅接收） | 经 Wi-Fi（TCP 40001）向 SDR 软件和 WSJT-X 提供频率、模式、S 表和接收音频；在 `WIFI.TXT` 中设 `TCI=ON`；发射类命令一律拒绝 |
 | 完全开源 | ARM、SHARC、FPGA 三部分均可修改和自行编译 |
 
 ¹ 需要使用 Open705 的 FPGA 设计（见下文）。
@@ -159,6 +160,7 @@ flash 的 bootstrap，通过电台自带的固件升级功能写入；升级时�
 | `src/boot/` | `BOOT.BIN`：启动 `APP.BIN`，或进入 USB remote mode |
 | `src/app/` | `APP.BIN`：电台主程序 |
 | `src/ui/`、`src/gui/` | 各界面；LVGL 在 LCD 上的移植 |
+| `src/board/` | 各型号电台不同的部分：内存布局、LCD、程序的链接地址（`ic705/`） |
 | `src/drivers/`、`src/lib/`、`src/fs/`、`src/remote/`、`src/rtos/` | 硬件驱动、工具函数、FAT、远程访问、本芯片上的 FreeRTOS |
 | `src/modes/`、`src/vocoder/` | 数字语音模式及其声码器 |
 | `src/wifi/` | Wi-Fi 模块、网页和网络命令行 |

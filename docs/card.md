@@ -253,6 +253,15 @@ program running now (under `APP.BIN`: `0x20100000` to the end of its heap). Code
 `go` gets `struct boot_api` (`src/include/bootapi.h`): `poll()` to keep the
 port served, `write()` to print.
 
+While the radio transmits, or is about to (`tx on`, the PTT, a digital
+mode's terminator still to go out), `boot`, `restart`, `load` and `go` are
+refused: `error: no restart while transmitting` (`src/remote/guard.c`).
+From the jump on nothing of the program runs, and that includes what ends
+a transmission. They work again once the radio receives. `put` is not
+refused: a new `APP.BIN` on the card starts with the next `restart`.
+`ic705_update.py` exits with status 1 when the radio refuses `--restart`,
+`--run` or `--boot`.
+
 A new command is a function `int cmd_x(int argc, char **argv)` and one line
 in a table (name, how its arguments are written, how many it needs at
 least, what it does): the common table in `src/remote/console.c` for both
@@ -311,21 +320,24 @@ remote link: `info` shows `settings: SETTINGS.BIN, started N times, saved M`.
 | `LAYOUT.JSN` | the main screen's layout, in place of the built-in one (`src/ui/layout/README.md`) |
 | `IDS.BIN` | the DMR ID database: OpenDMR's ODID format, made with [OpenDMR](https://github.com/va3bpf/OpenDMR)'s `tools/ids/id_db.py build -o IDS.BIN` (RadioID's user list, about 3.2 MB). Read a few sectors at a time, never loaded whole (`src/app/ids.c`). DMR and P25 calls show the caller's callsign, name and place from it; `ids [ID]` on the console looks one up |
 | `CALLLOG.BIN` | the RX HISTORY, the last 100 digital voice calls (`src/app/call_log.c`): `"IC705LOG"`, u16 version, u16 entries, u32 CRC-32, then the entries newest first. Written 10 s after a change |
-| `WIFI.TXT` | the Wi-Fi switch and network (`src/wifi/wifi.c`): text lines `WLAN=ON` or `OFF`, `SSID=`, `PASSWORD=` (WPA/WPA2; empty for an open network), `CONSOLE=ON` or `OFF` (the command line on TCP port 7050, `src/wifi/netcon.c`, and the web page on port 80, `src/wifi/web.c`: the console, the screen as it changes, touch, keys and dials; ON if missing), `CONSOLE_PASSWORD=` (asked for first; empty: none), `NAME=` (the radio's name on the network, found as NAME.local by mDNS; IC705 if missing), `POWER_SAVE=ON` or `OFF` (802.11 power save: less current, but slower and NAME.local is not found; OFF if missing); `#` lines are comments. Edit it on a PC, or on the radio (MENU > SET > WLAN Set), which writes it again after a change. The password is stored in plain text. Nothing is written to the Wi-Fi module's own flash |
+| `WIFI.TXT` | the Wi-Fi switch and network (`src/wifi/wifi.c`): text lines `WLAN=ON` or `OFF`, `SSID=`, `PASSWORD=` (WPA/WPA2; empty for an open network), `CONSOLE=ON` or `OFF` (the command line on TCP port 7050, `src/wifi/netcon.c`, and the web page on port 80, `src/wifi/web.c`: the console, the screen as it changes, touch, keys and dials; ON if missing), `CONSOLE_PASSWORD=` (asked for first; empty: none), `NAME=` (the radio's name on the network, found as NAME.local by mDNS; IC705 if missing), `POWER_SAVE=ON` or `OFF` (802.11 power save: less current, but slower and NAME.local is not found; OFF if missing), `TCI=ON` or `OFF` (receive-only TCI on TCP port 40001 while the console is on, `src/wifi/tci_server.c`: frequency, mode, S-meter and receive audio for SDR programs and WSJT-X; transmitting commands refused; no password, so OFF if missing); `#` lines are comments. Edit it on a PC, or on the radio (MENU > SET > WLAN Set), which writes it again after a change. The password is stored in plain text. Nothing is written to the Wi-Fi module's own flash |
 
 ## Source
 
 ```
 src/
   Makefile
-  include/     regs.h, board.h (clock, memory map), bootapi.h, errors.h
+  include/     regs.h, board.h (the board's own, below), bootapi.h, errors.h
+  board/       rza1.h (clock), ic705/board.h (memory map, LCD), ic705/build.mk
+               (link scripts, load addresses), api.h and config.c (what a radio has)
   lib/         lib.c (memcpy, vformat, crc32), draw.c (boxes, text), font.h
   drivers/     sd.c (SDHI0), usb.c (USB0, CDC serial), lcd.c (VDC5, backlight),
                power.c (POWER key and LED, switching off)
   fs/          fat.c (FAT16/32, reading and writing)
   remote/      remote access, for any program: console.c (command line),
                transfer.c (put, load, shot), debug.c (md, mw, go),
-               card.c (\IC-705, headers), restart.c and tramp.S (boot)
+               card.c (\IC-705, headers), restart.c and tramp.S (boot),
+               guard.c (none of these while transmitting)
   boot/        BOOT.BIN: main.c (who gets the radio, starting APP.BIN), screen.c
   rtos/        FreeRTOS on this chip: vectors, GIC, tick, hooks, config
   gui/         LVGL on the LCD: lv_conf.h, lv_port.c, tiles.c (what changed, for the web page)
@@ -336,11 +348,13 @@ src/
   wifi/        the Wi-Fi module: nwp.c (pins, RSPI1), wifi.c (the task, WIFI.TXT),
                netcon.c (the command line on TCP port 7050), web.c and
                web_page.html (the web page on port 80: front panel, screen,
-               receive audio, console),
+               receive audio, console), tci.c and tci_server.c (receive-only
+               TCI on port 40001),
                port/ (TI's host driver's porting header)
   third_party/ FreeRTOS-Kernel, LVGL, TI SimpleLink host driver, fetched by make
 tools/
   ic705_update.py
+  tci_rxcap.py   the receive audio over TCI into a WAV file; frequency, mode, S-meter
 ```
 
 A program is linked from its own directory and whatever it needs of

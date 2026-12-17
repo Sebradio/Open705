@@ -93,19 +93,29 @@ class Radio:
                     return out
             if time.time() >= end:
                 raise TimeoutError("no answer from the radio (got %r)" % self.buf[-200:])
-            self.buf += self.s.read(256)
+            self.buf += self.s.read(max(256, self.s.in_waiting))     # all there is: a long log comes fast
 
     def sync(self):
         """To an empty prompt, whatever was typed or printed before. The
         banner and prompt the radio prints when the port opens may come at
         any moment, so a prompt alone could be an old one: wait for the
         answer to an echo of something unique, then its prompt."""
+        # the log the radio prints when the port opens (long after a long
+        # day): let it end, half a second quiet, before typing over it
+        end, quiet = time.time() + 30, time.time() + 0.5
+        while time.time() < min(end, quiet):
+            got = self.s.read(max(256, self.s.in_waiting))
+            if got:
+                self.buf += got
+                quiet = time.time() + 0.5
         mark = b"SYNC%08X" % random.getrandbits(32)
         self.s.write(b"\x15echo " + mark + b"\r")   # Ctrl-U: half typed goes
         try:
-            self.until(b"\n" + mark + b"\r\n")      # the answer, not the echo
+            # the answer, not the echo; the radio first prints the log kept
+            # so far, which after a long day takes more than a few seconds
+            self.until(b"\n" + mark + b"\r\n", timeout=20.0)
         except TimeoutError:
-            if b"password" in self.buf:
+            if self.buf.rstrip().endswith(b"password:"):   # netcon's prompt, not a log line
                 sys.exit("the radio wants its console password (--password)")
             raise
         self.until(PROMPT)
@@ -210,21 +220,25 @@ def load(r, spec):
 
 def last_words(r, cmd):
     """Send @cmd, after which the port goes away, and print what came back
-    before it did."""
+    before it did; True if it was refused ("error: ...", the radio
+    transmitting for one: the program goes on as it was)."""
     r.s.timeout = 0.01                  # take each piece as it comes: on Windows
     r.s.write(cmd + b"\r")              # a read still waiting when the device goes
-    try:                                # loses what it had
-        r.until(PROMPT, timeout=3)      # "error: ...", then the prompt
+    said = b""                          # loses what it had
+    try:
+        said = r.until(PROMPT, timeout=3)   # "error: ...", then the prompt: refused
     except (serial.SerialException, TimeoutError, OSError):
         pass                            # gone
     try:
         r.s.close()
     except (serial.SerialException, OSError):
         pass
-    text = r.buf.decode(errors="replace").replace("\r", "")
-    for line in text.split("\n")[1:]:   # minus the echo
-        if line.strip() and line != PROMPT.decode():
-            print(line.strip())
+    text = (said + r.buf).decode(errors="replace").replace("\r", "")
+    lines = [line.strip() for line in text.split("\n")[1:]     # minus the echo
+             if line.strip() and line != PROMPT.decode()]
+    for line in lines:
+        print(line)
+    return any(line.startswith("error:") for line in lines)
 
 
 def gone(wait):
@@ -318,12 +332,14 @@ def run(a):
     if a.shot:
         shot(r, a.shot)
     if a.restart:
-        last_words(r, b"restart")       # "restarting: ...", then the link goes
+        if last_words(r, b"restart"):   # "restarting: ...", then the link goes
+            sys.exit(1)
         return
     if a.run or a.boot:
         # "starting ...", then the port goes away (or "error: ...")
         start = time.time()
-        last_words(r, b"run" if a.run else b"boot")
+        if last_words(r, b"run" if a.run else b"boot"):
+            sys.exit(1)
         if a.run or a.port:
             return
         gone(a.wait)

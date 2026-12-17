@@ -107,6 +107,12 @@ void start_boot(const char *why);
  * BOOT.BIN takes it for a power-on); returns only if it cannot */
 void start_boot_run(void);
 
+/* guard.c: why the program must not be left now ("transmitting"), 0 if
+ * it may; remote_may_leave says "error: no @what while ..." and returns 0
+ * then. "boot", "restart", "load" and "go" ask it first. */
+const char *remote_tx_busy(void);
+int remote_may_leave(const char *what);
+
 /* the common commands, for programs that make their own table */
 int cmd_put(int argc, char **argv);
 int cmd_rm(int argc, char **argv);
