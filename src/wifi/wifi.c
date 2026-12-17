@@ -23,6 +23,8 @@
 #include "remote.h"
 #include "netcon.h"
 #include "web.h"
+#include "tci.h"
+#include "tci_server.h"
 #include "nwp.h"
 #include "wifi.h"
 #include <ti/drivers/net/wifi/simplelink.h>
@@ -43,6 +45,7 @@ static struct {
     char console_pass[WIFI_PASS_MAX + 1];
     char name[WIFI_NAME_MAX + 1];
     int power_save;
+    int tci;                            /* off unless asked for: TCI has no password */
 } cfg = { .console = 1, .name = WIFI_NAME };
 static volatile int file_dirty;         /* cfg changed on the radio: to the card */
 static volatile int connect_asked, scan_asked;
@@ -454,7 +457,7 @@ static void wifi_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(50));
     cfg.loaded = 1;
     for (;;) {
-        int want = cfg.on && !off_asked, busy;
+        int want = cfg.on && !off_asked, busy, tci;
 
         if (want && !running && st.state != WIFI_FAILED)
             start();
@@ -490,7 +493,9 @@ static void wifi_task(void *arg)
         }
         taskENTER_CRITICAL();
         netcon_config(cfg.console, cfg.console_pass);
+        tci = cfg.tci;
         taskEXIT_CRITICAL();
+        tci_server_config(tci);         /* outside: switching off closes sockets */
         if (running && cfg.power_save != ps_set)
             set_power_save(cfg.power_save);
         /* serving the network console: its sl_Select is the wait */
@@ -529,6 +534,9 @@ void wifi_status(struct wifi_status *s)
     s->power_save = cfg.power_save;
     s->console_listening = netcon_listening();
     s->console_client = netcon_client();
+    s->tci_on = cfg.tci;
+    s->tci_listening = tci_server_listening();
+    s->tci_clients = tci_server_clients();
     taskEXIT_CRITICAL();
 }
 
@@ -588,6 +596,15 @@ void wifi_set_console(int on, const char *pass)
     taskEXIT_CRITICAL();
 }
 
+void wifi_set_tci(int on)
+{
+    taskENTER_CRITICAL();
+    cfg.tci = !!on;
+    file_dirty = 1;
+    changed();
+    taskEXIT_CRITICAL();
+}
+
 void wifi_set_power_save(int on)
 {
     taskENTER_CRITICAL();
@@ -617,7 +634,7 @@ void wifi_leave_wait(uint32_t ms)
 /* ------------------------------------------------------------ WIFI.TXT */
 
 /* WIFI.TXT read and written: the file with every value at its longest
- * (SSID 32, the passwords 63, NAME 32) is about 650 bytes (issue #35) */
+ * (SSID 32, the passwords 63, NAME 32, TCI) is about 740 bytes (issue #35) */
 static uint8_t text[1024] __attribute__((aligned(4)));
 
 /* @line's value after "KEY=", or 0 */
@@ -648,7 +665,7 @@ void wifi_file_load(void)
     int on = 0, console = 1;
     char ssid[WIFI_SSID_MAX + 1] = "", pass[WIFI_PASS_MAX + 1] = "";
     char cpass[WIFI_PASS_MAX + 1] = "", name[WIFI_NAME_MAX + 1] = WIFI_NAME;
-    int power_save = 0;
+    int power_save = 0, tci = 0;
 
     if (ic705_dir && !fat_find_in(ic705_dir, WIFI_FILE, 0, &cluster, &size) &&
         size < sizeof text && !fat_load(cluster, size, text, sizeof text)) {
@@ -679,12 +696,14 @@ void wifi_file_load(void)
                 format(cpass, sizeof cpass, "%s", v);
             else if ((v = value_of(line, "POWER_SAVE")))
                 power_save = !strcmp(v, "ON");
+            else if ((v = value_of(line, "TCI")))
+                tci = !strcmp(v, "ON");
             else if ((v = value_of(line, "NAME")) && good_name(v))
                 format(name, sizeof name, "%s", v);
         }
-        LOGI("%s: WLAN %s, SSID \"%s\"%s; console %s%s", WIFI_FILE, on ? "ON" : "OFF", ssid,
-             pass[0] ? ", with a password" : "", console ? "ON" : "OFF",
-             cpass[0] ? ", with a password" : "");
+        LOGI("%s: WLAN %s, SSID \"%s\"%s; console %s%s; TCI %s", WIFI_FILE, on ? "ON" : "OFF",
+             ssid, pass[0] ? ", with a password" : "", console ? "ON" : "OFF",
+             cpass[0] ? ", with a password" : "", tci ? "ON" : "OFF");
     } else {
         LOGI("no %s: Wi-Fi off", WIFI_FILE);
     }
@@ -696,6 +715,7 @@ void wifi_file_load(void)
     memcpy(cfg.console_pass, cpass, sizeof cpass);
     memcpy(cfg.name, name, sizeof name);
     cfg.power_save = power_save;
+    cfg.tci = tci;
     st.have_pass = pass[0] != 0;
     memcpy(st.ssid, ssid, sizeof ssid);
     cfg.loaded = 1;
@@ -717,12 +737,13 @@ void wifi_file_poll(void)
                "# CONSOLE_PASSWORD empty: none asked for.\r\n"
                "# NAME: the radio on the network is NAME.local (letters, digits, '-').\r\n"
                "# POWER_SAVE ON: less current, but slower and NAME.local not found.\r\n"
+               "# TCI ON: receive-only TCI on TCP port %d, with the console; no password.\r\n"
                "# The radio rewrites this file when they are changed on it.\r\n"
                "WLAN=%s\r\nSSID=%s\r\nPASSWORD=%s\r\nCONSOLE=%s\r\nCONSOLE_PASSWORD=%s\r\n"
-               "NAME=%s\r\nPOWER_SAVE=%s\r\n",
-               NETCON_PORT, cfg.on ? "ON" : "OFF", cfg.ssid, cfg.pass,
+               "NAME=%s\r\nPOWER_SAVE=%s\r\nTCI=%s\r\n",
+               NETCON_PORT, TCI_PORT, cfg.on ? "ON" : "OFF", cfg.ssid, cfg.pass,
                cfg.console ? "ON" : "OFF", cfg.console_pass, cfg.name,
-               cfg.power_save ? "ON" : "OFF");
+               cfg.power_save ? "ON" : "OFF", cfg.tci ? "ON" : "OFF");
     taskEXIT_CRITICAL();
     if (n >= (int)sizeof text) {        /* format() says how long it would be: never past the buffer */
         LOGW("%s not saved: too long", WIFI_FILE);
@@ -777,6 +798,13 @@ void wifi_say_status(void)
     if (s.console_on && s.console_listening)
         say("web page: http://%s.local/ or http://%lu.%lu.%lu.%lu/, %d browser(s)\n", s.name,
             s.ip >> 24 & 255, s.ip >> 16 & 255, s.ip >> 8 & 255, s.ip & 255, web_browsers());
+    if (!s.tci_on)
+        say("TCI: off\n");
+    else if (s.console_on && s.tci_listening)
+        say("TCI: ws://%s.local:%d/, receive only, %d client(s)\n", s.name, TCI_PORT,
+            s.tci_clients);
+    else
+        say("TCI: on, port %d once connected and with the console\n", TCI_PORT);
     if (s.version[0])
         say("module: %s", s.version);
     if (s.have_mac)

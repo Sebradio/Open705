@@ -30,6 +30,7 @@ switch-on, the radio starts the stock firmware as usual.
 | Power page | SET > Battery: charger state, battery voltage, charge and discharge current, external supply |
 | Automatic reference calibration | The reference oscillator calibrated against WWV or CHU |
 | Command line | Over USB or Wi-Fi (TCP 7050): program updates, screenshots, the log, simulated input |
+| TCI, receive only | Frequency, mode, S-meter and receive audio over Wi-Fi (TCP 40001) for SDR programs and WSJT-X; `TCI=ON` in `WIFI.TXT`; transmitting commands are refused |
 | Fully open | The ARM, SHARC and FPGA parts can all be changed and built yourself |
 
 ¹ Needs Open705's FPGA design (see below).

@@ -71,6 +71,8 @@ struct wifi_status {
     int power_save;                     /* POWER_SAVE */
     int console_listening;              /* the server socket is open */
     uint32_t console_client;            /* the client's address, host order; 0 none */
+    int tci_on;                         /* TCI (wifi/tci_server.h) */
+    int tci_listening, tci_clients;
     uint32_t changes;                   /* counts every change: the page redraws on one */
 };
 
@@ -85,6 +87,7 @@ int wifi_scanning(void);                /* a scan asked for or under way */
 int wifi_scan_possible(void);           /* the module running or starting */
 void wifi_set_console(int on, const char *pass);    /* pass 0: kept */
 void wifi_set_power_save(int on);
+void wifi_set_tci(int on);
 
 /* the remote task, the card's owner */
 void wifi_file_load(void);              /* once the card is open */
