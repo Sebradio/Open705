@@ -24,7 +24,7 @@
  *   MHz digits     the band popup, as the stock band stacking register: each
  *                  key goes back to where that band was left
  *   MODE soft key, the band/mode chip: the mode popup
- *   FILTER soft key, the filter chip: the filter popup, FIL1..3 of the
+ *   FILTER soft key, the filter chip: the filter popup, the filters of the
  *                  mode (each mode keeps its filter); none in WFM. Both
  *                  stay open to try another, until return/EXIT
  *   AGC soft key   FAST -> MID -> SLOW (each mode keeps its own; FM: FAST)
@@ -615,14 +615,16 @@ static struct ui_mode_item modes[RADIO_MODES] = {
     { "DV", "D-STAR", false }, { "DMR", 0, false }, { "YSF", "C4FM", false }, { "P25", 0, false },
     { "M17", 0, false }, { "NXDN-N", "4800", false }, { "NXDN", "9600", false },
 };
-/* the three filters: known by their widths alone (the DSP's, any width
- * it is given), not numbered */
-static struct ui_filter_item filters[3];
+/* the filters: known by their widths alone (the DSP's, any width it is
+ * given), not numbered */
+static struct ui_filter_item filters[RADIO_FILTERS];
 
-/* each mode's FIL1..3 widths, Hz, from the passbands the stock screen showed
- * (DSP.md "Filter passband") [VM]; WFM has none */
-static const uint16_t filter_bw[RADIO_MODES][3] = {
-    [RADIO_LSB] = { 3000, 2400, 1800 }, [RADIO_USB] = { 3000, 2400, 1800 },
+/* each mode's filter widths, Hz, widest first, as radio.c's modes[]: stock's
+ * three from the passbands the stock screen showed (DSP.md "Filter
+ * passband") [VM], in SSB after two wider for eSSB; WFM has none */
+static const uint16_t filter_bw[RADIO_MODES][RADIO_FILTERS] = {
+    [RADIO_LSB] = { 5000, 4000, 3000, 2400, 1800 },
+    [RADIO_USB] = { 5000, 4000, 3000, 2400, 1800 },
     [RADIO_CW] = { 1200, 500, 250 },    [RADIO_CWR] = { 1200, 500, 250 },
     [RADIO_RTTY] = { 2400, 500, 250 },  [RADIO_AM] = { 9000, 6000, 3000 },
     [RADIO_FM] = { 15000, 10000, 7000 },
@@ -686,16 +688,16 @@ static void filter_chosen(int filter)
 static void open_filter_popup(void)
 {
     static char title[24];
-    int mode = radio.mode;
+    int mode = radio.mode, n = radio_filter_count(mode);
 
     if (!radio.rx || !radio_func_ok(RADIO_FUNC_FILTER, mode))
         return;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < n; i++) {
         filters[i].bw_hz = filter_bw[mode][i];
-        filters[i].enabled = true;
+        filters[i].enabled = radio_filter_ok(mode, i);      /* the wide: our DSP */
     }
     lv_snprintf(title, sizeof title, "FILTER (%s)", mode_names[mode]);
-    ui_filter_popup_open(title, filters, 3, filter_now(), where_text(), filter_chosen);
+    ui_filter_popup_open(title, filters, n, filter_now(), where_text(), filter_chosen);
 }
 
 /* ------------------------------------------------------------ FUNC popup */

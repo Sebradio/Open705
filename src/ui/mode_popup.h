@@ -12,7 +12,8 @@
  *   [      ][ 4800 ][ 9600 ][      ]
  *
  *   FILTER (USB)                           20M  14.100.000
- *   [ FIL1   3.0k ][ FIL2   2.4k ][ FIL3   1.8k ]   each with its passband
+ *   [  3.0k  ][  2.4k  ][  1.8k  ]               each with its passband
+ *   [5.0k][4.0k][3.0k][2.4k][1.8k]               SSB: two wider, narrow tiles
  *
  * Eight modes a page; with more, the tabs [1][2] beside the title turn the
  * page (the current one cyan), as stock's MODE screen does, and the popup
@@ -28,7 +29,7 @@
 
 #define UI_MODE_PAGE  8                 /* modes a page */
 #define UI_MODE_MAX   16
-#define UI_FILTER_MAX 3
+#define UI_FILTER_MAX 5
 
 struct ui_mode_item {
     const char *name;                   /* "USB" */
