@@ -253,6 +253,15 @@ program running now (under `APP.BIN`: `0x20100000` to the end of its heap). Code
 `go` gets `struct boot_api` (`src/include/bootapi.h`): `poll()` to keep the
 port served, `write()` to print.
 
+While the radio transmits, or is about to (`tx on`, the PTT, a digital
+mode's terminator still to go out), `boot`, `restart`, `load` and `go` are
+refused: `error: no restart while transmitting` (`src/remote/guard.c`).
+From the jump on nothing of the program runs, and that includes what ends
+a transmission. They work again once the radio receives. `put` is not
+refused: a new `APP.BIN` on the card starts with the next `restart`.
+`ic705_update.py` exits with status 1 when the radio refuses `--restart`,
+`--run` or `--boot`.
+
 A new command is a function `int cmd_x(int argc, char **argv)` and one line
 in a table (name, how its arguments are written, how many it needs at
 least, what it does): the common table in `src/remote/console.c` for both
@@ -325,7 +334,8 @@ src/
   fs/          fat.c (FAT16/32, reading and writing)
   remote/      remote access, for any program: console.c (command line),
                transfer.c (put, load, shot), debug.c (md, mw, go),
-               card.c (\IC-705, headers), restart.c and tramp.S (boot)
+               card.c (\IC-705, headers), restart.c and tramp.S (boot),
+               guard.c (none of these while transmitting)
   boot/        BOOT.BIN: main.c (who gets the radio, starting APP.BIN), screen.c
   rtos/        FreeRTOS on this chip: vectors, GIC, tick, hooks, config
   gui/         LVGL on the LCD: lv_conf.h, lv_port.c, tiles.c (what changed, for the web page)
