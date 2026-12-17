@@ -669,7 +669,8 @@ static void front_end(int band, uint32_t hz)
  *     020001A4 on 7.1, FM 020001A2 on 144 MHz [VM, 2026-12-15].
  *   - 00 40 dd 06: dd is the demodulator (SSB 01, CW/AM/FM 03, RTTY 09)
  *     with NB 0x40, NR 0x20, auto notch 0x10. WFM sends none.
- *   - 20 / 21: the filter's passband, FIL1..3. 22: the mode code twice and
+ *   - 20 / 21: the filter's passband, FIL1..3 (SSB: two wider before
+ *     them). 22: the mode code twice and
  *     the TX bandwidth; FM's FIL2 and FIL3 are FM-N, code 0B.
  *   - 23 carries the RF gain in byte 2 and the AGC in the low byte: the
  *     time constant's index - 1 (0.1, 0.2, 0.3, 0.5, 0.8, 1.2, 1.6, 2.0,
@@ -685,14 +686,14 @@ static const struct {
     uint8_t dem;                        /* the 00 word's demodulator bits; 0 none */
     uint8_t agc[3];                     /* 23's low byte: FAST, MID, SLOW */
     uint32_t bfo;                       /* 11 */
-    uint32_t filter[3];                 /* 20 / 21: FIL1..3; 0 none */
+    uint32_t filter[RADIO_FILTERS];     /* 20 / 21: widest first; 0 none */
     uint32_t code, code_narrow;         /* 22; FIL2 and FIL3 when they differ */
     uint32_t w42;                       /* 42; 0 none */
 } modes[RADIO_MODES] = {
     [RADIO_LSB]  = { 4, 0x01, { 0x02, 0x07, 0x0C }, 0x11000000,
-                     { 0x20C28078, 0x20C2986C, 0x20C2B060 }, 0x22010113, 0, 0x4201C222 },
+                     { 0x20C280C8, 0x20C280A0, 0x20C28078, 0x20C2986C, 0x20C2B060 }, 0x22010113, 0, 0x4201C222 },
     [RADIO_USB]  = { 4, 0x01, { 0x02, 0x07, 0x0C }, 0x11000000,
-                     { 0x20828078, 0x2082986C, 0x2082B060 }, 0x22000013, 0, 0x4201C222 },
+                     { 0x208280C8, 0x208280A0, 0x20828078, 0x2082986C, 0x2082B060 }, 0x22000013, 0, 0x4201C222 },
     [RADIO_CW]   = { 6, 0x03, { 0x00, 0x03, 0x05 }, 0x11000258,
                      { 0x2042983C, 0x2103C20A, 0x2103C205 }, 0x22020213, 0, 0x4201C222 },
     [RADIO_RTTY] = { 6, 0x09, { 0x00, 0x03, 0x05 }, 0x1100084D,
@@ -735,16 +736,45 @@ int radio_mode_ok(int mode, uint32_t hz)
 }
 
 /* Each mode keeps its filter and its AGC, as the stock firmware does; 0 is
- * "not chosen yet": FIL2 (FM: FIL1) and MID */
+ * "not chosen yet": stock's FIL2, the one before the last (FM: the widest)
+ * and MID */
 static uint8_t mode_filter[RADIO_MODES], mode_agc[RADIO_MODES];
+
+/* the filters @mode has: stock's three (DV: one), and in SSB two wider
+ * before them, 5.0 and 4.0 kHz for eSSB (issue #31), stock's 0x20 word with
+ * a higher top edge (src/dsp/main.c receiver_word: 0xC8 x 25 Hz = 5 kHz) */
+int radio_filter_count(int mode)
+{
+    int n = 0;
+
+    if (mode < 0 || mode >= RADIO_MODES)
+        return 0;
+    while (n < RADIO_FILTERS && modes[mode].filter[n])
+        n++;
+    return n;
+}
+
+/* the wide SSB filters need our DSP program (its receiver takes any width);
+ * stock's has never been seen with more than 3.6 kHz */
+int radio_filter_ok(int mode, int f)
+{
+    if (f < 0 || f >= radio_filter_count(mode))
+        return 0;
+    return dsp_from_sd || radio_filter_count(mode) - f <= 3;
+}
 
 static int filter_of(int mode)
 {
-    if (!modes[mode].filter[0])
+    int n = radio_filter_count(mode), f;
+
+    if (!n)
         return -1;                      /* WFM: no choice */
     if (RADIO_MODE_DV(mode))
-        return 0;                       /* FIL1 only */
-    return mode_filter[mode] ? mode_filter[mode] - 1 : mode == RADIO_FM ? 0 : 1;
+        return 0;                       /* the one only */
+    f = mode_filter[mode] - 1;
+    if (!mode_filter[mode] || !radio_filter_ok(mode, f))
+        f = mode == RADIO_FM ? 0 : n - 2;
+    return f;
 }
 
 int radio_mode_filter(int mode)
@@ -812,7 +842,7 @@ static uint32_t func_word(int mode)
 static void filter_words(int mode, int f)
 {
     cmd(modes[mode].filter[f]);
-    cmd(f && modes[mode].code_narrow ? modes[mode].code_narrow : modes[mode].code);
+    cmd(f && modes[mode].code_narrow ? modes[mode].code_narrow : modes[mode].code);   /* FM only */
 }
 
 static void mode_words(int mode, int band)
@@ -938,12 +968,12 @@ int radio_tune(uint32_t hz)
     return radio_set(hz, radio.mode);
 }
 
-/* FIL1..3 (0..2) in the mode the radio is in; each mode keeps its own */
+/* a filter (0 the widest) in the mode the radio is in; each mode keeps its own */
 void radio_filter(int f)
 {
     int mode = radio.mode;
 
-    if (!radio.rx || f < 0 || f > 2 || !radio_func_ok(RADIO_FUNC_FILTER, mode))
+    if (!radio.rx || !radio_filter_ok(mode, f) || !radio_func_ok(RADIO_FUNC_FILTER, mode))
         return;
     mode_filter[mode] = (uint8_t)(f + 1);
     cmd(0x01845E51);                    /* muted while the DSP changes */
