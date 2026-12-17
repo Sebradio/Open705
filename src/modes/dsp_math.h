@@ -11,6 +11,10 @@ struct lp {
     float s1[LP_NBQ], s2[LP_NBQ]; /* states, transposed direct form II */
 };
 void lp_design(struct lp *f, float hz);  /* the 8th order elliptic low-pass, cut-off @hz */
+#define LP_SHARP 0                      /* lp_design's */
+#define LP_SOFT  1                      /* the inverse Chebyshev (the receive filter's SOFT) */
+void lp_design_shape(struct lp *f, float hz, int shape);
+float lp_power(const struct lp *f, float hz);   /* |H|^2 at @hz */
 float lp_run(struct lp *f, float x);
 
 float sin_(float x);            /* |x| <= pi */
