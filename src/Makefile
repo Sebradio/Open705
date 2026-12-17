@@ -10,6 +10,15 @@
 # FreeRTOS and LVGL are fetched into third_party/ at fixed tags, TI's
 # SimpleLink Wi-Fi host driver (BSD-3) from Zephyr's hal_ti at a fixed
 # commit.
+#
+#   make BOARD=NAME         for another radio: board/NAME/build.mk (the
+#                           default, ic705, is the only one here so far)
+
+BOARD ?= ic705
+ifeq ($(wildcard board/$(BOARD)/build.mk),)
+$(error unknown BOARD '$(BOARD)': there is no board/$(BOARD)/build.mk)
+endif
+.DEFAULT_GOAL := all
 
 CROSS   ?= arm-none-eabi-
 CC      := $(CROSS)gcc
@@ -86,22 +95,26 @@ WIFI       := wifi/nwp.c wifi/wifi.c wifi/netcon.c wifi/web.c wifi/web_page.S wi
                                      sl_socket.c wlan.c)
 APP_SRC    := app/main.c app/radio_ui.c app/ui_cmd.c app/dsp_files.c app/ids.c app/call_log.c app/call_ui.c app/menu_ui.c app/gps_ui.c app/refcal.c app/refcal_ui.c app/wifi_ui.c app/battery_ui.c app/voc_cmd.c $(WIFI) $(VOCODER) $(MODES) $(GUI) $(RTOS) $(COMMON)
 
+# the board's link scripts and load addresses; it may change the lists above
+include board/$(BOARD)/build.mk
+
 objs = $(patsubst %,$(OUT)/obj/%.o,$(basename $(1)))
 
 all: boot app
 boot: $(OUT)/BOOT.BIN
 app: $(OUT)/app/APP.BIN
 
-# image NAME, objects, link script, load address
+# image NAME, objects, link script, load address, and the board's own
+# packer when its loader does not read mkboot.py's header
 define image
 $(OUT)/$(1): $(2) $(3)
 	@mkdir -p $$(dir $$@)
 	$(CC) $(CFLAGS) -T $(3) $(2) $(LDLIBS) -o $$(basename $$@).elf
 	$(OBJCOPY) -O binary $$(basename $$@).elf $$(basename $$@).raw
-	$(MKBOOT) $$(basename $$@).raw $$@ --load $(4)
+	$(if $(5),$(5),$(MKBOOT)) $$(basename $$@).raw $$@ --load $(4)
 endef
-$(eval $(call image,BOOT.BIN,$(call objs,$(BOOT_SRC)),boot/link.ld,0x20700000))
-$(eval $(call image,app/APP.BIN,$(call objs,$(APP_SRC)),rtos/app.ld,0x20100000))
+$(eval $(call image,BOOT.BIN,$(call objs,$(BOOT_SRC)),$(BOOT_LINK),$(BOOT_LOAD),$(BOOT_PACK)))
+$(eval $(call image,app/APP.BIN,$(call objs,$(APP_SRC)),$(APP_LINK),$(APP_LOAD),$(APP_PACK)))
 
 # others' code as it is, without our warnings
 $(OUT)/obj/third_party/%.o: CFLAGS += -w
@@ -131,7 +144,7 @@ $(OUT)/obj/%.o: %.S
 # names kept apart from the C library's; no format checks, as uint32_t is
 # unsigned long on ARM (%lu) and unsigned int here
 HOSTCC ?= gcc
-TESTS  := lib fat settings touch sublink dials keys json guard tci
+TESTS  := lib fat settings touch sublink dials keys json guard tci board
 TEST_CFLAGS := -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-format -fno-builtin \
                -fno-tree-loop-distribute-patterns \
                -Dmemset=lib_memset -Dmemcpy=lib_memcpy -Dmemmove=lib_memmove \

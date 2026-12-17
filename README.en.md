@@ -184,6 +184,7 @@ when something goes wrong: `docs/install.md`
 | `src/boot/` | `BOOT.BIN`: starts `APP.BIN`, or remote mode over USB |
 | `src/app/` | `APP.BIN`: the radio program |
 | `src/ui/`, `src/gui/` | the screens; LVGL on the LCD |
+| `src/board/` | what differs from one radio to another: the memory map, the LCD, where the images are linked (`ic705/`) |
 | `src/drivers/`, `src/lib/`, `src/fs/`, `src/remote/`, `src/rtos/` | hardware, helpers, FAT, remote access, FreeRTOS on this chip |
 | `src/modes/`, `src/vocoder/` | the digital voice modes and their vocoders |
 | `src/wifi/` | the Wi-Fi module, the web page and the network command line |

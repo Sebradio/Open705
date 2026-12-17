@@ -327,7 +327,9 @@ remote link: `info` shows `settings: SETTINGS.BIN, started N times, saved M`.
 ```
 src/
   Makefile
-  include/     regs.h, board.h (clock, memory map), bootapi.h, errors.h
+  include/     regs.h, board.h (the board's own, below), bootapi.h, errors.h
+  board/       rza1.h (clock), ic705/board.h (memory map, LCD), ic705/build.mk
+               (link scripts, load addresses), api.h and config.c (what a radio has)
   lib/         lib.c (memcpy, vformat, crc32), draw.c (boxes, text), font.h
   drivers/     sd.c (SDHI0), usb.c (USB0, CDC serial), lcd.c (VDC5, backlight),
                power.c (POWER key and LED, switching off)

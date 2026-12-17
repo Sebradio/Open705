@@ -160,6 +160,7 @@ flash 的 bootstrap，通过电台自带的固件升级功能写入；升级时�
 | `src/boot/` | `BOOT.BIN`：启动 `APP.BIN`，或进入 USB remote mode |
 | `src/app/` | `APP.BIN`：电台主程序 |
 | `src/ui/`、`src/gui/` | 各界面；LVGL 在 LCD 上的移植 |
+| `src/board/` | 各型号电台不同的部分：内存布局、LCD、程序的链接地址（`ic705/`） |
 | `src/drivers/`、`src/lib/`、`src/fs/`、`src/remote/`、`src/rtos/` | 硬件驱动、工具函数、FAT、远程访问、本芯片上的 FreeRTOS |
 | `src/modes/`、`src/vocoder/` | 数字语音模式及其声码器 |
 | `src/wifi/` | Wi-Fi 模块、网页和网络命令行 |
