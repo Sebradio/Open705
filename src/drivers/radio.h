@@ -40,6 +40,7 @@ struct radio_state {
     volatile int sql;
     /* from the DSP's status words (radio_poll), once the receiver is up */
     volatile int smeter;                /* S-meter, 0..0x3FF (0x100 about S9); -1 none yet */
+    volatile int stereo;                /* WFM: our DSP has the stereo pilot */
     volatile int ovf;                   /* the ADC overloads (type 9) */
     volatile int squelch_open;          /* the audio is on (radio.c, squelch()) */
     volatile int scope_khz;             /* the band scope's span, kHz across; 0 none */
@@ -177,6 +178,10 @@ struct radio_keyer {
 };
 extern struct radio_keyer radio_key;
 extern volatile int radio_key_paddle;   /* the paddle now: bit 0 dot, bit 1 dash */
+/* WFM in mono only, though the station is stereo (our DSP; the 66 word) */
+extern int radio_wfm_mono;
+/* headphones in the [SP] jack (the sub-CPU's EXTSPK): the speaker is off */
+int radio_phones(void);
 /* the radio task, every 2 ms: the KEY jack read, to the DSP; BK-IN */
 void radio_key_poll(void);
 /* the PA's bias, DAC 2 ch 0, 1: -1 the radio's calibration (radio.c),

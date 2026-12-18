@@ -27,8 +27,11 @@
    Remote audio (ours, for the web page): the word 7F 00 00 kk has the
    receive audio as the speaker gets it before its gain (squelched; a
    digital mode's the ARM's own) decimated by k and sent as
-       1A......  the receive audio, Q15
-   in slot 0's frames the others leave free; kk 0 stops it. */
+       1A......  the receive audio, Q15 (in stereo its left channel)
+       17......  in stereo only, after each 1A: its right channel
+   in slot 0's frames the others leave free; kk 0 stops it. The words
+   wait in a short queue (link_audio_take) so that a pair stays a pair
+   when RDS's words take frames. */
 #ifndef ARMLINK_H
 #define ARMLINK_H
 
@@ -37,6 +40,7 @@
 #define LINK_TAG_RX  0x1D
 #define LINK_TAG_MIC 0x1E
 #define LINK_TAG_AUDIO 0x1A
+#define LINK_TAG_AUDIO_R 0x17
 #define LINK_PLAY_TX 2          /* the DCR_PLAY word's bits 15..8 */
 #define LINK_DEV_FULL 4000.0f   /* Hz at full scale (src/modes/m17.h M17_DEV_FULL) */
 
@@ -46,9 +50,11 @@ extern int link_out;                    /* the word for the ARM, 0 none: main.c 
 
 extern const struct rx_machine rx_link; /* RX_DSTAR .. RX_NXDN96 */
 
-extern int link_audio_out;              /* the remote audio's word, 0 none: sent in a free frame */
 void link_audio_word(int w);            /* the 7F word */
-void link_audio(float a);               /* every frame: the receive audio, -1..1 */
+/* every frame: the receive audio, -1..1, left and right (the same in
+   mono); stereo: whether the right goes too */
+void link_audio(float l, float r, int stereo);
+int link_audio_take(void);              /* the next word for a free frame, 0 none */
 
 void link_tx_start(void);
 /* every frame while transmitting: a 48 kHz sample of the transmit audio

@@ -25,6 +25,8 @@ body{margin:0;background:#10141c;color:#ebebeb;font:13px/1.35 Consolas,monospace
   background:repeating-linear-gradient(#141517 0 5px,#2a2b2e 5px 9px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
 #grille .k{position:static;width:120px;height:28px}
 #grille input{width:130px}
+#stereo{font-size:11px;font-weight:bold;letter-spacing:1px;color:#4a4b4f;border:1px solid #3a3b3f;border-radius:3px;padding:1px 6px;background:#141517}
+#stereo.on{color:#ecf0f5;border-color:#ecf0f5}
 .led{position:absolute;background:#26332a;border-radius:2px}
 #log{flex:1;min-height:100px;overflow-y:auto;padding:6px 8px;white-space:pre-wrap;word-break:break-all;outline:none;cursor:text;border-top:1px solid #2a3242}
 #log:focus #cur{background:#ebebeb}
@@ -36,7 +38,7 @@ body{margin:0;background:#10141c;color:#ebebeb;font:13px/1.35 Consolas,monospace
 <div id="bezel"></div><canvas id="scr" width="480" height="272"></canvas>
 <div class="s" style="left:300px;top:28px;transform:none;font-size:9px;color:#d89a50">HF/VHF/UHF ALL MODE TRANSCEIVER</div>
 <div class="lbl" style="left:500px;top:24px;transform:none;font-size:15px">IC-705</div>
-<div id="grille"><div class="k" id="aud">&#9654; AUDIO</div><input type="range" id="vol" min="0" max="200" value="100"></div>
+<div id="grille"><div class="k" id="aud">&#9654; AUDIO</div><input type="range" id="vol" min="0" max="200" value="100"><span id="stereo">STEREO</span></div>
 </div></div>
 <div id="log" tabindex="0"><span id="cur"></span></div>
 <script>
@@ -185,16 +187,18 @@ async function screen(){
   }
 }
 
-// ---- the receive audio: 16 kHz samples, played in pieces of 0.1 s, kept
-// 0.15 to 0.6 s ahead (the radio's clock and this one's differ a little)
+// ---- the receive audio: 16 kHz pairs of samples, left then right (the
+// same twice but in WFM stereo), played in pieces of 0.1 s, kept 0.15 to
+// 0.6 s ahead (the radio's clock and this one's differ a little). STEREO
+// lights while the radio's WFM has the stereo pilot (the "led" event).
 let actx=null,gain=null,audioOn=false,audioStop=null,nextT=0;
-const aud=$('aud'),vol=$('vol');
+const aud=$('aud'),vol=$('vol'),stereo=$('stereo');
 vol.oninput=()=>{if(gain) gain.gain.value=vol.value/100;};
-function play(f){
+function play(fl,fr){
   const now=actx.currentTime;
   if(nextT<now+0.05) nextT=now+0.15;        // ran dry: a little ahead again
   if(nextT>now+0.6) return;                 // too far ahead: this piece left out
-  const b=actx.createBuffer(1,f.length,16000); b.copyToChannel(f,0);
+  const b=actx.createBuffer(2,fl.length,16000); b.copyToChannel(fl,0); b.copyToChannel(fr,1);
   const s=actx.createBufferSource(); s.buffer=b; s.connect(gain); s.start(nextT); nextT+=b.duration;
 }
 async function audio(){
@@ -204,15 +208,19 @@ async function audio(){
     try{
       const r=await fetch('/audio?'+q(),{signal:ctrl.signal});
       if(r.status!==200){await sleep(500); continue;}
-      const rd=r.body.getReader(); let odd=null,piece=new Float32Array(1600),n=0;
+      const rd=r.body.getReader(); let rest=null,pl=new Float32Array(1600),pr=new Float32Array(1600),n=0;
       nextT=0;
       for(;;){
         const {value,done}=await rd.read(); if(done) break;
         let bytes=value;
-        if(odd!==null){const t=new Uint8Array(bytes.length+1);t[0]=odd;t.set(bytes,1);bytes=t;odd=null;}
-        if(bytes.length&1){odd=bytes[bytes.length-1];bytes=bytes.subarray(0,bytes.length-1);}
+        if(rest){const t=new Uint8Array(rest.length+bytes.length);t.set(rest,0);t.set(bytes,rest.length);bytes=t;rest=null;}
+        const whole=bytes.length&~3;        // whole pairs; the rest waits
+        if(whole<bytes.length){rest=bytes.slice(whole);bytes=bytes.subarray(0,whole);}
         const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.length);
-        for(let i=0;i<bytes.length;i+=2){piece[n++]=v.getInt16(i,true)/32768; if(n===1600){play(piece);piece=new Float32Array(1600);n=0;}}
+        for(let i=0;i<bytes.length;i+=4){
+          pl[n]=v.getInt16(i,true)/32768; pr[n++]=v.getInt16(i+2,true)/32768;
+          if(n===1600){play(pl,pr);pl=new Float32Array(1600);pr=new Float32Array(1600);n=0;}
+        }
       }
     }catch(e){ if(!audioOn) break; await sleep(1000); }
   }
@@ -246,7 +254,8 @@ async function start(){
     const a=e.data.split(' '); sid=+a[0]; tok=+a[1];
     clear(); st.textContent='connected'; log.focus({preventScroll:true});
   });
-  es.addEventListener('led',e=>{const [rx,tx,ch]=e.data.split(' ').map(Number);
+  es.addEventListener('led',e=>{const [rx,tx,ch,stx]=e.data.split(' ').map(Number);
+    stereo.classList.toggle('on',!!stx);
     txrx.style.background=tx?'#ff3030':rx?'#30e050':''; txrx.style.boxShadow=tx||rx?'0 0 6px '+txrx.style.background:'';
     chg.style.background=ch?'#ff9a20':''; chg.style.boxShadow=ch?'0 0 6px #ff9a20':'';});
   es.onmessage=e=>rx(e.data.replace(/%([0-9A-F]{2})/g,(m,h)=>String.fromCharCode(parseInt(h,16))));

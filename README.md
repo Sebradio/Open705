@@ -19,6 +19,7 @@ Open705 是 Icom IC-705 的开源替代固件，覆盖电台的全部可编程�
 | 功能 | 说明 |
 |---|---|
 | WFM 的 RDS | 显示电台名（PS）和电台文字（RT），可在 SET > Function 中关闭 ¹ |
+| WFM 立体声 | 收到立体声导频即自动解码，耳机左右声道分开，网页播放立体声并显示 STEREO；不插耳机时喇叭播放左右合成的声音 ¹ |
 | 0–32 MHz 频谱 | 一屏显示整个 HF，宽度可任意设定；原厂最大 ±500 kHz ¹ |
 | 更宽的滤波器，真实响应 | SSB 最宽 5.0 kHz，可用于 eSSB（原厂 3.6 kHz）；调整带宽、双 PBT 和形状时，滤波器弹窗画出滤波器的真实响应 |
 | 200–400 MHz 接收 | 原厂不开放的频段，仅接收 |
@@ -90,14 +91,13 @@ Open705 是 Icom IC-705 的开源替代固件，覆盖电台的全部可编程�
 | SET 菜单 | 已有 Function、Time Set、WLAN Set、My Station 和 Battery，其余分组尚未实现 |
 | 菜单功能 | AUDIO、VOICE、METER、SWR、MEMORY、SCAN、MPAD、RECORD、DV MEMORY、CS、DV A-RPLY、DV GW、PICTURE、DTMF、PRESET |
 | 按键 | SPEECH、CALL、MPAD、SCAN、TWIN PBT 按下、话筒 V/M |
-| WFM 立体声 | FPGA 已输出复合信号，SHARC 端解码尚未实现 |
 | 字体 | 界面字体 Atkinson Hyperlegible 目前只有 Regular 字重 |
 
 ## 路线图
 
 - **以 Open705 的 FPGA 为默认**（`docs/fpga/PLAN.md` 第 10–13 步）：完成全波段接收测试，
   发射谐波和杂散与原厂对比，然后以我们的设计替代 `FPGA.BIN`，原厂设计保留为按键切换。
-  后续可实现 WFM 立体声、连续宽频谱和第二接收机。
+  后续可实现连续宽频谱和第二接收机。
 - **副 CPU 固件**（STM32L051，负责锁相环、按键和背光）：原厂程序的规格和升级协议已整理在
   `docs/ic705/SUBCPU.md` 和 `SUBCPU_UPDATE.md`，程序框架在 `src/sub/`。
   它保留 Icom 的 8 KB 引导程序，出错时始终可以重新刷写；尚未在电台上使用。
