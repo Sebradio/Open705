@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Open705 by F4JGF — Flasher USB Web Serial, Gestionnaire SD \IC-705\, Moniteur TETRA TMO/DMO & Capture LCD pour Icom IC-705.">
+  <title>Open705 by F4JGF — Flasher USB, Carte SD &amp; Moniteur TETRA</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0e14'/%3E%3Crect x='3' y='3' width='58' height='58' rx='11' fill='none' stroke='%23fab413' stroke-width='3'/%3E%3Ctext x='32' y='40' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='800' font-size='21' fill='%23fab413'%3E705%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="page">
+    <!-- Hero Header -->
+    <header class="hero">
+      <div class="hero-top">
+        <div class="brand">
+          <span class="brand-badge" aria-hidden="true">IC-705 &bull; F4JGF</span>
+          <div>
+            <h1>Open705 by F4JGF</h1>
+            <p class="subtitle">Interface navigateur Icom IC-705 &mdash; injecter n'importe quel fichier dans <code>\IC-705\</code> par USB, surveiller TETRA TMO/DMO et piloter le poste en direct.</p>
+          </div>
+        </div>
+        <nav class="hero-links" aria-label="Liens du projet">
+          <a class="link-btn" href="https://github.com/Sebradio/Open705" target="_blank" rel="noopener noreferrer">Dépôt GitHub</a>
+          <a class="link-btn" href="https://github.com/Sebradio/Open705/blob/main/README.fr.md" target="_blank" rel="noopener noreferrer">Guide FR</a>
+          <a class="link-btn" href="https://github.com/Sebradio/Open705/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a class="link-btn" href="https://github.com/va3bpf/Open705" target="_blank" rel="noopener noreferrer">Open705 Amont</a>
+        </nav>
+      </div>
+
+      <ul class="pill-strip" aria-label="Modes et fonctions pris en charge">
+        <li class="pill-hi">TETRA TMO / DMO</li>
+        <li class="pill-hi">OpenACELP Voix Claire</li>
+        <li class="pill-hi">Suivi TCH &amp; SDS / GPS LIP</li>
+        <li>DMR</li>
+        <li>D-STAR</li>
+        <li>P25</li>
+        <li>YSF</li>
+        <li>NXDN 48/96</li>
+        <li>M17</li>
+        <li>WFM Stéréo &amp; RDS</li>
+        <li>AK4951 Audio</li>
+        <li>Web Serial USB</li>
+      </ul>
+    </header>
+
+    <!-- Persistent USB Connection Bar -->
+    <section class="conn-bar" aria-label="Connexion USB">
+      <div class="conn-left">
+        <button type="button" id="btn-connect" class="btn btn-primary">Connecter IC-705 (USB)</button>
+        <button type="button" id="btn-connect-any" class="btn btn-ghost" title="Afficher tous les ports série si le filtre 1209:0001 n'apparaît pas">Tous les ports…</button>
+        <button type="button" id="btn-disconnect" class="btn btn-danger" hidden>Déconnecter</button>
+        <span id="conn-badge" class="status-pill status-off">Déconnecté</span>
+        <span id="conn-meta" class="conn-meta">Branchez le câble USB sur l'IC-705 sous Open705 (Chrome / Edge requis)</span>
+      </div>
+      <div class="conn-right">
+        <button type="button" id="btn-restart" class="btn btn-warn" disabled title="Redémarrer APP.BIN depuis la carte SD">Redémarrer APP</button>
+        <button type="button" id="btn-run" class="btn btn-ghost" disabled title="Depuis BOOT.BIN : lancer APP.BIN">Lancer (run)</button>
+      </div>
+    </section>
+
+    <div id="webserial-warn" class="alert alert-warn" hidden>
+      <strong>Navigateur non compatible Web Serial :</strong> ouvrez cette page dans <strong>Google Chrome</strong>, <strong>Microsoft Edge</strong>, <strong>Brave</strong> ou <strong>Opera</strong> (en HTTPS ou en local) pour utiliser l'injection USB directe.
+    </div>
+
+    <!-- 3-Tab Navigation -->
+    <nav class="tab-nav" role="tablist" aria-label="Outils Open705">
+      <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="flash">
+        Flasher USB &amp; Carte SD
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tetra">
+        Moniteur TETRA &amp; Écran
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="console">
+        Console USB (<code>ic705&gt;</code>)
+      </button>
+    </nav>
+
+    <!-- TAB 1: FLASHER & SD MANAGER -->
+    <section id="panel-flash" class="tab-panel active" role="tabpanel">
+      <div class="grid-2">
+        <!-- Card 1: GitHub Releases -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>1. Depuis GitHub Releases</h2>
+              <p class="muted">Détecte automatiquement tous les fichiers 8.3 publiés dans la release (<code>APP.BIN</code>, <code>DSPPROG.BIN</code>, <code>BOOT.BIN</code> et futurs ajouts).</p>
+            </div>
+            <button type="button" id="btn-rel-refresh" class="btn btn-ghost btn-sm">Actualiser</button>
+          </div>
+
+          <div class="row-inline">
+            <label for="rel-select" class="field-label">Version :</label>
+            <select id="rel-select" class="input-select">
+              <option value="">Chargement des releases…</option>
+            </select>
+          </div>
+
+          <div id="rel-notes" class="rel-notes" hidden></div>
+          <div id="rel-assets" class="asset-list">
+            <p class="muted">Interrogation de GitHub…</p>
+          </div>
+
+          <div class="card-actions">
+            <label class="check-inline">
+              <input type="checkbox" id="chk-rel-restart" checked>
+              <span>Redémarrer automatiquement après transfert</span>
+            </label>
+            <button type="button" id="btn-flash-release" class="btn btn-primary" disabled>Injecter la sélection par USB</button>
+          </div>
+        </article>
+
+        <!-- Card 2: Local Files Dropzone -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>2. Fichiers locaux (tout fichier 8.3)</h2>
+              <p class="muted">Glissez-déposez n'importe quel fichier destiné à <code>\IC-705\</code> : <code>APP.BIN</code>, <code>DSPPROG.BIN</code>, <code>BOOT.BIN</code>, <code>FPGATEST.BIN</code>, <code>IDS.BIN</code>, <code>WIFI.TXT</code>…</p>
+            </div>
+            <button type="button" id="btn-local-clear" class="btn btn-ghost btn-sm">Vider</button>
+          </div>
+
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Déposer des fichiers à envoyer">
+            <input type="file" id="file-input" multiple hidden>
+            <div class="dropzone-icon">&#128194;</div>
+            <p><strong>Glissez vos fichiers ici</strong> ou cliquez pour parcourir</p>
+            <p class="muted small">Le CRC-32 est calculé et vérifié par l'IC-705 avant écriture définitive sur la carte SD.</p>
+          </div>
+
+          <div id="local-queue" class="asset-list"></div>
+
+          <div class="card-actions">
+            <label class="check-inline">
+              <input type="checkbox" id="chk-local-restart" checked>
+              <span>Redémarrer automatiquement après transfert</span>
+            </label>
+            <button type="button" id="btn-flash-local" class="btn btn-primary" disabled>Injecter les fichiers locaux</button>
+          </div>
+        </article>
+      </div>
+
+      <!-- Transfer Progress Bar -->
+      <article id="progress-card" class="card progress-card" hidden>
+        <div class="progress-head">
+          <strong id="progress-title">Transfert en cours…</strong>
+          <span id="progress-stats" class="mono muted">0 %</span>
+        </div>
+        <div class="progress-track">
+          <div id="progress-bar" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <div id="progress-log" class="mono small muted"></div>
+      </article>
+
+      <!-- Card 3: Live SD Card Directory \IC-705\ -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>Contenu actuel de <code>\IC-705\</code> sur la carte SD</h2>
+            <p class="muted">Lecture directe via la commande <code>ls</code> et suppression sécurisée via <code>rm</code>.</p>
+          </div>
+          <button type="button" id="btn-ls" class="btn btn-ghost btn-sm" disabled>Rafraîchir (ls)</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="sd-table">
+            <thead>
+              <tr>
+                <th>Fichier</th>
+                <th>Rôle</th>
+                <th class="num">Taille</th>
+                <th class="act">Action</th>
+              </tr>
+            </thead>
+            <tbody id="sd-tbody">
+              <tr><td colspan="4" class="muted">Connectez l'IC-705 en USB pour afficher le contenu de la carte SD.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <!-- Quick Reminder -->
+      <div class="alert alert-info">
+        <strong>Rappel d'installation :</strong> la 1<sup>re</sup> installation du chargeur SD (<code>705SDB40.dat</code>) s'effectue une seule fois par le menu <em>Firmware Update</em> d'Icom (voir le <a href="https://github.com/Sebradio/Open705/blob/main/README.fr.md" target="_blank" rel="noopener noreferrer">Guide FR</a>). Ensuite, cette page suffit pour mettre à jour tous les fichiers dans <code>\IC-705\</code> par le simple câble USB, sans jamais retirer la carte SD.
+      </div>
+    </section>
+
+    <!-- TAB 2: TETRA MONITOR & LCD -->
+    <section id="panel-tetra" class="tab-panel" role="tabpanel">
+      <!-- Quick Tune Bar -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>Accord rapide &amp; Commandes TETRA</h2>
+            <p class="muted">Accorde le poste sur une fréquence (bande 400–470 MHz pour TETRA sur IC-705) et pilote le décodeur.</p>
+          </div>
+          <div class="row-inline">
+            <label class="check-inline">
+              <input type="checkbox" id="chk-tetra-poll">
+              <span>Suivi auto (1,5 s)</span>
+            </label>
+            <button type="button" id="btn-tetra-poll" class="btn btn-ghost btn-sm" disabled>Lire (voc tetra)</button>
+          </div>
+        </div>
+
+        <div class="tune-row">
+          <input type="text" id="tune-mhz" class="input-text mono" value="422.100" placeholder="MHz (ex. 422.100)">
+          <select id="tune-mode" class="input-select">
+            <option value="tetra" selected>TETRA (TMO/DMO)</option>
+            <option value="fm">FM</option>
+            <option value="wfm">WFM</option>
+            <option value="dmr">DMR</option>
+            <option value="dv">D-STAR</option>
+            <option value="ysf">YSF</option>
+            <option value="p25">P25</option>
+            <option value="m17">M17</option>
+            <option value="nxdn48">NXDN-N (4800)</option>
+            <option value="nxdn96">NXDN (9600)</option>
+          </select>
+          <button type="button" id="btn-tune" class="btn btn-primary" disabled>Accorder</button>
+          <div class="sep"></div>
+          <button type="button" id="btn-tetra-follow" class="btn btn-ghost btn-sm" disabled>Suivi TCH : ?</button>
+          <button type="button" id="btn-tetra-dmo" class="btn btn-ghost btn-sm" disabled>DMO seul : ?</button>
+          <button type="button" id="btn-tetra-reset" class="btn btn-warn btn-sm" disabled>Reset TETRA</button>
+        </div>
+      </article>
+
+      <div class="grid-2">
+        <!-- TETRA Live Telemetry -->
+        <article class="card">
+          <div class="card-head">
+            <h2>État TETRA en direct</h2>
+            <div class="badge-row">
+              <span id="t-mode-badge" class="status-pill status-off">TMO</span>
+              <span id="t-sync-badge" class="status-pill status-off">Hors synchro</span>
+              <span id="t-enc-badge" class="status-pill status-warn" hidden>ENC</span>
+            </div>
+          </div>
+
+          <dl class="kv-grid">
+            <div><dt>Réseau (Pays / MCC-MNC)</dt><dd id="t-net" class="mono">—</dd></div>
+            <div><dt>Zone (LA) / CC</dt><dd id="t-lacc" class="mono">—</dd></div>
+            <div><dt>Fréquences DL / UL</dt><dd id="t-freq" class="mono">—</dd></div>
+            <div><dt>Charge / Voisines</dt><dd id="t-nb" class="mono">—</dd></div>
+            <div><dt>Appel (TG / SSI)</dt><dd id="t-dst" class="mono hi-cyan">—</dd></div>
+            <div><dt>Parlant (SSI) / TS</dt><dd id="t-src" class="mono hi-amber">—</dd></div>
+            <div><dt>Erreur de phase / Offset</dt><dd id="t-err" class="mono">—</dd></div>
+            <div><dt>Trames Voix (OK / Bad)</dt><dd id="t-speech" class="mono">—</dd></div>
+            <div><dt>CRC TMO / DMO / Bursts</dt><dd id="t-crc" class="mono">—</dd></div>
+            <div><dt>Suivi TCH / Retunes</dt><dd id="t-fol" class="mono">—</dd></div>
+          </dl>
+
+          <div class="sds-box">
+            <span class="sds-label">Dernier message SDS / GPS LIP</span>
+            <div id="t-sds" class="mono">Aucun message reçu.</div>
+          </div>
+          <div id="t-nb-list" class="nb-strip mono small muted"></div>
+        </article>
+
+        <!-- Live LCD Screenshot -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Écran LCD de l'IC-705</h2>
+              <p class="muted">Capture directe du framebuffer 480&times;272 RGB565 via <code>shot</code>.</p>
+            </div>
+            <div class="row-inline">
+              <button type="button" id="btn-shot" class="btn btn-primary btn-sm" disabled>Capturer</button>
+              <button type="button" id="btn-shot-save" class="btn btn-ghost btn-sm" disabled>PNG</button>
+            </div>
+          </div>
+
+          <div class="lcd-frame">
+            <canvas id="lcd-canvas" width="480" height="272"></canvas>
+            <div id="lcd-placeholder" class="lcd-placeholder muted">Cliquez sur <strong>Capturer</strong> pour afficher l'écran de votre IC-705.</div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 3: USB CONSOLE -->
+    <section id="panel-console" class="tab-panel" role="tabpanel">
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>Console USB Open705 (<code>ic705&gt;</code>)</h2>
+            <p class="muted">Accès direct à toutes les commandes du firmware.</p>
+          </div>
+          <div class="row-inline">
+            <button type="button" class="btn btn-ghost btn-sm quick-cmd" data-cmd="info" disabled>info</button>
+            <button type="button" class="btn btn-ghost btn-sm quick-cmd" data-cmd="ls" disabled>ls</button>
+            <button type="button" class="btn btn-ghost btn-sm quick-cmd" data-cmd="voc link" disabled>voc link</button>
+            <button type="button" class="btn btn-ghost btn-sm quick-cmd" data-cmd="voc tetra" disabled>voc tetra</button>
+            <button type="button" class="btn btn-ghost btn-sm quick-cmd" data-cmd="scope" disabled>scope</button>
+            <button type="button" class="btn btn-ghost btn-sm quick-cmd" data-cmd="help" disabled>help</button>
+            <button type="button" id="btn-term-clear" class="btn btn-ghost btn-sm">Effacer</button>
+          </div>
+        </div>
+
+        <pre id="terminal-out" class="terminal mono"></pre>
+
+        <form id="terminal-form" class="term-input-row">
+          <span class="mono hi-amber">ic705&gt;</span>
+          <input type="text" id="terminal-in" class="input-text mono" placeholder="Tapez une commande (ex. fm 422.1 tetra, voc tetra, ls, info)…" autocomplete="off" disabled>
+          <button type="submit" id="btn-term-send" class="btn btn-primary" disabled>Envoyer</button>
+        </form>
+      </article>
+    </section>
+
+    <footer class="footer muted small">
+      Open705 by F4JGF &bull; Basé sur <a href="https://github.com/va3bpf/Open705" target="_blank" rel="noopener noreferrer">va3bpf/Open705</a> (MIT) + TETRA / OpenACELP / OpenRTX (GPL-3.0-or-later). Aucun firmware propriétaire Icom n'est distribué ici.
+    </footer>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

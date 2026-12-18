@@ -1,6 +1,6 @@
 # Open705
 
-[中文](README.md) · **[Download](https://github.com/va3bpf/Open705/releases/latest)** · **[Installation guide](docs/install.md)** · [Support Open705](#support-open705)
+[Français](README.fr.md) · [中文](README.md) · **[Web USB Flasher](https://sebradio.github.io/Open705/)** · **[Download](https://github.com/Sebradio/Open705/releases/latest)** · **[Installation guide](docs/install.md)** · [Upstream Open705](https://github.com/va3bpf/Open705)
 
 Open705 is open-source replacement firmware for the Icom IC-705. It covers
 every programmable part of the radio: the ARM application, the SHARC DSP
@@ -30,7 +30,7 @@ switch-on, the radio starts the stock firmware as usual.
 | 0–32 MHz band scope | All of HF on one screen, any width; stock's widest is ±500 kHz ¹ |
 | Wider filters | SSB up to 5.0 kHz for eSSB (stock: 3.6 kHz); the popup draws the filter's real response |
 | 200–400 MHz receive | A range stock does not open; receive only |
-| More digital voice | DMR, YSF, P25, NXDN (4800/9600) and M17, receive and transmit; stock has D-STAR only |
+| More digital voice | DMR, YSF, P25, NXDN (4800/9600), M17 (RX/TX) and **TETRA TMO/DMO** (RX clear voice via OpenACELP, cell/TG/SSI/SDS/LIP display, call following); stock has D-STAR only |
 | Built-in web page | The screen, stereo audio, touch, keys and dials in a browser; nothing to install |
 | Power | The status bar shows the charge, charging, and DC or USB power; SET > Battery the voltages, currents and the USB port's kind |
 | Automatic reference calibration | The reference oscillator calibrated against WWV or CHU |
