@@ -689,11 +689,13 @@ static void filter_view(struct ui_filter_view *v)
     for (int i = 0; i < v->presets; i++)
         v->preset[i] = r.preset[i];
     /* the audio the passband can be in: SSB to 6 kHz, CW 4, RTTY 5; AM
-     * and FM about the carrier */
+     * and FM about the carrier, wider where the PBT or FM's width can
+     * take it further (our DSP) */
     switch (mode) {
     case RADIO_CW: case RADIO_CWR: v->axis_lo = 0, v->axis_hi = 4000; break;
     case RADIO_RTTY: v->axis_lo = 0, v->axis_hi = 5000; break;
-    case RADIO_AM: v->axis_lo = -6000, v->axis_hi = 6000; break;
+    case RADIO_AM: v->axis_hi = r.pbt_max ? 10000 : 6000, v->axis_lo = -v->axis_hi; break;
+    case RADIO_FM: v->axis_hi = r.step_hz ? 20000 : 10000, v->axis_lo = -v->axis_hi; break;
     case RADIO_LSB: case RADIO_USB: v->axis_lo = 0, v->axis_hi = 6000; break;
     default: v->axis_lo = -10000, v->axis_hi = 10000; break;
     }
