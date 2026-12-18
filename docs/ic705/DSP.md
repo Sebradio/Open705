@@ -1381,6 +1381,27 @@ routes to SPORT3B.
   squelch, and 100 Hz did not.
 - AM: carrier plus audio.
 - SSB: the Weaver method (300–2700 Hz).
+- The ALC (SSB and AM, ours) [HW, 2026-12-18, dummy load]: below the
+  radio's ALC the RF follows the IF linearly, and how much depends on the
+  band, not on RF POWER (an IF of 1024/32768 gave 0.34 W at 14.2 MHz at
+  10, 50 and 100 %); RF POWER sets only where the ALC holds it. Per band
+  at 1024 and 10 %: 1.9 MHz 0.40 W, 3.6 0.55, 7.1 0.40, 10.1 0.44, 14.2
+  0.34, 18.1 0.24, 21.2 0.10, 24.9 0.05, 28.5 0.39, 50.2 0.24, 145 0.12,
+  433.5 0.11. So the ARM sends a peak for the band and RF POWER (our
+  `6F 00 LLLL`, L/32768; radio.c alc_level), just into the ALC, and
+  tx.c's limiter (2 ms look-ahead, 0.5 ms attack, 200 ms release) holds
+  the envelope's peaks there. A tone from 1x to 8x full scale then gave
+  1.07–1.15 W at 10 % and 4.1–4.3 W at 40 % on 3.6, 14.2, 24.9, 50.2
+  and 433.5 MHz, the ALC meter at 6–13 %. AM: the same limiter on the
+  audio, never past 100 % (carrier 0.34 W, peak 1.2 W at 10 %, also at
+  8x).
+- COMP (SSB, ours): `6A 00 0E LL`, on (E 1) at level LL 0..10, up to
+  2·LL dB of gain before the modulator (tx.c compress). While it is on
+  and transmitting, the status word's type 1 carries subtype 1 (bits
+  27..26) and the compression in dB×10 (bits 25..16) instead of the
+  S-meter. [HW, 2026-12-18, 14.2 MHz, 10 %] a tone at 0.25: 0.08 W
+  without, 0.89 W at level 5, 1.11 W at level 10 with the meter at
+  7.6 dB.
 - CW and RTTY: a carrier (RTTY's mark only, no keying yet).
 - Every mode has 5 ms raised-cosine ramps.
 - The digital modes send nothing yet.

@@ -159,6 +159,8 @@ extern int radio_tx_level;              /* byte 2 of the FM "58" word (stock 0x6
  * [VM, 2026-12-12: 30 % 4D, 50 % 80, 76 % C2]. The headset's microphone
  * too: stock has no gain of its own for it. */
 extern volatile int radio_mic_gain;
+/* COMP, SSB's speech compressor (our DSP's): on, and its level 0..10 */
+extern volatile int radio_comp_on, radio_comp_level;
 /* the PA's bias, DAC 2 ch 0, 1: -1 the radio's calibration (radio.c),
  * 0..FF this instead */
 extern int radio_tx_fidv, radio_tx_didv;
@@ -185,6 +187,7 @@ struct radio_tx_state {
     uint32_t ms_on;                     /* polls since it started (the protection's) */
     volatile int now[3], max[3], idle[3];   /* FORL, REFL, IDL: now, highest, before */
     volatile int alcl, alcl_max, alcl_min;  /* the sub-CPU's ALC reading: last, highest, lowest */
+    volatile int comp_db10;             /* COMP's meter from our DSP, dB x 10; -1 none */
     uint16_t an_rx[8], an_tx[8];        /* every ADC input before, during (last) */
     uint8_t sub_rx[24], sub_tx[24];     /* the sub-CPU's readings (its block from 0x20) before, at the end */
 };

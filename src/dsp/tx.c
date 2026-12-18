@@ -20,14 +20,30 @@
    - FM, FM-N: pre-emphasis (+6 dB an octave), a clipper, a 3 kHz
      low-pass, then the phase: 5 kHz deviation (FM-N 2.5 kHz) at full
      audio; constant level FM_LEVEL.
-   - AM: a 3 kHz low-pass; z = PEAK (1 + m a) / 2: the carrier at half
-     the peak, 100 % at |a| = 1.
-   - USB, LSB: the Weaver method, as ssb.c's receiver in reverse: the
+   - AM: a 3 kHz low-pass, the limiter on the audio (never past 100 %
+     modulation); z = peak (1 + a) / 2: the carrier at half the peak.
+   - USB, LSB: COMP first, when on (below); then the Weaver method, as ssb.c's receiver in reverse: the
      audio shifted down by fa = 1500 Hz, low-passed to 1200 Hz (I and Q),
      then up by fa: the upper sideband, audio f at +f, 300..2700 Hz of
      the audio. LSB is its conjugate, audio f at -f. (Shifting down by
      fa instead, as before, put f at f - 3000 Hz: the lower sideband but
-     upside down, 1 kHz at -2 kHz [HackRF, 2026-12-12].) Peak PEAK.
+     upside down, 1 kHz at -2 kHz [HackRF, 2026-12-12].) Then the
+     limiter, to the peak.
+   - The ALC, SSB's and AM's: a limiter with a look-ahead. The ARM sends
+     the peak, the level that just reaches the radio's ALC for its RF
+     POWER on the band (the 6F word; radio.c alc_level): below it the RF
+     follows the IF linearly, above it the radio's own ALC holds the
+     power. The limiter keeps the envelope's peaks at it: their gain
+     comes down over 0.5 ms before they leave (LA_N late), stays down
+     while they last, and comes back over 200 ms. No sample is clipped,
+     so no splatter, and loud or soft, speech reaches the RF POWER.
+   - COMP, the speech compressor (SSB, as stock's; the 6A word): before
+     the modulator, the audio's peak followed (2 ms up, 150 ms down) and
+     the gain set to bring it to full scale, at most COMP level x 2 dB
+     (0..20 dB) and never below 1: quiet speech comes up, loud stays.
+     The average power rises, the peak stays the ALC's. The meter's
+     reading is how far under its most the gain is (0..20 dB: louder
+     speech, more compression), as stock's COMP meter.
    - CW, CW-R, RTTY, RTTY-R: a carrier (key down for as long as the
      transmit bit is on; RTTY's mark), level FM_LEVEL.
    - The digital voice modes: the ARM's frequency (armlink.c link_tx()),
@@ -39,6 +55,8 @@
      7E 00 0000   none: the microphone
      7E 01 LLLL   a tone (frequency by 7D), level L = LLLL / 32768
      7E 02 LLLL   two tones, 700 and 1900 Hz, L / 2 each
+     7E 04 LLLL   the tone of 7E 01 at 8 L: up to 18 dB over full scale,
+                  into the limiter (the ALC)
      7E 03 LLLL   in any mode, the transmit IF itself: e^(j 2 pi f t)
                   at level L, f the tone's (7D), to measure the
                   transmitter's passband with its power meter
@@ -48,12 +66,33 @@
 #include "tx.h"
 #include "rx.h"
 #include "filt.h"
+#include "fmath.h"
 #include "armlink.h"
 
 #define PI 3.14159265f
 #define FM_LEVEL 0.25f
-#define PEAK 0.03f
+#define PEAK 0.03f              /* SSB's and AM's peak until the ARM sends one */
 #define RAMP_N 240              /* 5 ms */
+
+/* The limiter (the ALC above) */
+#define LA_N 96                 /* the look-ahead: 2 ms */
+#define K_ATTACK 0.0408f        /* 1 - e^(-1 / (48 kHz x 0.5 ms)) */
+#define K_RELEASE 0.000104f     /* 1 - e^(-1 / (48 kHz x 200 ms)) */
+static float peak = PEAK;       /* the 6F word: the IF's peak */
+static float la_i[LA_N], la_q[LA_N];
+static int la_at;
+static float lim_g, lim_want;   /* the gain, and the lowest wanted in the window */
+static int lim_hold;            /* samples lim_want still holds */
+
+/* COMP (above) */
+#define K_COMP_UP 0.0104f       /* 1 - e^(-1 / (48 kHz x 2 ms)) */
+#define K_COMP_DOWN 0.000139f   /* 1 - e^(-1 / (48 kHz x 150 ms)) */
+#define K_METER 0.00139f        /* the meter's fall: 15 ms */
+static int comp_on;
+static float comp_max = 1.0f;   /* the most gain: 10^(level x 2 / 20) */
+static float comp_max_db;
+static float comp_peak;         /* the audio's peak, followed */
+static float comp_meter = -1.0f;        /* dB; -1 none (not on, not SSB) */
 
 /* The microphone's gain: its codec has 21 dB in front (board.c's set-up,
    as stock's); this is a guess, not yet set by ear [open]. */
@@ -94,6 +133,88 @@ void tx_force(int w)
   dv_sign = (w & 0x100) ? -1.0f : 1.0f;
 }
 
+/* 10^(2 level / 20): 0, 2 .. 20 dB */
+static const float comp_gain[11] = {
+  1.0f, 1.2589254f, 1.5848932f, 1.9952623f, 2.5118864f, 3.1622777f,
+  3.9810717f, 5.0118723f, 6.3095734f, 7.9432823f, 10.0f,
+};
+
+void tx_comp(int w)
+{
+  int level = w & 0xFF;
+
+  if (level > 10)
+    level = 10;
+  comp_on = (w >> 8) & 1;
+  comp_max_db = 2.0f * (float)level;
+  comp_max = comp_gain[level];
+}
+
+int tx_comp_meter(void)
+{
+  return was_on && comp_meter >= 0.0f ? (int)(comp_meter * 10.0f + 0.5f) : -1;
+}
+
+/* COMP on the audio @a: its gain, up to comp_max */
+static float compress(float a)
+{
+  float m = a < 0.0f ? -a : a, g, db;
+
+  comp_peak += (m > comp_peak ? K_COMP_UP : K_COMP_DOWN) * (m - comp_peak);
+  g = comp_peak > 1e-6f ? 1.0f / comp_peak : comp_max;
+  if (g > comp_max)
+    g = comp_max;
+  if (g < 1.0f)
+    g = 1.0f;
+  db = comp_max_db - 6.0206f * log2f_(g);         /* under the most */
+  if (db < 0.0f)
+    db = 0.0f;
+  if (db > comp_meter)
+    comp_meter = db;
+  else
+    comp_meter += K_METER * (db - comp_meter);
+  return a * g;
+}
+
+void tx_peak(int w)
+{
+  int v = w & 0xFFFF;
+
+  peak = v ? (float)v / 32768.0f : PEAK;
+}
+
+/* the limiter: @*zi, @*zq (peaks 1 wanted) LA_N samples late, their
+   envelope no more than 1 */
+static void limit(float *zi, float *zq)
+{
+  float m = sqrt_(*zi * *zi + *zq * *zq), want = m > 1.0f ? 1.0f / m : 1.0f;
+  float di = la_i[la_at], dq = la_q[la_at];
+
+  la_i[la_at] = *zi;
+  la_q[la_at] = *zq;
+  if (++la_at == LA_N)
+    la_at = 0;
+  if (want <= lim_want) {       /* a peak: held over the look-ahead */
+    lim_want = want;
+    lim_hold = LA_N;
+  } else if (lim_hold > 0) {
+    lim_hold--;
+  } else {
+    lim_want = want;
+  }
+  lim_g += (lim_want < lim_g ? K_ATTACK : K_RELEASE) * (lim_want - lim_g);
+  di *= lim_g;
+  dq *= lim_g;
+  m = di * di + dq * dq;
+  if (m > 1.0f) {               /* the attack's last 2 %: never past 1 */
+    m = 1.0f / sqrt_(m);
+    di *= m;
+    dq *= m;
+  }
+  *zi = di;
+  *zq = dq;
+}
+
 void tx_tone(int w)
 {
   w &= 0xFFFFFF;
@@ -105,6 +226,8 @@ void tx_tone(int w)
 /* The set-up for @mode, at the start of a transmission */
 static void tx_reset(int mode)
 {
+  int i;
+
   mode_now = mode;
   lp_design(&lp_a, 3000.0f);
   lp_design(&lp_i, 1200.0f);
@@ -113,6 +236,13 @@ static void tx_reset(int mode)
   nco_set(&up, 1500.0f);
   pre1 = 0.0f;
   phase = 0.0f;
+  for (i = 0; i < LA_N; i++)
+    la_i[i] = la_q[i] = 0.0f;
+  la_at = 0;
+  lim_g = lim_want = 1.0f;
+  lim_hold = 0;
+  comp_peak = 0.0f;
+  comp_meter = comp_on && (mode == RX_USB || mode == RX_LSB) ? 0.0f : -1.0f;
   dev = (mode == RX_FMN ? 2500.0f : 5000.0f) / FS;
   if (force)
     mode = mode_now = force;
@@ -142,9 +272,9 @@ static float audio(float mic)
 {
   if (test == 3)
     nco_step(&tone_a);          /* the IF's tone (tx_frame) */
-  if (test == 1) {
+  if (test == 1 || test == 4) {
     nco_step(&tone_a);
-    return test_level * tone_a.c;
+    return (test == 4 ? 8.0f : 1.0f) * test_level * tone_a.c;
   }
   if (test == 2) {
     nco_step(&tone_a);
@@ -189,17 +319,26 @@ void tx_frame(int on, int mode, float mic, float *si, float *sq)
     fm_phase(dev * lp_run(&lp_a, p), &zi, &zq);
     break;
   case RX_AM:
-    zi = 0.5f * PEAK * (1.0f + lp_run(&lp_a, a));
+    zi = lp_run(&lp_a, a);
+    zq = 0.0f;
+    limit(&zi, &zq);            /* |a| <= 1: never past 100 % */
+    zi = 0.5f * peak * (1.0f + zi);
+    zq = 0.0f;
     break;
   case RX_USB:
   case RX_LSB:
+    if (comp_on)
+      a = compress(a);
     nco_step(&down);
     nco_step(&up);
     zi = lp_run(&lp_i, a * down.c); /* the audio shifted down by fa */
     zq = lp_run(&lp_q, a * down.s);
     p = zi * up.c - zq * up.s;  /* then up by fa: USB */
-    zq = 2.0f * PEAK * (zi * up.s + zq * up.c);
-    zi = 2.0f * PEAK * p;
+    zq = 2.0f * (zi * up.s + zq * up.c);
+    zi = 2.0f * p;
+    limit(&zi, &zq);
+    zi *= peak;
+    zq *= peak;
     if (mode_now == RX_LSB)
       zq = -zq;                 /* LSB: USB's conjugate */
     break;

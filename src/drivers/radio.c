@@ -1339,7 +1339,9 @@ static void file_word(uint32_t w)
     unsigned type = w >> 28;
 
     radio_words[radio_words_n++ % RADIO_WORDS] = w;
-    if (type == 1 || type == 9) {
+    if (type == 1 && (w >> 26 & 3) == 1 && dsp_from_sd) {
+        radio_tx.comp_db10 = (int)(w >> 16 & 0x3FF);  /* ours: COMP's meter (dsp/status.c) */
+    } else if (type == 1 || type == 9) {
         radio.smeter = (int)(w >> 16 & 0x3FF);
         radio.ovf = type == 9;
     }
@@ -1779,6 +1781,24 @@ int radio_tx_drive = -1;
 int radio_tx_power = 10;
 int radio_tx_level = 0x64;
 volatile int radio_mic_gain = 50;
+volatile int radio_comp_on, radio_comp_level = 5;
+static int comp_sent = -1;              /* the 6A word last sent (comp_word); -1 none */
+
+/* Our DSP's 6A word: COMP on (bit 8) and its level (dsp/tx.c) */
+static void comp_word(void)
+{
+    int level = radio_comp_level < 0 ? 0 : radio_comp_level > 10 ? 10 : radio_comp_level;
+
+    comp_sent = (radio_comp_on ? 0x100 : 0) | level;
+    cmd(0x6A000000 | (uint32_t)comp_sent);
+}
+
+static int comp_now(void)
+{
+    int level = radio_comp_level < 0 ? 0 : radio_comp_level > 10 ? 10 : radio_comp_level;
+
+    return (radio_comp_on ? 0x100 : 0) | level;
+}
 
 /* The 58 word: MIC GAIN in byte 0, 0..100 % as 0..255 (stock's rounding:
  * 30 % 4D, 50 % 80), radio_tx_level in byte 2. Stock sends it in FM, and
@@ -1916,6 +1936,63 @@ static uint8_t tx_drive_of(int band, int pct)
     for (i = 1; pct > at[i + 1]; i++)
         ;
     return (uint8_t)(p[i] + (p[i + 1] - p[i]) * (pct - at[i]) / (at[i + 1] - at[i]));
+}
+
+/* The ALC: SSB's and AM's peak in the transmit IF (our DSP's 6F word,
+ * dsp/tx.c). Below the radio's ALC the RF follows the IF linearly, and
+ * how much RF a level gives depends on the band far more than on RF
+ * POWER, which only sets where the ALC holds it [HW, 2026-12-18, into a
+ * dummy load at 10 %: an IF of 1024 / 32768 gave the same 0.34 W at 14.2
+ * MHz at 10, 50 and 100 %; held at 1.2 .. 1.5 W at 10 %, 5.1 .. 5.5 W at
+ * 50 %]. tx_p31 is that RF, mW at 1024, per band record, measured on the
+ * user's radio at one frequency each (*) and the neighbours' between.
+ * The peak for RF POWER P is then 1024 sqrt(P / p31), times ALC_INTO
+ * (about 1.6 dB) so that speech's peaks just enter the ALC: its meter
+ * moves a little, as stock's, and the radio's own loop sets the last dB. */
+static const uint16_t tx_p31[29] = {
+    400, 400 /* 1.9 */, 400, 550 /* 3.6 */, 450, 450, 400 /* 7.1 */,
+    400, 440 /* 10.12 */, 400, 340 /* 14.2 */, 340, 240 /* 18.1 */, 150,
+    100 /* 21.2 */, 100, 50 /* 24.9 */, 50, 390 /* 28.5 */, 300, 300,
+    300, 300, 240 /* 50.2 */, 240, 120, 120, 120 /* 145 */, 110 /* 433.5 */,
+};
+#define ALC_INTO_X100 120
+
+/* a square root, rounded down */
+static uint32_t isqrt(uint64_t v)
+{
+    uint64_t r = 0, b = (uint64_t)1 << 62;
+
+    while (b > v)
+        b >>= 2;
+    while (b) {
+        if (v >= r + b) {
+            v -= r + b;
+            r = (r >> 1) + b;
+        } else {
+            r >>= 1;
+        }
+        b >>= 2;
+    }
+    return (uint32_t)r;
+}
+
+/* the peak, of 32768, for @band at @pct (RF POWER: 100 mW a percent, the
+ * power table's points); within 256 .. 16384 */
+static int alc_level(int band, int pct)
+{
+    uint64_t mw = (uint64_t)(pct < 1 ? 1 : pct) * 100;
+    int p31 = band >= 0 && band < 29 ? tx_p31[band] : 300;
+    uint32_t l = isqrt(mw * 1024 * 1024 * ALC_INTO_X100 * ALC_INTO_X100 / (10000 * (uint64_t)p31));
+
+    return l < 256 ? 256 : l > 16384 ? 16384 : (int)l;
+}
+
+static int alc_sent = -1;               /* the 6F word's last level; -1 none */
+
+static void alc_word(void)
+{
+    alc_sent = alc_level(radio.band, radio_tx_power);
+    cmd(0x6F000000 | (uint32_t)alc_sent);
 }
 
 /* Po in mW from a FORL reading on @band: the Po table's points, straight
@@ -2104,6 +2181,10 @@ static void tx_on(void)
     }
     if (fm || dsp_from_sd)
         mic_word();
+    if (dsp_from_sd) {
+        alc_word();                     /* SSB's and AM's peak (the ALC) */
+        comp_word();                    /* and COMP */
+    }
     radio_tx.drive = tx_drive_of(band, radio_tx_power);
     rf_dac(RF_DAC1, 0, radio_tx.drive);
     for (uint32_t t0 = ticks(); sub_tx_sent != 1 && ticks() - t0 < 100 * TICKS_PER_MS;)
@@ -2378,6 +2459,7 @@ static int tx_poll(void)
             for (int i = 0; i < 3; i++)
                 radio_tx.max[i] = 0;
             radio_tx.alcl_max = 0, radio_tx.alcl_min = 0x3FFF;
+            radio_tx.comp_db10 = -1;
             for (int i = 0; i < 3; i++)
                 radio_tx.idle[i] = (int)adc_read(i == 2 ? 1 : 2 + i);
             for (int i = 0; i < 8; i++)
@@ -2407,6 +2489,10 @@ static int tx_poll(void)
     stop = tx_protect();                /* the PA in danger: off now, no terminator */
     if (radio_mic_gain != mic_sent && (radio.mode == RADIO_FM || dsp_from_sd))
         mic_word();                     /* MIC GAIN turned while transmitting */
+    if (dsp_from_sd && alc_level(radio.band, radio_tx_power) != alc_sent)
+        alc_word();                     /* RF POWER turned meanwhile */
+    if (dsp_from_sd && comp_now() != comp_sent)
+        comp_word();                    /* COMP switched or turned meanwhile */
     if (radio_status_on)
         status_words();                 /* what the DSP says meanwhile (radio_words) */
     if (radio_tx_end && !radio_tx_hold)

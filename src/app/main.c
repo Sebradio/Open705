@@ -353,6 +353,8 @@ static void dsp_task(void *arg)
         radio_volume(s.rx_saved ? s.af : 0x36);
         radio_bt_volume(s.bt_af);       /* the headset's (stock's 0x33 if none saved) */
         radio_mic_gain = s.multi_saved ? s.mic_gain : 50;
+        radio_comp_level = s.multi_saved ? s.comp : 5;
+        radio_comp_on = s.comp_on;
         radio_tx_power = s.multi_saved ? s.rf_power : 100;  /* RF POWER as the MULTI popup shows it */
         if (s.rx_saved) {
             radio.rf_gain = s.rf;       /* goes out with radio_set() */

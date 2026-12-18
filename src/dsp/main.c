@@ -340,6 +340,10 @@ static void command(int w)
     tx_tone(w);                 /* and its tone */
   else if (top == 0x7F)
     link_audio_word(w);         /* ours: the remote audio (armlink.h) */
+  else if (top == 0x6A)
+    tx_comp(w);                 /* ours: COMP (tx.c) */
+  else if (top == 0x6F)
+    tx_peak(w);                 /* ours: SSB's and AM's peak, the ALC (tx.c) */
   else if (top == 0x6E)
     rf_adc(w);                  /* ours, debugging: an ADC register (rf.h) */
   else if (top == 0x6D)
