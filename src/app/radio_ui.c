@@ -1487,6 +1487,8 @@ static void icon_states(struct ui_status *st)
     static struct wifi_status w;        /* static: it holds the scan list */
     enum usb_state u = usb_state();
 
+    st->phones = radio_phones() != 0;
+    st->stereo = radio.rx && radio.mode == RADIO_WFM && radio.stereo;
     st->gps = !gps.on ? UI_GPS_OFF : gps.fix ? UI_GPS_FIX : UI_GPS_NO_FIX;
     st->bt = !bt.on ? UI_BT_OFF : bt.connected ? UI_BT_CONNECTED : UI_BT_ON;
     wifi_status(&w);
