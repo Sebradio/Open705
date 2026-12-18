@@ -280,22 +280,30 @@ static struct {
 
 void call_ui_attach(lv_obj_t *screen)
 {
-    lv_obj_t *f = ui_layout_find("freq"), *sc = ui_layout_find("scope"), *row, *o;
+    lv_obj_t *sc = ui_layout_find("scope"), *row, *o;
+    int bottom = 239;                   /* 2 px above the soft keys (y = 241) */
 
     lv_memzero(&line, sizeof line);
     lv_memzero(&card, sizeof card);
-    if (f) {                            /* the chips' row, in the VFO panel */
-        lv_obj_t *panel = lv_obj_get_parent(f);
+    if (sc) {
+        lv_area_t a;
 
-        int w;
+        lv_obj_update_layout(sc);
+        lv_obj_get_coords(sc, &a);
+        if (a.y2 > 140)
+            bottom = a.y2 + 1;
+    }
 
-        lv_obj_update_layout(panel);
-        w = lv_obj_get_width(panel) - 134 - 6;
-        o = line.box = ui_box(panel, 134, 52, w, 23);
-        ui_panel_style(o, 5, UI_PANEL, UI_PANEL_HI, 0x2E6E86);
+    /* LINE: full-width strip anchored at the bottom of the scope (never
+     * covers the frequency or S-meter, keeps the upper spectrum visible) */
+    {
+        int w = LV_HOR_RES - 6;
+
+        o = line.box = ui_box(screen, 3, bottom - 27, w, 27);
+        ui_panel_style(o, 6, UI_PANEL, UI_PANEL_HI, 0x2E6E86);
         lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(o, on_call_tap, LV_EVENT_CLICKED, 0);
-        row = ui_box(o, 6, 0, w - 6 - 52, 23);     /* the mode at the right end */
+        row = ui_box(o, 8, 0, w - 8 - 58, 27);     /* the mode at the right end */
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_column(row, 8, 0);
@@ -304,35 +312,39 @@ void call_ui_attach(lv_obj_t *screen)
         line.dst = ui_text(row, &ui_font_semi_14, UI_CYAN, "");
         line.time = ui_text(row, &ui_font_semi_14, UI_GREEN, "");
         line.mode = ui_text(o, &ui_font_semi_12, UI_DIM, "");
-        lv_obj_align(line.mode, LV_ALIGN_RIGHT_MID, -6, 0);
+        lv_obj_align(line.mode, LV_ALIGN_RIGHT_MID, -8, 0);
         show(o, 0);
     }
-    if (sc) {                           /* over the top of the scope */
-        lv_area_t a;
 
-        lv_obj_update_layout(sc);
-        lv_obj_get_coords(sc, &a);
-        o = card.box = ui_box(screen, 3, a.y1 + 2, LV_HOR_RES - 6, 68);
+    /* CARD: enlarged 92 px tall x 474 px wide panel anchored at the bottom of
+     * the scope (y = 147..239), never overlapping the frequency or S-meter */
+    {
+        int w = LV_HOR_RES - 6;
+
+        o = card.box = ui_box(screen, 3, bottom - 92, w, 92);
         ui_panel_style(o, 8, UI_PANEL, UI_PANEL_HI, 0x2E6E86);
         lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(o, on_call_tap, LV_EVENT_CLICKED, 0);
+        /* Row 1: caller (big), name/network (middle), destination/TG (right) */
         card.caller = ui_text(o, &ui_font_bold_28, UI_FG, "");
         lv_obj_set_pos(card.caller, 12, 4);
-        card.sub = ui_text(o, &ui_font_semi_12, UI_DIM, "");
-        lv_obj_set_pos(card.sub, 12, 46);
         card.name = ui_text(o, &ui_font_bold_16, UI_FG, "");
-        lv_obj_set_pos(card.name, 172, 8);
-        card.place = ui_text(o, &ui_font_semi_12, UI_DIM, "");
-        lv_obj_set_pos(card.place, 172, 30);
-        one_line(card.place, 170);
-        card.dst = ui_text(o, &ui_font_semi_14, UI_CYAN, "");
-        lv_obj_align(card.dst, LV_ALIGN_TOP_RIGHT, -12, 6);
-        card.extra = ui_text(o, &ui_font_semi_12, UI_DIM, "");
-        lv_obj_align(card.extra, LV_ALIGN_TOP_RIGHT, -12, 28);
+        lv_obj_set_pos(card.name, 172, 10);
+        card.dst = ui_text(o, &ui_font_bold_16, UI_CYAN, "");
+        lv_obj_align(card.dst, LV_ALIGN_TOP_RIGHT, -12, 8);
+        /* Row 2: RF/cell/repeater info (left), TS / CC / ENC (right) */
+        card.sub = ui_text(o, &ui_font_semi_14, UI_DIM, "");
+        lv_obj_set_pos(card.sub, 12, 39);
+        card.extra = ui_text(o, &ui_font_semi_14, UI_DIM, "");
+        lv_obj_align(card.extra, LV_ALIGN_TOP_RIGHT, -12, 39);
+        /* Row 3: full-width message / SDS / GPS / place (left), duration & RX (right) */
+        card.place = ui_text(o, &ui_font_semi_14, UI_DIM, "");
+        lv_obj_set_pos(card.place, 12, 64);
+        one_line(card.place, w - 110);
         card.time = ui_text(o, &ui_font_semi_14, UI_GREEN, "");
-        lv_obj_set_pos(card.time, 356, 26);
+        lv_obj_align(card.time, LV_ALIGN_BOTTOM_RIGHT, -46, -8);
         card.rx = ui_text(o, &ui_font_bold_16, UI_GREEN, "RX");
-        lv_obj_align(card.rx, LV_ALIGN_BOTTOM_RIGHT, -12, -4);
+        lv_obj_align(card.rx, LV_ALIGN_BOTTOM_RIGHT, -12, -7);
         show(o, 0);
     }
 }
@@ -349,30 +361,43 @@ static void update_line(const struct call_entry *e, const struct desc *d, const 
 
 static void update_card(const struct call_entry *e, const struct desc *d, const char *t, int active)
 {
-    (void)e;
+    int w = LV_HOR_RES - 6;
+
     set(card.caller, d->caller);
     set(card.sub, d->sub);
     set(card.name, d->name);
     set(card.place, d->place);
     set_colour(card.place, d->place_msg ? UI_AMBER : UI_DIM);
-    if (lv_obj_get_style_text_font(card.place, 0) != (d->place_msg ? &ui_font_semi_14 : &ui_font_semi_12)) {
-        lv_obj_set_style_text_font(card.place, d->place_msg ? &ui_font_semi_14 : &ui_font_semi_12, 0);
-        one_line(card.place, lv_obj_get_width(card.place));
-    }
     set(card.dst, e->mode == CALL_DSTAR ? "" : d->dst);         /* D-STAR: UR is in sub */
     set(card.extra, d->extra);
     set(card.time, t);
     show(card.rx, active);
-    /* the caller's callsign may be long: the name and place after it */
-    lv_obj_update_layout(card.caller);
-    {
-        int x = 12 + lv_obj_get_width(card.caller) + 14;
 
-        x = x < 172 ? 172 : x;
-        lv_obj_set_x(card.name, x);
-        lv_obj_set_x(card.place, x);
-        one_line(card.place, 350 - x > 60 ? 350 - x : 60);     /* to the time */
+    /* Keep Row 1 (caller / name / dst) and Row 2 (sub / extra) from overlapping */
+    lv_obj_update_layout(card.caller);
+    lv_obj_update_layout(card.dst);
+    {
+        int nx = 12 + lv_obj_get_width(card.caller) + 12;
+        int dw = lv_obj_get_width(card.dst);
+        int right = w - 12 - dw - (dw ? 12 : 0);
+        int nw = right - nx;
+
+        if (nw >= 36) {
+            lv_obj_set_x(card.name, nx);
+            one_line(card.name, nw);
+            show(card.name, 1);
+        } else {
+            show(card.name, 0);
+        }
     }
+    lv_obj_update_layout(card.extra);
+    {
+        int ew = lv_obj_get_width(card.extra);
+        int sw = w - 24 - ew - (ew ? 12 : 0);
+
+        one_line(card.sub, sw > 60 ? sw : 60);
+    }
+    one_line(card.place, w - (active ? 108 : 74));
 }
 
 /* ------------------------------------------------------------ settings */
