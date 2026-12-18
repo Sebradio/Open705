@@ -922,15 +922,25 @@ static void band_chosen(int k)
     radio_request(hz, mode);
 }
 
+/* F-INP: a frequency typed in, the mode kept as it is */
+static bool band_typed(uint32_t hz)
+{
+    if (!radio_can_tune(hz))
+        return false;
+    radio_request(hz, -1);
+    return true;
+}
+
 static void open_band_popup(void)
 {
+    static const struct ui_band_cbs cbs = { band_chosen, band_typed };
     struct ui_band_item items[UI_BAND_KEYS];
 
     for (int i = 0; i < UI_BAND_KEYS; i++) {
         items[i].name = keys[i].key;
         items[i].enabled = radio_can_tune(keys[i].hz);
     }
-    ui_band_popup_open(items, radio_ui_band_key(tuned()), where_text(), band_chosen);
+    ui_band_popup_open(items, radio_ui_band_key(tuned()), where_text(), &cbs);
 }
 
 /* a touch on the frequency, as stock: the MHz digits, the band popup; the
