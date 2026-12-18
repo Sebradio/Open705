@@ -9,8 +9,9 @@
  * keep clear of the return key at its bottom right (popup.h). */
 #define X 8
 #define W 464
-#define H 104
-#define Y (268 - H)
+#define H 104                           /* one row; each more ROW_H */
+#define ROW_H 68
+#define PER_ROW 4
 _Static_assert(14 + 3 * 88 + 82 <= W - 10 - UI_POPUP_RETURN_W - 6, "tiles under the return key");
 
 static struct {
@@ -55,7 +56,8 @@ void ui_func_popup_set(int i, const struct ui_func_item *it)
 void ui_func_popup_open(const struct ui_func_item *items, int n, const char *where,
                         void (*tapped)(int i))
 {
-    lv_obj_t *card = ui_popup_open(X, Y, W, H, "FUNCTION", closed);
+    int rows = n > PER_ROW ? 2 : 1, h = H + (rows - 1) * ROW_H;
+    lv_obj_t *card = ui_popup_open(X, 268 - h, W, h, "FUNCTION", closed);
     lv_obj_t *l;
 
     tapped_cb = tapped;
@@ -65,7 +67,7 @@ void ui_func_popup_open(const struct ui_func_item *items, int n, const char *whe
     }
     ntiles = n < UI_FUNC_MAX ? n : UI_FUNC_MAX;
     for (int i = 0; i < ntiles; i++) {
-        lv_obj_t *t = ui_box(card, 14 + i * 88, 30, 82, 64);
+        lv_obj_t *t = ui_box(card, 14 + i % PER_ROW * 88, 30 + i / PER_ROW * ROW_H, 82, 64);
 
         lv_obj_add_event_cb(t, on_tile, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         tiles[i].tile = t;

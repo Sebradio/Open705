@@ -93,7 +93,7 @@ Menu items and keys not yet implemented show "not yet".
 
 | Area | Status |
 |---|---|
-| Transmit | FM and the digital modes work; every band has been checked into a dummy load at low power. SSB and AM work end to end, but ALC, microphone gain calibration, COMP, TBW (fixed at 300–2700 Hz) and AM over-modulation protection are missing. CW and RTTY only send a carrier while PTT is held: no key, keyer or FSK yet |
+| Transmit | FM and the digital modes work; every band has been checked into a dummy load at low power. SSB and AM have an ALC (speech peaks reach RF POWER on every band; AM never over-modulates), and SSB has COMP, the speech compressor (switched in FUNCTION, its compression on the COMP meter); microphone gain calibration and TBW (fixed at 300–2700 Hz) are missing. CW and RTTY only send a carrier while PTT is held: no key, keyer or FSK yet |
 | Bluetooth | New devices cannot be paired; a headset paired under the stock firmware works as it is |
 | Wi-Fi | The web page cannot transmit yet; no CI-V over LAN, so RS-BA1 and Icom's apps cannot connect |
 | CI-V, USB audio | Not yet; USB is used only for program updates and the command line |

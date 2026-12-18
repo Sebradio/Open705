@@ -15,7 +15,8 @@
    where the stock program reads the same station in WFM.
 
    Bits 27..26 of the type-1 word are a subtype: the stock program sends
-   3 in WFM [HW, 1C6A0000]; so do we. */
+   3 in WFM [HW, 1C6A0000]; so do we. Ours: subtype 1 while transmitting
+   with COMP, its meter in dB x 10 in bits 25..16 (tx.c) instead. */
 
 #include "board.h"
 #include "arm.h"
@@ -186,6 +187,9 @@ int status_command(int w)
     } else if (dbg_left) {
       dbg_left--;
       f[0] = dbg_word;
+      arm_send(f, 1);
+    } else if (tx_comp_meter() >= 0) {
+      f[0] = 0x14000000 | tx_comp_meter() << 16;
       arm_send(f, 1);
     } else {
       f[0] = 0x1C000000 | smeter << 16;
