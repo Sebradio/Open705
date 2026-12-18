@@ -1,6 +1,6 @@
 # Open705 — Icom IC-705 开源固件
 
-[English](README.en.md) · **[安装手册](docs/install.zh.md)** · [支持这个项目](#支持这个项目)
+[English](README.en.md) · **[下载](https://github.com/va3bpf/Open705/releases/latest)** · **[安装手册](docs/install.zh.md)** · [支持这个项目](#支持这个项目)
 
 Open705 是 Icom IC-705 的开源替代固件，覆盖电台的全部可编程部分：ARM 主程序、SHARC DSP 程序和 FPGA 设计。
 它从 SD 卡启动，不改动电台内的原厂固件；拔掉 SD 卡或开机时按住 POWER，电台照常进入原厂固件。
@@ -8,65 +8,62 @@ Open705 是 Icom IC-705 的开源替代固件，覆盖电台的全部可编程�
 > 本项目与 Icom 无关，不由 Icom 制作、支持或认可。使用风险自负。
 
 <p align="center">
-  <img src="docs/images/screen-wfm.png" width="400" alt="WFM 广播：RDS、S 表和频谱">
-  <img src="docs/images/screen-span.png" width="400" alt="SPAN：最宽 0–32 MHz">
-  <img src="docs/images/screen-mode.png" width="400" alt="模式选择">
-  <img src="docs/images/screen-menu.png" width="400" alt="菜单">
+  <img src="docs/images/screen-wfm.png" width="400" alt="WFM 立体声广播：RDS 电台名、立体声图标，频谱显示整个 FM 广播波段">
+  <img src="docs/images/screen-span.png" width="400" alt="0–32 MHz 频谱：一屏显示整个 HF">
+  <img src="docs/images/screen-filter.png" width="400" alt="滤波器弹窗：带宽、双 PBT、形状和真实响应曲线">
+  <img src="docs/images/screen-history.png" width="400" alt="接收记录：DMR、D-STAR、NXDN、P25、YSF、M17">
+  <img src="docs/images/screen-battery.png" width="400" alt="SET > Battery：供电、电池电压、充电状态">
+</p>
+<p align="center">
+  <img src="docs/images/screen-web.png" width="808" alt="内置网页：电台屏幕、旋钮、按键和立体声音频">
 </p>
 
 ## 原厂固件没有的功能
 
 | 功能 | 说明 |
 |---|---|
-| WFM 的 RDS | 显示电台名（PS）和电台文字（RT），可在 SET > Function 中关闭 ¹ |
-| WFM 立体声 | 收到立体声导频即自动解码，耳机左右声道分开，网页播放立体声并显示 STEREO；不插耳机时喇叭播放左右合成的声音；状态栏显示耳机和立体声图标 ¹ |
-| 0–32 MHz 频谱 | 一屏显示整个 HF，宽度可任意设定；原厂最大 ±500 kHz ¹ |
-| 更宽的滤波器，真实响应 | SSB 最宽 5.0 kHz，可用于 eSSB（原厂 3.6 kHz）；调整带宽、双 PBT 和形状时，滤波器弹窗画出滤波器的真实响应 |
+| WFM 立体声和 RDS | 收到导频自动解码立体声，耳机和网页分左右声道；显示电台名和电台文字 ¹ |
+| 0–32 MHz 频谱 | 一屏显示整个 HF，宽度任意设定；原厂最大 ±500 kHz ¹ |
+| 更宽的滤波器 | SSB 最宽 5.0 kHz，可用于 eSSB（原厂 3.6 kHz）；弹窗画出滤波器的真实响应 |
 | 200–400 MHz 接收 | 原厂不开放的频段，仅接收 |
 | 多种数字语音 | DMR、YSF、P25、NXDN（4800/9600）、M17 收发；原厂仅 D-STAR |
-| 内置网页 | 浏览器中显示屏幕、播放接收音频，可触摸、按键、调旋钮，无需安装软件 |
-| 电源信息 | 状态栏显示电池电量（百分比或柱状，可选）、是否在充电、DC 或 USB 供电；SET > Battery 显示电压、电流和 USB 口类型；电池电量低时提示，电池耗尽且没有 DC 时不发射 |
-| 参考频率自动校准 | 以 WWV 或 CHU 为基准，自动校准参考振荡器 |
-| 命令行控制 | 经 USB 或 Wi-Fi（TCP 7050）：更新程序、截屏、查看日志、模拟操作 |
-| TCI（仅接收） | 经 Wi-Fi（TCP 40001）向支持 TCI 的 SDR 软件和解码软件提供频率、模式、S 表和接收音频；在 `WIFI.TXT` 中设 `TCI=ON` 或输入 `wifi tci on`，默认关闭；发射类命令一律拒绝，发射时也不能改频率 |
-| 完全开源 | ARM、SHARC、FPGA 三部分均可修改和自行编译 |
+| 内置网页 | 浏览器里看屏幕、听立体声、触摸、按键、调旋钮，无需安装软件 |
+| 电源信息 | 状态栏显示电量、充电、DC 或 USB 供电；SET > Battery 显示电压、电流和 USB 口类型 |
+| 参考频率自动校准 | 以 WWV 或 CHU 为基准校准参考振荡器 |
+| 命令行和 TCI | 经 USB 或 Wi-Fi 更新程序、截屏、看日志；TCI（仅接收）供 SDR 和解码软件使用 |
+| 完全开源 | ARM、SHARC、FPGA 三部分都可以修改和自行编译 |
 
 ¹ 需要使用 Open705 的 FPGA 设计（见下文）。
 
-## 功能一览
+## 现状
 
-**接收**
-- SSB、CW、RTTY、AM、FM、WFM；AGC、NB、NR、陷波、前置放大和衰减
-- 每个模式各自保存接收滤波器：带宽任意设定（SSB 300 Hz – 5.0 kHz，CW 50 Hz – 3.6 kHz，AM 最宽 10 kHz），和原厂一样的双 PBT，SHARP 或 SOFT 形状，预设带宽一点即用
-- 从 EEPROM 读取本机的接收校准（V/UHF 跟踪滤波器、各波段 S 表）
+未实现的菜单项和按键会显示 "not yet"。
 
-**发射**
-- FM、SSB、AM 及全部数字模式；HF 至 50 MHz、144 MHz、430 MHz
-- 手咪和蓝牙耳机 PTT；RF POWER 调节功率
-
-**数字语音**
-- D-STAR、DMR、YSF、P25、NXDN、M17，声码器运行在 ARM 上
-- SET > My Station 设置呼号和各模式 ID
-
-**显示与操作**
-- 原厂布局的主屏幕和触摸操作；主旋钮、按键和各旋钮
-- 原厂样式的条形表：上排 S 刻度，下排可切换 Po、SWR、ALC、COMP、VD、ID；放大频谱时显示紧凑表头
-- 频谱和瀑布图，CENTER / FIX、EXPD、SPAN 设置
-
-**连接**
-- Wi-Fi：内置网页和 TCP 命令行；网络在 SET > WLAN Set 或卡上 `WIFI.TXT` 中设置
-- 蓝牙耳机：音频和 PTT
-- GPS：卫星图、网格坐标、位置；状态栏时钟取自 GPS 时间
-
-**电源与校准**
-- 开机状态下充电，RX/TX 和 CHARGE 指示灯
-- SET > Function > REF Adjust：参考振荡器校准
+| 方面 | 能用的 | 还没有的 |
+|---|---|---|
+| 接收 | SSB、CW、RTTY、AM、FM、WFM；AGC、NB、NR、陷波、前置放大、衰减；每个模式各自保存滤波器（带宽、双 PBT、SHARP/SOFT）；读取本机 EEPROM 中的接收校准 | |
+| 发射 | HF 至 50 MHz、144 MHz、430 MHz，各波段已在假负载上验证；FM、数字模式；SSB 和 AM 有 ALC，SSB 有 COMP；CW 有电键和自动键（Iambic A/B、BUG、STRAIGHT）、侧音、BK-IN 半插入 | 话筒增益校准、TBW（固定 300–2700 Hz）；CW 全插入和电键存储；RTTY 的 FSK |
+| 数字语音 | D-STAR、DMR、YSF、P25、NXDN、M17 收发，声码器运行在 ARM 上；呼号和各模式 ID 在 SET > My Station；接收记录 | |
+| 显示与操作 | 原厂布局的主屏幕和触摸；主旋钮、按键和各旋钮；条形表（Po、SWR、ALC、COMP、VD、ID）；频谱和瀑布图 | 界面字体只有 Regular 字重 |
+| 音频 | 喇叭、立体声耳机（状态栏显示耳机图标）、蓝牙耳机 | USB 音频 |
+| 连接 | Wi-Fi 网页和命令行（TCP 7050）、TCI 仅接收（TCP 40001，默认关闭）；蓝牙耳机音频和 PTT；GPS 卫星图、网格坐标、GPS 时间 | 网页发射；CI-V（USB 和网络），RS-BA1 和 Icom 应用无法连接；蓝牙配对新设备（原厂配对过的耳机可直接用） |
+| 电源 | 开机充电；电量、电压、电流；电量低时提示，电池耗尽且没有 DC 时不发射 | |
+| 菜单 | SET 中的 Function、Time Set、WLAN Set、My Station、Battery；SCOPE、CS、CD、GPS、KEYER | SET 的其余分组；AUDIO、VOICE、METER、SWR、MEMORY、SCAN、MPAD、RECORD、DV MEMORY、DV A-RPLY、DV GW、PICTURE、DTMF、PRESET；SPEECH、CALL、MPAD、SCAN 键 |
 
 ### Open705 的 FPGA（测试中）
 
 `fpga/` 中是我们自己的 FPGA 设计，已在电台上实现 HF 接收、WFM（向 SHARC 输出 192 kHz 复合信号）、
 宽频谱，以及 HF、50 MHz 和 V/UHF 发射，输出功率与原厂相当。将它以 `FPGATEST.BIN` 放到卡上即启用；
 若加载失败，系统自动改用原厂的 `FPGA.BIN`，保证电台始终能够启动。
+
+## 下载和安装
+
+每个版本的程序在 [Releases](https://github.com/va3bpf/Open705/releases) 页面下载。
+
+**先备份电台**：主 flash 和两颗 EEPROM，EEPROM 里是这台电台的校准数据。安装只改主
+flash 的 bootstrap，通过电台自带的固件升级功能写入；升级时断电的话，电台只能靠 flash
+编程器和备份救回来。详细步骤、恢复原厂的方法和出问题时怎么办，见
+[安装手册](docs/install.zh.md)。
 
 ## 启动流程
 
@@ -77,21 +74,6 @@ Open705 是 Icom IC-705 的开源替代固件，覆盖电台的全部可编程�
 3. `BOOT.BIN` 启动 `\IC-705\APP.BIN`（`src/app`）；若 USB 已连接电脑，则进入 remote mode，
    由 `tools/ic705_update.py` 经 USB 串口更新程序。
 4. `APP.BIN` 加载 FPGA（优先 `FPGATEST.BIN`，否则 `FPGA.BIN`），再从 `DSPPROG.BIN` 加载 SHARC。
-
-## 当前限制
-
-未实现的菜单项和按键会显示 "not yet"。
-
-| 项目 | 现状 |
-|---|---|
-| 发射 | FM 和数字模式可用，各波段均已在假负载上以小功率验证。SSB 和 AM 有 ALC（语音峰值在各波段都达到 RF POWER，AM 不会过调制），SSB 有 COMP 语音压缩（FUNCTION 中开关，COMP 表显示压缩量）；尚缺话筒增益校准和 TBW 设置（固定 300–2700 Hz）。CW 有电键和自动键（ELEC-KEY Iambic A/B、BUG-KEY、STRAIGHT，MENU > KEYER 设置），侧音，BK-IN 半插入（FUNCTION 中开关，MULTI 调延时）；暂无全插入（F-BK-IN）和电键存储。RTTY 仅在按住 PTT 时发出载波，暂无 FSK |
-| 蓝牙 | 不能配对新设备；原厂固件中配对过的耳机可直接使用 |
-| Wi-Fi | 网页端暂不能发射；没有 CI-V over LAN，RS-BA1 和 Icom 应用无法连接 |
-| CI-V、USB 音频 | 尚未实现；USB 目前只用于更新程序和命令行 |
-| SET 菜单 | 已有 Function、Time Set、WLAN Set、My Station 和 Battery，其余分组尚未实现 |
-| 菜单功能 | AUDIO、VOICE、METER、SWR、MEMORY、SCAN、MPAD、RECORD、DV MEMORY、CS、DV A-RPLY、DV GW、PICTURE、DTMF、PRESET |
-| 按键 | SPEECH、CALL、MPAD、SCAN、TWIN PBT 按下、话筒 V/M |
-| 字体 | 界面字体 Atkinson Hyperlegible 目前只有 Regular 字重 |
 
 ## 路线图
 
@@ -147,13 +129,6 @@ python fpga\build.py trx
 
 结果是 `fpga/build/trx/FPGA.BIN`，以 `FPGATEST.BIN` 的名字拷到卡上的 `\IC-705\`。
 
-## 安装
-
-**先备份电台**：主 flash 和两颗 EEPROM，EEPROM 里是这台电台的校准数据。安装只改主
-flash 的 bootstrap，通过电台自带的固件升级功能写入；升级时断电的话，电台只能靠 flash
-编程器和备份救回来。详细步骤、恢复原厂的方法和出问题时怎么办，见
-[安装手册](docs/install.zh.md)。
-
 ## 目录结构
 
 | 路径 | |
@@ -177,7 +152,7 @@ flash 的 bootstrap，通过电台自带的固件升级功能写入；升级时�
 ## 文档
 
 - `docs/install.zh.md`（[English](docs/install.md)）：备份、安装、恢复原厂、救砖
-- `docs/card.md`：SD 卡上的程序和 remote mode
+- `docs/card.md`：SD 卡上的程序、remote mode、命令行和 TCI
 - `docs/ic705/BOARD.md`、`IO_MAP.md`：硬件
 - `docs/ic705/DSP_BOOT.md`、`DSP.md`：DSP 和 FPGA、它们的启动、ARM 与 SHARC 之间的通信字，
   以及我们的 SHARC 程序
