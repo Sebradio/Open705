@@ -74,6 +74,11 @@ struct rx_machine {
 };
 
 extern const struct rx_machine rx_wfm;          /* wfm.c */
+/* WFM stereo (wfm.c): D, as the sum's level (L = S + D, R = S - D), 0
+   with no stereo; whether it is stereo; the ARM's mono request */
+float wfm_side(void);
+int wfm_stereo(void);
+extern int wfm_mono;
 extern const struct rx_machine rx_ssb;          /* ssb.c */
 extern const struct rx_machine rx_am;           /* am.c */
 extern const struct rx_machine rx_nfm;          /* nfm.c */

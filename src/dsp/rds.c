@@ -14,7 +14,8 @@
      and our sample clock are both crystals).
    - The first FIR is wfm.c's decimating one (flat to 15 kHz, 97 dB down
      from 33 kHz): what folds into the RDS band at 48 kHz comes from 45..51
-     kHz off, far in its stop band.
+     kHz off, far in its stop band. wfm.c works it out, with the sum's and
+     the stereo difference's in one loop (rds_mix, rds_frame).
    - The second: flat to 2.4 kHz (0.22 dB; RDS's main lobe is +-2.4 kHz),
      64 dB down from 3.6 kHz (the stereo L-R band ends 4 kHz away, at 53
      kHz). scipy.signal.remez(112, [0, 2400, 3600, 24000], [1, 0],
@@ -71,13 +72,8 @@ static const float h2[N2] = {
   -6.850763394e-05f, 8.430602017e-05f, 1.496911094e-04f, 3.977680096e-04f,
 };
 
-extern const float wfm_dec[];   /* wfm.c's 47-tap decimating FIR */
-#define N1 47
-
 static float tc[64], ts[64];    /* cos, sin of 2 pi k / 64 */
 static int ph;                  /* the mixer's index, 0..63 */
-static float ri[64], rq[64];    /* the mixed 192 kHz samples, a ring */
-static int rp;
 #define NACC (N2 / D2)          /* 14 outputs in the making */
 static float ai[NACC], aq[NACC];        /* their sums so far, a ring */
 static int head, cnt;           /* the oldest; this sample's place 0..7 in its output's 8 */
@@ -111,31 +107,26 @@ void rds_reset(void)
     }
     ready = 1;
   }
-  for (k = 0; k < 64; k++)
-    ri[k] = rq[k] = 0.0f;
   for (k = 0; k < NACC; k++)
     ai[k] = aq[k] = 0.0f;
-  ph = rp = head = cnt = 0;
+  ph = head = cnt = 0;
   f_in = f_out = 0;
 }
 
-/* this frame's four composite samples, -1..1, the oldest first */
-void rds_input(const float *s)
+/* a composite sample, -1..1, mixed down: x e^-j, I = x cos, Q = -x sin */
+void rds_mix(float x, float *i, float *q)
+{
+  *i = x * tc[ph];
+  *q = -x * ts[ph];
+  ph = (ph + 19) & 63;
+}
+
+/* the first FIR's output for this frame (wfm.c works it out with its
+   own, the same taps): into the second */
+void rds_frame(float a, float b)
 {
   int k;
-  float a, b;
 
-  for (k = 0; k < 4; k++) {
-    ri[rp] = s[k] * tc[ph];     /* x e^-j: I = x cos, Q = -x sin */
-    rq[rp] = -s[k] * ts[ph];
-    rp = (rp + 1) & 63;
-    ph = (ph + 19) & 63;
-  }
-  a = b = 0.0f;                 /* the first FIR on the newest: 48 kHz */
-  for (k = 0; k < N1; k++) {
-    a += wfm_dec[k] * ri[(rp - 1 - k) & 63];
-    b += wfm_dec[k] * rq[(rp - 1 - k) & 63];
-  }
   /* the second: this sample is tap (7 - cnt) + 8 j of output j, the
      j-th still waiting (the oldest goes after this sample when cnt = 7) */
   for (k = 0; k < NACC; k++) {

@@ -23,6 +23,7 @@ switch-on, the radio starts the stock firmware as usual.
 | Feature | |
 |---|---|
 | WFM RDS | The station name (PS) and radio text (RT); can be turned off at SET > Function ¹ |
+| WFM stereo | Decoded whenever the stereo pilot is there: left and right apart in the headphones, stereo on the web page with a STEREO mark; without headphones the speaker plays both channels summed; the status bar shows headphones and stereo ¹ |
 | 0–32 MHz band scope | All of HF on one screen, any width; stock's widest is ±500 kHz ¹ |
 | Wider filters, real response | SSB up to 5.0 kHz for eSSB (stock: 3.6 kHz); the filter popup draws the filter's real response as you set width, twin PBT and shape |
 | 200–400 MHz receive | A range stock does not open; receive only |
@@ -100,7 +101,6 @@ Menu items and keys not yet implemented show "not yet".
 | SET menu | Function, Time Set, WLAN Set, My Station and Battery; the other groups not yet |
 | Menu functions | AUDIO, VOICE, METER, SWR, MEMORY, SCAN, MPAD, RECORD, DV MEMORY, CS, DV A-RPLY, DV GW, PICTURE, DTMF, PRESET |
 | Keys | SPEECH, CALL, MPAD, SCAN, TWIN PBT push, the microphone's V/M |
-| WFM stereo | The FPGA already delivers the composite signal; decoding it on the SHARC is not done yet |
 | Fonts | The UI font, Atkinson Hyperlegible, is Regular weight only for now |
 
 ## Roadmap
@@ -108,8 +108,8 @@ Menu items and keys not yet implemented show "not yet".
 - **Open705's FPGA as the default** (`docs/fpga/PLAN.md`, steps 10–13):
   receive tests on every band and transmit harmonics and spurs compared
   with stock's; then our design replaces `FPGA.BIN`, with stock's kept one
-  key away. After that: WFM stereo, a continuous wide band scope and a
-  second receiver.
+  key away. After that: a continuous wide band scope and a second
+  receiver.
 - **Sub-CPU firmware** (STM32L051: the PLL, the keys and the backlight):
   the stock program's specification and its update protocol are in
   `docs/ic705/SUBCPU.md` and `SUBCPU_UPDATE.md`, the program's frame in

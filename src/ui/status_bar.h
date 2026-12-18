@@ -1,19 +1,24 @@
 /* The status bar along the top of the main screen (status_bar.c), laid
  * out as the stock screen's:
  *
- *   TX [62] DC        gps wifi bt                     usb sd  12:34
+ *   TX [62] DC        gps wifi bt phones stereo       usb sd  12:34
  *
  * "TX" always, in a frame: red receiving, white on red transmitting,
  * grey where the radio may not transmit (tx_ok 0: the band, the
  * battery, who we are not set). The battery: its
  * charge in it, a percentage or four bars (SET > Battery), a bolt while
- * it charges; green, amber at 15 % and under, red at 5 % and under
- * (blinking: batt_dim every other half second); a red cross with no
- * battery. After it in a place of its own, the source: "DC" or "USB",
- * nothing on the battery alone.
+ * it charges; amber at 15 % and under, red at 5 % and under (blinking:
+ * batt_dim every other half second); a red cross with no battery. After
+ * it in a place of its own, the source: "DC" or "USB", nothing on the
+ * battery alone.
  *
- * The icons are drawn shapes, coloured by state: grey off, amber on the
- * way, green working, red failed. The functions' tags (P.AMP1, NB...) and
+ * The icons are drawn shapes. Their colours, one rule for the whole bar
+ * (approved 2026-12-18): white working, grey on but not working yet
+ * (searching, joining, nothing connected), nothing at all when off or
+ * absent; amber and red only for what wants the user's eye (a low
+ * battery, a weak Wi-Fi signal; an empty battery, a failure). TX keeps
+ * its red frame. phones: headphones in the [SP] jack (the speaker is
+ * off); stereo: WFM's stereo pilot (two rings). The functions' tags (P.AMP1, NB...) and
  * the VFO are the layout's labels now, not the bar's. */
 #ifndef UI_STATUS_BAR_H
 #define UI_STATUS_BAR_H
@@ -39,6 +44,8 @@ struct ui_status {
     enum { UI_BT_OFF, UI_BT_ON, UI_BT_CONNECTED } bt;
     enum { UI_USB_NONE, UI_USB_ATTACHING, UI_USB_CONNECTED } usb;
     enum { UI_SD_NONE, UI_SD_OK, UI_SD_BUSY, UI_SD_ERROR } sd;
+    bool phones;                        /* headphones in */
+    bool stereo;                        /* WFM stereo */
 };
 
 lv_obj_t *ui_status_bar_create(lv_obj_t *parent);

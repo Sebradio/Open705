@@ -271,6 +271,7 @@ static void sweep_done(void)
 void (*scope_rx_sample)(int tag, int16_t s);
 void (*scope_fcal_sample)(int tag, int16_t s);
 void (*scope_audio_sample)(int16_t s);
+void (*scope_audio_right)(int16_t s);
 void (*scope_rds_sample)(int tag, int16_t s);
 
 struct scope_check scope_check;
@@ -351,6 +352,11 @@ static void word(uint32_t w, int par)
     if ((w >> 24) == SCOPE_TAG_AUDIO) {
         if (scope_audio_sample)         /* the receive audio, for the web page */
             scope_audio_sample((int16_t)(w >> 8));
+        return;
+    }
+    if ((w >> 24) == SCOPE_TAG_AUDIO_R) {
+        if (scope_audio_right)          /* its right channel, in stereo */
+            scope_audio_right((int16_t)(w >> 8));
         return;
     }
     if ((w >> 24) == SCOPE_TAG_RDS_I || (w >> 24) == SCOPE_TAG_RDS_Q) {
