@@ -82,6 +82,8 @@ int status_command(int w)
        listed):
          DB000020  main.c's backlog_max, DB000021 its frame_max,
          DB000022  board.c's twi_err + 0x10000
+         DB000025  board.c's codec_ak + 0x10000: bit 0 the speaker codec,
+                   bit 1 the USB codec, an AK4951
          DB000024  main.c's resyncs + 0x10000
          DB00005k  play_dbg[k], the words from the ARM on DCR_PLAY (main.c,
                    experiment)
@@ -135,6 +137,8 @@ int status_command(int w)
       dbg_word = twi_last | 0x40000000;
     } else if (k == 0x22) {
       dbg_word = twi_err | 0x10000; /* codec writes that timed out (+0x10000) */
+    } else if (k == 0x25) {
+      dbg_word = codec_ak | 0x10000; /* board.c: which codecs are AK4951s (+0x10000) */
     } else if (k >= 0x50 && k < 0x54) {
       dbg_word = play_dbg[k & 7];
     } else if (k == 0x60 || k == 0x61) {
