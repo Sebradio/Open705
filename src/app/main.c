@@ -465,6 +465,7 @@ int main(void)
         remote_add_link(&web_links[i]); /* and on the web page */
     web_set_input(ui_remote_input);
     scope_audio_sample = web_audio_sample;  /* the receive audio for it */
+    scope_audio_right = web_audio_right;    /* and its right channel, in stereo */
     rds_start();                        /* WFM's RDS (modes/rds.c) */
     scope_rds_sample = rds_sample;
     remote_task_start(APP_NAME, info);

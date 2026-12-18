@@ -1,18 +1,29 @@
-/* The status bar: the supply voltage on the left; the GPS, Wi-Fi and
- * Bluetooth icons in the middle and the USB and SD card ones before the
- * clock (local time, no label) on the right, as the stock screen places
- * its icons. The icons are shapes drawn when their object is drawn; a
- * state change only invalidates it. */
+/* The status bar (status_bar.h): TX, the battery and the power source on
+ * the left; the GPS, Wi-Fi, Bluetooth, headphones and stereo icons in the
+ * middle and the USB and SD card ones before the clock (local time, no
+ * label) on the right, as the stock screen places its icons. The icons
+ * are shapes drawn when their object is drawn; a state change only
+ * invalidates it. Each has a place of its own, empty when it is off. */
 #include "status_bar.h"
 #include "theme.h"
 
-enum icon { I_GPS, I_WIFI, I_BT, I_USB, I_SD, I_BATT, I_POWER, I_COUNT };
+enum icon { I_GPS, I_WIFI, I_BT, I_USB, I_SD, I_BATT, I_POWER, I_PHONES, I_STEREO, I_COUNT };
 
 /* each icon's box: x on the bar, width (all 18 high, from y 2) */
 static const struct { int x, w; } boxes[I_COUNT] = {
     [I_GPS] = { 202, 16 }, [I_WIFI] = { 222, 18 }, [I_BT] = { 244, 10 },
     [I_USB] = { 380, 12 }, [I_SD] = { 396, 12 }, [I_BATT] = { 40, 52 }, [I_POWER] = { 94, 30 },
+    [I_PHONES] = { 262, 19 }, [I_STEREO] = { 286, 20 },
 };
+
+/* The colours, one rule (status_bar.h): white working, grey on but not
+ * yet working, 0 (nothing drawn) off; amber and red to be looked at */
+#define C_OFF 0
+static const uint32_t gps_c[] = { C_OFF, UI_DIM, UI_FG };
+static const uint32_t wifi_c[] = { C_OFF, UI_DIM, UI_FG, UI_RED };
+static const uint32_t bt_c[] = { C_OFF, UI_DIM, UI_FG };
+static const uint32_t usb_c[] = { C_OFF, UI_DIM, UI_FG };
+static const uint32_t sd_c[] = { C_OFF, UI_FG, UI_FG, UI_RED };
 
 struct bar {
     lv_obj_t *icon[I_COUNT], *clock, *tx, *tx_text;
@@ -71,6 +82,12 @@ static void arc(int cx, int cy, int r, int a0, int a1)
     lv_draw_arc(ilayer, &d);
 }
 
+/* a circle, 2 wide, centre cx, cy, radius r */
+static void ring(int cx, int cy, int r)
+{
+    arc(cx, cy, r, 0, 360);
+}
+
 static void triangle(int x0, int y0, int x1, int y1, int x2, int y2)
 {
     lv_draw_triangle_dsc_t d;
@@ -120,7 +137,7 @@ static void battery(const struct ui_status *s)
     int p = s->batt_pct;
 
     icol = ui_c(s->batt_none || p < 0 ? UI_DIM : s->batt_dim ? UI_FAINT
-                : p <= 5 ? UI_RED : p <= 15 ? UI_AMBER : UI_GREEN);
+                : p <= 5 ? UI_RED : p <= 15 ? UI_AMBER : UI_FG);
     frame(0, 0, 36, 18, 3, 0);          /* the body, as tall as TX's frame; its terminal */
     dot(36, 6, 3, 6);
     if (s->batt_none) {
@@ -153,14 +170,10 @@ static void battery(const struct ui_status *s)
 
 static void draw(enum icon which, const struct ui_status *s)
 {
-    static const uint32_t gps_c[] = { UI_FAINT, UI_AMBER, UI_GREEN };
-    static const uint32_t wifi_c[] = { UI_FAINT, UI_AMBER, UI_GREEN, UI_RED };
-    static const uint32_t bt_c[] = { UI_FAINT, UI_AMBER, UI_GREEN };
-    static const uint32_t usb_c[] = { UI_FAINT, UI_AMBER, UI_GREEN };
-    static const uint32_t sd_c[] = { UI_FAINT, UI_GREEN, UI_AMBER, UI_RED };
-
     switch (which) {
     case I_GPS:                         /* stock's satellite: two panels, the body, the dish */
+        if (gps_c[s->gps] == C_OFF)
+            break;
         icol = ui_c(gps_c[s->gps]);
         ln(2, 3, 5, 6, 4, 0);
         ln(7, 11, 10, 8, 4, 0);
@@ -170,7 +183,10 @@ static void draw(enum icon which, const struct ui_status *s)
     case I_WIFI: {                      /* a dot and three arcs; the missing bars faint */
         int lit = s->wifi == UI_WIFI_CONNECTED ? s->wifi_bars : 3;
 
-        icol = ui_c(wifi_c[s->wifi]);
+        if (wifi_c[s->wifi] == C_OFF)
+            break;
+        /* connected on one bar: amber, a weak signal */
+        icol = ui_c(s->wifi == UI_WIFI_CONNECTED && lit <= 1 ? UI_AMBER : wifi_c[s->wifi]);
         dot(8, 13, 3, 3);
         for (int i = 0; i < 3; i++) {
             if (i == lit)
@@ -180,6 +196,8 @@ static void draw(enum icon which, const struct ui_status *s)
         break;
     }
     case I_BT:                          /* the Bluetooth rune */
+        if (bt_c[s->bt] == C_OFF)
+            break;
         icol = ui_c(bt_c[s->bt]);
         ln(2, 6, 8, 12, 2, 1);
         ln(8, 12, 5, 15, 2, 1);
@@ -188,6 +206,8 @@ static void draw(enum icon which, const struct ui_status *s)
         ln(8, 6, 2, 12, 2, 1);
         break;
     case I_USB:                         /* the USB trident */
+        if (usb_c[s->usb] == C_OFF)
+            break;
         icol = ui_c(usb_c[s->usb]);
         ln(6, 2, 6, 16, 2, 1);
         ln(6, 2, 3, 5, 2, 1);
@@ -203,11 +223,13 @@ static void draw(enum icon which, const struct ui_status *s)
     case I_POWER:                       /* "DC", "USB" in a frame; nothing on the battery */
         if (s->power == UI_PWR_BATTERY)
             break;
-        icol = ui_c(UI_CYAN);
+        icol = ui_c(UI_FG);
         frame(0, 0, 30, 18, 3, 0);
         text(0, 1, 30, &ui_font_semi_12, s->power == UI_PWR_DC ? "DC" : "USB");
         break;
     case I_SD:                          /* a card with a clipped corner and contacts */
+        if (sd_c[s->sd] == C_OFF)
+            break;
         icol = ui_c(sd_c[s->sd]);
         ln(1, 16, 11, 16, 2, 1);
         ln(11, 16, 11, 2, 2, 1);
@@ -216,6 +238,21 @@ static void draw(enum icon which, const struct ui_status *s)
         ln(1, 6, 1, 16, 2, 1);
         ln(5, 6, 5, 8, 2, 1);
         ln(8, 6, 8, 8, 2, 1);
+        break;
+    case I_PHONES:                      /* headphones: the band, two ear cups */
+        if (!s->phones)
+            break;
+        icol = ui_c(UI_FG);
+        arc(9, 10, 8, 180, 360);
+        frame(0, 9, 5, 9, 2, 1);
+        frame(14, 9, 5, 9, 2, 1);
+        break;
+    case I_STEREO:                      /* two rings, overlapping */
+        if (!s->stereo)
+            break;
+        icol = ui_c(UI_FG);
+        ring(6, 9, 6);
+        ring(13, 9, 6);
         break;
     default:
         break;
@@ -299,6 +336,10 @@ void ui_status_bar_set(lv_obj_t *o, const struct ui_status *s)
         lv_obj_invalidate(b->icon[I_USB]);
     if (b->first || s->sd != was->sd)
         lv_obj_invalidate(b->icon[I_SD]);
+    if (b->first || s->phones != was->phones)
+        lv_obj_invalidate(b->icon[I_PHONES]);
+    if (b->first || s->stereo != was->stereo)
+        lv_obj_invalidate(b->icon[I_STEREO]);
     *was = *s;
     b->first = false;
 }

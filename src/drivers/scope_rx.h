@@ -48,6 +48,10 @@ extern void (*scope_fcal_sample)(int tag, int16_t s);
  * radio_want_audio), 16 kHz: handed to scope_audio_sample if set. */
 #define SCOPE_TAG_AUDIO 0x1A
 extern void (*scope_audio_sample)(int16_t s);
+/* In stereo (WFM), after each such word, its right channel's: the 1A
+ * word is then the left. Handed to scope_audio_right if set. */
+#define SCOPE_TAG_AUDIO_R 0x17
+extern void (*scope_audio_right)(int16_t s);
 /* WFM's RDS subcarrier as 6 kHz complex baseband (src/dsp/rds.c): an I
  * word, then its Q; handed to scope_rds_sample if set. */
 #define SCOPE_TAG_RDS_I 0x18

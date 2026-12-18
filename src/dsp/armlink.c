@@ -28,8 +28,10 @@ struct dec {
 static int k_rx = 2, k_mic = 6, k_tx = 2;     /* M17's, till the ARM says */
 static struct dec d_rx, d_mic;
 static int k_audio;             /* the remote audio's factor, 0 off */
-static struct dec d_audio;
-int link_audio_out;
+static struct dec d_audio, d_audio_r;
+#define AQ 8                    /* the remote audio's queue, a power of 2 */
+static int aq[AQ];
+static int aq_in, aq_out;
 static float h_tx[I_TAPS * K_MAX];
 static float x_tx[I_TAPS];      /* the ARM's last samples, [0] the newest */
 static int ph_tx;               /* 48 kHz frames since x_tx[0] came */
@@ -128,18 +130,39 @@ void link_audio_word(int w)
 
   if (k != k_audio) {
     k_audio = k;
-    if (k)
+    if (k) {
       dec_set(&d_audio, k);
-    link_audio_out = 0;
+      dec_set(&d_audio_r, k);
+    }
+    aq_in = aq_out = 0;
   }
 }
 
-void link_audio(float a)
+static void queue(int w)
 {
-  float v;
+  if (aq_in - aq_out < AQ)      /* full: dropped (it should not be) */
+    aq[aq_in++ & (AQ - 1)] = w;
+}
 
-  if (k_audio && dec_put(&d_audio, a * 32768.0f, &v))
-    link_audio_out = sample_word(LINK_TAG_AUDIO, v);
+void link_audio(float l, float r, int stereo)
+{
+  float v, u;
+  int got;
+
+  if (!k_audio)
+    return;
+  got = dec_put(&d_audio, l * 32768.0f, &v);
+  dec_put(&d_audio_r, r * 32768.0f, &u);    /* in step, so it is ready */
+  if (got) {
+    queue(sample_word(LINK_TAG_AUDIO, v));
+    if (stereo)
+      queue(sample_word(LINK_TAG_AUDIO_R, u));
+  }
+}
+
+int link_audio_take(void)
+{
+  return aq_in != aq_out ? aq[aq_out++ & (AQ - 1)] : 0;
 }
 
 static int rates_seen;

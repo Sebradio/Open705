@@ -15,10 +15,11 @@
  *                             WAIT_MS, then 204
  *   POST /type?s=B&t=T&p=PW   keys typed into the console
  *   POST /ui?s=B&t=T&p=PW     controls, a line each (web_set_input)
- *   GET  /audio?s=B&t=T&p=PW  the receive audio as it comes: 16 kHz, 16-bit
- *                             little-endian samples, from AUDIO_BACK ago
- *                             (the DSP sends it while someone listens:
- *                             radio_want_audio)
+ *   GET  /audio?s=B&t=T&p=PW  the receive audio as it comes: 16 kHz, pairs
+ *                             of 16-bit little-endian samples, left then
+ *                             right (the same twice but in WFM stereo),
+ *                             from AUDIO_BACK ago (the DSP sends it while
+ *                             someone listens: radio_want_audio)
  *
  * Each event stream is a browser: a console link of its own (the log kept
  * so far first, then what comes) and a screen viewer of its own. A third
@@ -125,15 +126,25 @@ static int (*input)(char *line);
 static int audio_on;                    /* asked of the DSP */
 
 /* the receive audio: the radio task writes (web_audio_sample), the Wi-Fi
- * task reads behind it, each listener at its own place */
-static int16_t audio[AUDIO_N];
+ * task reads behind it, each listener at its own place. audio[] is the
+ * left channel (or mono), audio_r[] the right: a copy of the left, then
+ * the DSP's right when one comes (web_audio_right). A listener reads a
+ * sample a little behind the newest (AUDIO_BACK), so its right is in. */
+static int16_t audio[AUDIO_N], audio_r[AUDIO_N];
 static volatile uint32_t audio_in;      /* samples so far */
 
 void web_audio_sample(int16_t s)
 {
     audio[audio_in % AUDIO_N] = s;
+    audio_r[audio_in % AUDIO_N] = s;
     __asm__ volatile("" ::: "memory");  /* the sample in place before the count */
     audio_in++;
+}
+
+void web_audio_right(int16_t s)
+{
+    if (audio_in)
+        audio_r[(audio_in - 1) % AUDIO_N] = s;  /* the last left's partner */
 }
 
 uint32_t web_audio_count(void)
@@ -141,9 +152,9 @@ uint32_t web_audio_count(void)
     return audio_in;
 }
 
-int16_t web_audio_at(uint32_t i)
+int16_t web_audio_at(uint32_t i)        /* the TCI server's: mono */
 {
-    return audio[i % AUDIO_N];
+    return (int16_t)((audio[i % AUDIO_N] + audio_r[i % AUDIO_N]) / 2);
 }
 
 static uint32_t now_ms(void)
@@ -384,12 +395,14 @@ static void fill_screen(struct conn *c)
  * characters as %XX (the page undoes it); with nothing for a while, a
  * comment, which finds a browser gone */
 /* the front panel's LEDs as they are: bit 0 RX, bit 1 TX, as written to
- * the sub-CPU (radio_sub2_send); bit 2 CHARGE (charger.c) */
+ * the sub-CPU (radio_sub2_send); bit 2 CHARGE (charger.c); and bit 3 the
+ * page's STEREO, WFM's pilot found (radio.stereo) */
 static int leds_now(void)
 {
     uint8_t r2 = radio_sub2_sent;
 
-    return (r2 == 0xFF ? 0 : r2 & 3) | (charger.charging ? 4 : 0);
+    return (r2 == 0xFF ? 0 : r2 & 3) | (charger.charging ? 4 : 0) |
+           (radio.stereo && radio.mode == RADIO_WFM ? 8 : 0);
 }
 
 static void fill_events(struct conn *c)
@@ -401,10 +414,10 @@ static void fill_events(struct conn *c)
     char *o = (char *)c->out;
     int k = 0, leds = leds_now();
 
-    if (leds != w->leds) {              /* an "led" event first: "RX TX CHARGE", 0 or 1 each */
+    if (leds != w->leds) {              /* an "led" event first: "RX TX CHARGE STEREO", 0 or 1 each */
         w->leds = leds;
-        c->out_len = format(o, OUT_MAX, "event: led\ndata: %d %d %d\n\n", leds & 1, leds >> 1 & 1,
-                            leds >> 2 & 1);
+        c->out_len = format(o, OUT_MAX, "event: led\ndata: %d %d %d %d\n\n", leds & 1, leds >> 1 & 1,
+                            leds >> 2 & 1, leds >> 3 & 1);
         c->at = now_ms();
         return;
     }
@@ -435,25 +448,29 @@ static void fill_events(struct conn *c)
     c->at = now_ms();
 }
 
-/* B_AUDIO: the samples that came since, little-endian as they are */
+/* B_AUDIO: the samples that came since, left and right, little-endian.
+ * Not the newest: its right may not be in yet */
 static void fill_audio(struct conn *c)
 {
-    uint32_t in = audio_in, n = in - c->audio_at;
+    uint32_t in = audio_in - 1, n = in - c->audio_at;
 
     if (n > AUDIO_N - AUDIO_BACK) {     /* fallen behind by most of the ring: catch up */
         c->audio_at = in - AUDIO_BACK;
         n = AUDIO_BACK;
     }
-    if (n > OUT_MAX / 2)
-        n = OUT_MAX / 2;
+    if (n > OUT_MAX / 4)
+        n = OUT_MAX / 4;
     for (uint32_t i = 0; i < n; i++) {
         int16_t v = audio[(c->audio_at + i) % AUDIO_N];
+        int16_t u = audio_r[(c->audio_at + i) % AUDIO_N];
 
-        c->out[2 * i] = (uint8_t)v;
-        c->out[2 * i + 1] = (uint8_t)(v >> 8);
+        c->out[4 * i] = (uint8_t)v;
+        c->out[4 * i + 1] = (uint8_t)(v >> 8);
+        c->out[4 * i + 2] = (uint8_t)u;
+        c->out[4 * i + 3] = (uint8_t)(u >> 8);
     }
     c->audio_at += n;
-    c->out_len = 2 * n;
+    c->out_len = 4 * n;
 }
 
 /* the next of the answer into out; 0 if there is no more (for now) */

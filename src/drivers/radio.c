@@ -1350,6 +1350,7 @@ static void file_word(uint32_t w)
     } else if (type == 1 || type == 9) {
         radio.smeter = (int)(w >> 16 & 0x3FF);
         radio.ovf = type == 9;
+        radio.stereo = type == 1 && dsp_from_sd && (w & 0x8000) != 0;  /* ours: WFM's pilot */
     }
 }
 
@@ -1680,6 +1681,20 @@ void radio_sub_apply(void)
         sublink_write((unsigned)radio_sub_reg, &v, 1);
         radio_sub_reg = -1;
     }
+    {   /* Register 11 bit 2: "report EXTSPK" once (docs/ic705/SUBCPU.md).
+         * It reports the [SP] jack's plug only when it changes and after its
+         * own start, not ours: after our APP restarts, block byte 0x35
+         * stayed 0 with headphones in [HW, 2026-12-18]. So ask once; bit 0,
+         * the transmit state, as it is. */
+        static int extspk_asked;
+
+        if (!extspk_asked && sublink_stats()->received > 0) {     /* it is up */
+            uint8_t v = (uint8_t)((sub_tx_sent ? 1 : 0) | 4);
+
+            sublink_write(11, &v, 1);
+            extspk_asked = 1;
+        }
+    }
     if (sub_tx != sub_tx_sent) {        /* transmit: registers 11, 12 (below) */
         static const uint8_t on[2] = { 0x01, 0x1F }, off[2] = { 0x00, 0x3F };
         int tx = sub_tx;
@@ -1862,12 +1877,36 @@ static void key_words(int on)
     key_resend = 0;
 }
 
+/* Headphones in the [SP] jack: the sub-CPU's EXTSPK, bit 0 of its byte
+ * 0x35, 1 with a plug in [HW, 2026-12-18]. Our DSP plays stereo on them
+ * and the sum on the speaker without them: the 66 word (src/dsp/main.c),
+ * with WFM's mono request in bit 1. Sent on a change, and after a mode
+ * change with the keyer's words (key_resend). */
+int radio_wfm_mono;
+static int phones_sent = -1;
+
+int radio_phones(void)
+{
+    return sublink_regs()[0x35] & 1;
+}
+
+static void phones_word(void)
+{
+    int v = radio_phones() | (radio_wfm_mono ? 2 : 0);
+
+    if (key_resend || v != phones_sent) {
+        phones_sent = v;
+        cmd(0x66000000u | (uint32_t)v);
+    }
+}
+
 void radio_key_poll(void)
 {
     int on = dsp_from_sd && radio.rx && is_cw(radio.mode) && !radio_hold, p = 0;
 
     if (!dsp_from_sd || !radio.rx || radio_hold)
         return;                         /* no DSP of ours to tell */
+    phones_word();                      /* before key_words() clears key_resend */
     key_words(on);
     if (on) {
         int dot = adc_read(4) < KEY_PRESSED, dash = adc_read(5) < KEY_PRESSED;

@@ -1314,6 +1314,43 @@ station; captured with the probe word `7C 02/03 0001` and `scope dv`) [HW]:
 The band scope's samples (SPORT3A) cannot serve: they come in blocks of
 1024 every 33 ms, at a rate that depends on the span.
 
+**WFM stereo** (ours, 2026-12-18, src/dsp/wfm.c; our FPGA only: its
+SPORT4B carries the whole composite at 192 kHz, flat to 60 kHz).
+- The composite is (L+R) + (L−R) sin 2ωt + p sin ωt (ITU-R BS.450). A
+  phase-locked loop on the 19 kHz pilot (about 10 Hz wide) gives
+  sin 2ωt; the difference D is the composite times it, through the same
+  47-tap decimating FIR as the sum S, so both have the same delay; each
+  then gets its own DC blocker, 75 µs de-emphasis and 15 kHz low-pass.
+  L = S + D, R = S − D.
+- Stereo is on after the pilot has been there and locked for 0.25 s, off
+  as soon as that fails for as long. In the status word (`1C......`), bit
+  15 (ours) is 1 in stereo; the ARM keeps it in radio.stereo.
+- Checked in a Python model of the same arithmetic (L 1 kHz, R 3 kHz):
+  nothing of either in the other channel, with the pilot 2 Hz off too,
+  and with the composite upside down (which only turns L and R upside
+  down). On the radio: 99.9 and 102.1 MHz lock (bit 15) [HW].
+- **The SHARC's time** [HW]. The core runs at 245.76 MHz: 5120 cycles a
+  48 kHz frame. The first version (a sine, a cosine and a division for each
+  of the four samples, and four 47-tap FIRs with a ring's wrap on every
+  tap) took 5727 cycles a frame on average: the input fell behind, main.c
+  skipped ahead about 9 times a second, and every station sounded broken,
+  in mono too. Now the pilot's oscillator turns by a rotation, the loop
+  moves once a frame, and one loop works out the four FIRs (the sum, the
+  difference, RDS's I and Q) on their symmetric taps from rings kept twice
+  (no wrap): 4119 cycles a frame on average, the receiver 2772 at most, no
+  skips. The debugging words `DB00008k` read the most cycles by part
+  (k = 0 the whole frame, 1 before the receiver, 2 the receiver, 3 after
+  it, 4 the transmitter) and `DB000085` the average (status.c).
+- The web page plays it: the remote audio's words (armlink.h) carry, in
+  stereo, a `17` word with R after each `1A` with L; `/audio` sends pairs,
+  and the page's STEREO mark follows bit 15 (the `led` event's fourth
+  field). The TCI server gets (L+R)/2.
+- The speaker codec's two slots are L and R with headphones in, the sum
+  without (above, "The headphones are stereo"). USB and the Bluetooth
+  headset stay mono (the hardware).
+- The ARM's `radio_wfm_mono` asks for mono (the `66` word's bit 1); no
+  setting sets it yet.
+
 ## Transmit from our SHARC program  (2026-12-11)
 
 Our program (src/dsp: rf.c, tx.c) transmits as stock's does on the same
@@ -1374,6 +1411,35 @@ routes to SPORT3B.
   both slots live, the PC's audio [inferred].
 - Reading a SPORT receive buffer that is empty stalls the SHARC's core
   (the DSP stopped answering) [HW]: read it by DMA.
+
+**The headphones are stereo** [SM p81, HW, 2026-12-18]. The [SP] jack
+has a left and a right channel (SM, the connector table); the speaker
+codec IC251 drives both. Stock's set-up for the speaker (the one
+board.c copied; what stock writes with headphones in is not known)
+leaves the right DAC off (`25 A0`), muted (`2C 80`), and HPROUT muted
+and fed from the left DAC: only the left ear heard anything. Tried with our test word
+`67 00 00 0m` (a 1 kHz tone at the AF gain in slot 0 for bit 0, slot 1
+for bit 1):
+- Slot 0 (the left DAC, through HPLCOM) plays in the left ear and on the
+  speaker.
+- Slot 1, once the right DAC is on and HPROUT is fed from it, plays only
+  in the right ear: not in the left, not on the speaker.
+- So board.c adds `25 E0`, `2C 00`, `3D 00` (the left DAC no longer into
+  HPROUT), `40 80` (the right DAC into it) and `41 6F` (HPROUT on, not
+  muted, +6 dB as stock's HPLCOM `3A 6F`). In mono main.c writes the
+  same sound into both slots: both ears hear it; WFM stereo writes L and R
+  (below).
+- **Headphones in or not**: the sub-CPU's EXTSPK, bit 0 of its block byte
+  0x35, 1 with a plug in [HW]. It reports it on a change and after its own
+  start, not after the ARM's: the ARM asks once at start (register 11 bit
+  2, docs/ic705/SUBCPU.md). The ARM tells the DSP with our word
+  `66 00 00 0m`: bit 0 headphones in, bit 1 WFM in mono only. Without
+  headphones the left slot (the speaker's) is (L+R)/2, so the speaker does
+  not lose what is only on the right.
+- USB and the Bluetooth headset cannot be stereo [SM p81, p87]: IC301's
+  one USB_AF line feeds both inputs of the USB audio chip (IC1191,
+  PCM2901), and one BT_AF line goes to the Bluetooth module (IC1131),
+  whose right-channel pins are not connected.
 
 **The modulators** (tx.c), by the `22` word's mode:
 - FM: pre-emphasis, a clipper, a 3 kHz low-pass, 5 kHz deviation
