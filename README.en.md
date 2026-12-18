@@ -12,7 +12,7 @@ switch-on, the radio starts the stock firmware as usual.
 > Icom. Use it at your own risk.
 
 <p align="center">
-  <img src="docs/images/screen-wfm.png" width="400" alt="WFM stereo broadcast: RDS station name, the stereo icon, the whole FM band on the scope">
+  <img src="docs/images/screen-wfm-stereo.png" width="400" alt="WFM stereo broadcast: RDS station name, the stereo icon, the whole FM band on the scope">
   <img src="docs/images/screen-span.png" width="400" alt="A 0–32 MHz band scope: all of HF on one screen">
   <img src="docs/images/screen-filter.png" width="400" alt="The filter popup: width, twin PBT, shape and the real response">
   <img src="docs/images/screen-history.png" width="400" alt="RX history: DMR, D-STAR, NXDN, P25, YSF, M17">
