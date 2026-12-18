@@ -27,10 +27,12 @@
 #include "scope_rx.h"
 #include "sublink.h"
 #include "bt.h"
+#include "charger.h"
 #include "call_rx.h"
 
 static void cmd(uint32_t w);            /* below, with the status words */
 static void status_words(void);
+static int key_resend;                  /* below, with CW keying */
 static void scope_window(uint32_t hz);  /* below, with the scope */
 
 #define SCOPE_TOP_HZ 32256000u          /* what the ADC sees: 0 .. 64.512 MHz / 2 */
@@ -1048,7 +1050,9 @@ static void mode_words(int mode, int band)
     cmd(0x020001A0 | (uint32_t)group);
     if (modes[mode].dem)
         cmd(func_word(mode));
-    cmd(modes[mode].bfo);
+    /* CW: our DSP at CW PITCH (stock's 600 Hz in the table) */
+    cmd(mode == RADIO_CW && dsp_from_sd ? 0x11000000 | (uint32_t)radio_key.pitch : modes[mode].bfo);
+    key_resend = 1;                     /* the keyer's words again (radio_key_poll) */
     if (f.hz)
         filter_words(mode, &f);
     else
@@ -1341,6 +1345,8 @@ static void file_word(uint32_t w)
     radio_words[radio_words_n++ % RADIO_WORDS] = w;
     if (type == 1 && (w >> 26 & 3) == 1 && dsp_from_sd) {
         radio_tx.comp_db10 = (int)(w >> 16 & 0x3FF);  /* ours: COMP's meter (dsp/status.c) */
+    } else if (type == 1 && (w >> 26 & 3) == 2 && dsp_from_sd) {
+        radio_tx.key_hold = (int)(w >> 16 & 1);       /* ours: BK-IN, the keyer busy */
     } else if (type == 1 || type == 9) {
         radio.smeter = (int)(w >> 16 & 0x3FF);
         radio.ovf = type == 9;
@@ -1798,6 +1804,90 @@ static int comp_now(void)
     int level = radio_comp_level < 0 ? 0 : radio_comp_level > 10 ? 10 : radio_comp_level;
 
     return (radio_comp_on ? 0x100 : 0) | level;
+}
+
+/* ---------------------------------------------------------- CW keying */
+
+/* The KEY jack (service manual p18): tip = dot (and a straight key), ring
+ * = dash, sleeve = common. Each side is a resistor ladder into the ARM's
+ * ADC, shared with the external 4-key keypad: released 1023, the keypad's
+ * levels 412..880, the paddle closed about 110 [HW, 2026-12-17]. Under
+ * KEY_PRESSED is pressed.
+ *
+ * Our DSP times the elements (dsp/keyer.c): radio_key_poll() reads the
+ * jack every 2 ms (the radio task's loop, app/main.c) and sends the paddle
+ * when it changes (69 00 00 0p), and the settings when they change (68 0k
+ * vvvv, below). Only in CW and with our DSP: elsewhere the keyer is off
+ * (68 09 0000) and the jack is not looked at.
+ *
+ * BK-IN: the paddle pressed starts a transmission (tx_poll, as the PTT
+ * does); the DSP holds the first element until the transmitter is up, and
+ * says in its status words (subtype 2, radio_tx.key_hold) when it has
+ * been idle for the BK-IN delay: then the transmission ends. With BK-IN
+ * off the paddle only makes the side tone (practice; a test of the keyer
+ * with nothing on the air), and keys the carrier while the PTT holds the
+ * transmitter. */
+#define KEY_PRESSED 300
+#define KEY_WORDS 10
+
+struct radio_keyer radio_key = { 0, 0, 0, 30, 4, 50, 0, 75, 20, 600 };
+volatile int radio_key_paddle;
+static int key_sent[KEY_WORDS], key_resend = 1;
+static int paddle_sent = -1;
+static int key_tx_want;                 /* BK-IN: a transmission asked for (tx_poll) */
+static unsigned key_refusals;           /* refusals seen: none asked again till let go */
+
+static int is_cw(int mode)
+{
+    return mode == RADIO_CW || mode == RADIO_CWR;
+}
+
+/* The 68 words that changed (all after a mode change: key_resend). k:
+ * 0 KEY SPEED, 1 the key type, 2 Iambic B, 3 the dash ratio x 10, 4 the
+ * rise time ms, 5 the side tone %, 6 the pitch Hz, 7 BK-IN, 8 its delay
+ * x 10, 9 on (last, the others set first) */
+static void key_words(int on)
+{
+    const struct radio_keyer *k = &radio_key;
+    int v[KEY_WORDS] = { k->wpm, k->type, !k->iambic_a, k->ratio10, k->rise_ms, k->side, k->pitch,
+                         k->bkin, k->delay10, on };
+
+    for (int i = 0; i < KEY_WORDS; i++)
+        if (key_resend || v[i] != key_sent[i]) {
+            cmd(0x68000000 | (uint32_t)i << 16 | (uint32_t)(v[i] & 0xFFFF));
+            if (i == 6 && radio.mode == RADIO_CW && !key_resend)
+                cmd(0x11000000 | (uint32_t)(v[i] & 0xFFFF));      /* CW PITCH turned: the BFO too */
+            key_sent[i] = v[i];
+        }
+    key_resend = 0;
+}
+
+void radio_key_poll(void)
+{
+    int on = dsp_from_sd && radio.rx && is_cw(radio.mode) && !radio_hold, p = 0;
+
+    if (!dsp_from_sd || !radio.rx || radio_hold)
+        return;                         /* no DSP of ours to tell */
+    key_words(on);
+    if (on) {
+        int dot = adc_read(4) < KEY_PRESSED, dash = adc_read(5) < KEY_PRESSED;
+
+        if (radio_key.reverse && radio_key.type != 2) {
+            int t = dot;
+
+            dot = dash, dash = t;
+        }
+        p = dot | dash << 1;
+    }
+    if (p != paddle_sent) {
+        cmd(0x69000000 | (uint32_t)p);
+        paddle_sent = p;
+    }
+    radio_key_paddle = p;
+    if (!p)
+        key_refusals = radio_tx_refusals;
+    if (on && radio_key.bkin && p && !radio_tx.on && key_refusals == radio_tx_refusals)
+        key_tx_want = 1;
 }
 
 /* The 58 word: MIC GAIN in byte 0, 0..100 % as 0..255 (stock's rounding:
@@ -2316,9 +2406,24 @@ volatile int radio_tx_refused_band;     /* 1: refused for the frequency, radio_t
  * dB under 145.5 MHz's with a spur 540 kHz off only 6 dB under it, and the
  * PA drew 0.28 A against 0.86 A: no drive reaches it [HW, 2026-12-15].
  * Receiving there is fine. */
+#define TX_BATTERY_MIN_PCT 2            /* 3.4 V a cell: at it and under, no transmitting */
+
 static int tx_path_at(uint32_t hz)
 {
     return hz < 200000000u || hz >= 400000000u;
+}
+
+static int battery_empty(void)
+{
+    int pct = charger_percent();
+
+    return pct >= 0 && pct <= TX_BATTERY_MIN_PCT && charger_power() != CHARGER_ON_DC;
+}
+
+int radio_tx_possible(void)
+{
+    return radio.rx && tx_path_at(radio.hz) && !battery_empty() &&
+           !(radio_tx_check && radio_tx_check(radio.mode));
 }
 
 /* The PA's protection, ours (stock's ARM does its own; we found no
@@ -2418,7 +2523,7 @@ static int tx_poll(void)
     int want = radio_want_tx;
     uint32_t now = ticks();
     int ptt = ptt_poll(now), stop;
-    static int by_ptt;
+    static int by_ptt, by_key;
 
     if (ptt == 1 && want < 0 && !radio_tx.on) {
         want = PTT_MAX_S;
@@ -2426,6 +2531,10 @@ static int tx_poll(void)
         ptt_src = (PPR(5) & P5_MICPTT) ? 0 : 2; /* whose PTT: whose audio */
         bt_audio_words();
         LOGI("PTT pressed");
+    } else if (key_tx_want && want < 0 && !radio_tx.on && !by_ptt) {
+        want = PTT_MAX_S;               /* BK-IN: the paddle (radio_key_poll) */
+        by_key = 1;
+        key_tx_want = 0;
     } else if (ptt == 0 && by_ptt) {
         want = 0;
         by_ptt = 0;
@@ -2442,7 +2551,15 @@ static int tx_poll(void)
         radio_want_tx = -1;
         const char *missing = want > 0 && radio_tx_check ? radio_tx_check(radio.mode) : 0;
 
-        if (want > 0 && !radio_tx.on && !tx_path_at(radio.hz)) {
+        /* the battery nearly empty and no DC: the PA's supply is the
+         * battery (USB only charges it), and gives no power [HW,
+         * 2026-12-18: 6.4 V, 0.02 W out at 10 %] */
+        if (want > 0 && !radio_tx.on && battery_empty()) {
+            radio_tx_refused = "TX: BATTERY EMPTY";
+            radio_tx_refused_band = 1;
+            radio_tx_refusals++;
+            LOGW("TX refused: the battery at %d mV, no DC", charger.vbat_mv);
+        } else if (want > 0 && !radio_tx.on && !tx_path_at(radio.hz)) {
             radio_tx_refused = "200-400 MHz: receive only";
             radio_tx_refused_band = 1;
             radio_tx_refusals++;
@@ -2460,6 +2577,7 @@ static int tx_poll(void)
                 radio_tx.max[i] = 0;
             radio_tx.alcl_max = 0, radio_tx.alcl_min = 0x3FFF;
             radio_tx.comp_db10 = -1;
+            radio_tx.key_hold = -1;
             for (int i = 0; i < 3; i++)
                 radio_tx.idle[i] = (int)adc_read(i == 2 ? 1 : 2 + i);
             for (int i = 0; i < 8; i++)
@@ -2479,6 +2597,7 @@ static int tx_poll(void)
     if (!radio_tx.on) {
         static uint32_t vd_at;
 
+        by_key = 0;                     /* refused, or over */
         if (now - vd_at >= 1000u * TICKS_PER_MS) {
             vd_at = now;
             read_vd();
@@ -2497,6 +2616,11 @@ static int tx_poll(void)
         status_words();                 /* what the DSP says meanwhile (radio_words) */
     if (radio_tx_end && !radio_tx_hold)
         radio_tx.until = now;           /* the terminator sent */
+    /* BK-IN: off once the keyer has been idle for the delay; and if our
+     * DSP says nothing (BK-IN switched off meanwhile), after 2 s */
+    if (by_key && (radio_tx.key_hold == 0 || !is_cw(radio.mode) ||
+                   (radio_tx.key_hold < 0 && now - radio_tx.t0 > 2000u * TICKS_PER_MS)))
+        radio_tx.until = now;
     if ((int32_t)(now - radio_tx.until) < 0 && !stop)
         return 1;
     if (radio_tx_hold && !radio_tx_end && !stop) {       /* a digital mode: its terminator first */

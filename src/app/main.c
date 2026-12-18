@@ -355,6 +355,25 @@ static void dsp_task(void *arg)
         radio_mic_gain = s.multi_saved ? s.mic_gain : 50;
         radio_comp_level = s.multi_saved ? s.comp : 5;
         radio_comp_on = s.comp_on;
+        radio_key.wpm = s.multi_saved ? s.key_wpm : 20;
+        radio_key.pitch = s.multi_saved ? s.cw_pitch : 600;
+        /* each in its range, else radio_key's default: a file saved by an
+         * older program can hold keyer_saved (then its padding) and not
+         * the rest [HW: ratio, rise, side tone, delay all 0] */
+        if (s.keyer_saved) {
+            radio_key.type = s.key_type <= 2 ? s.key_type : 0;
+            radio_key.reverse = s.key_reverse & 1;
+            radio_key.iambic_a = s.key_iambic_a & 1;
+            if (s.key_ratio >= 28 && s.key_ratio <= 45)
+                radio_key.ratio10 = s.key_ratio;
+            if (s.key_rise >= 2 && s.key_rise <= 8)
+                radio_key.rise_ms = s.key_rise;
+            if (s.key_side <= 100 && (s.key_side || s.key_ratio))
+                radio_key.side = s.key_side;    /* 0 a choice only with the rest there */
+            radio_key.bkin = s.key_bkin & 1;
+            if (s.key_delay >= 20 && s.key_delay <= 130)
+                radio_key.delay10 = s.key_delay;
+        }
         radio_tx_power = s.multi_saved ? s.rf_power : 100;  /* RF POWER as the MULTI popup shows it */
         if (s.rx_saved) {
             radio.rf_gain = s.rf;       /* goes out with radio_set() */
@@ -373,7 +392,10 @@ static void dsp_task(void *arg)
         radio_scope_span(s.scope_khz ? s.scope_khz : 50);
         radio_scope_fix(s.scope_fix);
         for (;;) {
-            vTaskDelay(pdMS_TO_TICKS(10));
+            for (int k = 0; k < 5; k++) {      /* the paddle every 2 ms */
+                vTaskDelay(pdMS_TO_TICKS(2));
+                radio_key_poll();
+            }
             radio_poll();
             scope_poll();
             play_poll();                /* experiment: DCR_PLAY (play_tx.c) */

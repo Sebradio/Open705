@@ -1,10 +1,16 @@
 /* The status bar along the top of the main screen (status_bar.c), laid
  * out as the stock screen's:
  *
- *   TX 8.2V           gps wifi bt                     usb sd  12:34
+ *   TX [62] DC        gps wifi bt                     usb sd  12:34
  *
- * "TX", red in a red frame as stock's, while transmitting; its place
- * stays while receiving, so the supply does not move.
+ * "TX" always, in a frame: red receiving, white on red transmitting,
+ * grey where the radio may not transmit (tx_ok 0: the band, the
+ * battery, who we are not set). The battery: its
+ * charge in it, a percentage or four bars (SET > Battery), a bolt while
+ * it charges; green, amber at 15 % and under, red at 5 % and under
+ * (blinking: batt_dim every other half second); a red cross with no
+ * battery. After it in a place of its own, the source: "DC" or "USB",
+ * nothing on the battery alone.
  *
  * The icons are drawn shapes, coloured by state: grey off, amber on the
  * way, green working, red failed. The functions' tags (P.AMP1, NB...) and
@@ -19,7 +25,13 @@
 
 struct ui_status {
     bool tx;                            /* transmitting */
-    int volts_x10;                      /* supply; < 0 unknown */
+    bool tx_ok;                         /* a transmission would start here (radio_tx_possible) */
+    int batt_pct;                       /* the battery's charge, 0..100; < 0 unknown */
+    bool batt_none;                     /* no battery */
+    bool batt_charging;
+    bool batt_bars;                     /* bars, not the percentage */
+    bool batt_dim;                      /* blinking: drawn faint now */
+    enum { UI_PWR_BATTERY, UI_PWR_USB, UI_PWR_DC } power;
     int minutes;                        /* the clock: minutes of the day, local time; < 0 unknown */
     enum { UI_GPS_OFF, UI_GPS_NO_FIX, UI_GPS_FIX } gps;
     enum { UI_WIFI_OFF, UI_WIFI_JOINING, UI_WIFI_CONNECTED, UI_WIFI_FAILED } wifi;

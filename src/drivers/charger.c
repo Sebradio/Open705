@@ -125,8 +125,11 @@ void charger_poll(void)
     charger.status = st;
     charger.source = !!(st & ST_SOURCE);
     charger.type = 0;
-    if (charger.source && !charger_detector_reg(3, &code))
+    charger.usb_code = -1;
+    if (charger.source && !charger_detector_reg(3, &code)) {
         charger.type = DETECT[code & 15];
+        charger.usb_code = code;
+    }
     want = charger.source && charger.enabled;
 
     if (charger.source) {               /* the input's limit, charging or not */
@@ -161,4 +164,39 @@ void charger_poll(void)
     charger.charging = want && (st & ST_CHARGING);
     led(charger.charging);
     charger.polls++;
+}
+
+int charger_power(void)
+{
+    if (!charger.ok || !charger.source)
+        return CHARGER_ON_BATTERY;
+    return charger.vbus_mv > CHARGER_DC_MV ? CHARGER_ON_DC : CHARGER_ON_USB;
+}
+
+int charger_no_battery(void)
+{
+    return charger.ok && charger.source && charger.polls > 1 && charger.vbat_mv < 5500;
+}
+
+/* A Li-ion cell's resting voltage against its charge (a usual curve:
+ * 4.20 V full, 3.30 V empty). Under load it reads lower and while it
+ * charges higher: a guide, not a fuel gauge. */
+static const struct { uint16_t mv; uint8_t pct; } CELL[] = {
+    { 4200, 100 }, { 4100, 90 }, { 4000, 79 }, { 3900, 68 }, { 3800, 55 }, { 3750, 45 },
+    { 3700, 35 }, { 3650, 25 }, { 3600, 16 }, { 3550, 9 }, { 3450, 4 }, { 3300, 0 },
+};
+
+int charger_percent(void)
+{
+    int mv = charger.vbat_mv / 2, n = (int)(sizeof CELL / sizeof CELL[0]);
+
+    if (!charger.ok || charger.polls < 2 || charger_no_battery())
+        return -1;
+    if (mv >= CELL[0].mv)
+        return 100;
+    for (int i = 1; i < n; i++)
+        if (mv >= CELL[i].mv)
+            return CELL[i].pct + (CELL[i - 1].pct - CELL[i].pct) * (mv - CELL[i].mv) /
+                   (CELL[i - 1].mv - CELL[i].mv);
+    return 0;
 }

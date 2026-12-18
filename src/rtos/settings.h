@@ -66,6 +66,19 @@ struct settings {
     int16_t filter_pbt1[8], filter_pbt2[8];
     uint8_t filter_soft[8];
     uint8_t comp_on;                    /* COMP (FUNCTION): 1 on; files before it: 0, off */
+    /* the CW keyer (MENU > KEYER SET, FUNCTION BK-IN, MULTI BK-IN DELAY;
+     * drivers/radio.c radio_key): used once keyer_saved is 1, else the
+     * defaults (radio_key's) */
+    uint8_t keyer_saved;
+    uint8_t key_type;                   /* 0 ELEC-KEY, 1 BUG-KEY, 2 STRAIGHT */
+    uint8_t key_reverse;                /* 1: the paddle reversed */
+    uint8_t key_iambic_a;               /* 1: Iambic A, 0 B */
+    uint8_t key_ratio;                  /* the dash, dots x 10: 28..45 */
+    uint8_t key_rise;                   /* the rise time, ms: 2, 4, 6, 8 */
+    uint8_t key_side;                   /* the side tone's level, 0..100 % */
+    uint8_t key_bkin;                   /* 1: BK-IN (semi break-in) */
+    uint8_t key_delay;                  /* BK-IN's delay, dots x 10: 20..130 */
+    uint8_t batt_bars;                  /* the status bar's battery: 1 four bars, 0 the percentage */
 };
 
 /* the remote task, once the card is open: the newer good file, or the
