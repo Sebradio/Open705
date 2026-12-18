@@ -540,6 +540,18 @@ int cmd_tx(int argc, char **argv)
             return CMD_USAGE;
         radio_tx_power = v;
         radio_tx_drive = -1;            /* the drive from the power table */
+    } else if (argc == 2 && same_text(argv[0], "comp")) {
+        /* COMP by hand (not saved): off, or on at level 0..10 */
+        if (same_text(argv[1], "off")) {
+            radio_comp_on = 0;
+        } else {
+            int v = parse_number(argv[1], 10, &ok);
+
+            if (!ok || v < 0 || v > 10)
+                return CMD_USAGE;
+            radio_comp_level = v;
+            radio_comp_on = 1;
+        }
     } else if (argc == 2 && same_text(argv[0], "level")) {
         int v = parse_number(argv[1], 16, &ok);
 
@@ -614,6 +626,8 @@ int cmd_tx(int argc, char **argv)
     }
     say("ALCL (sub-CPU): last %d, %d..%d; ALC %d%% of the scale\n", radio_tx.alcl, radio_tx.alcl_min,
         radio_tx.alcl_max, radio_tx_alc_pct(radio.band, radio_tx.alcl));
+    say("COMP %s level %d; its meter %d.%d dB\n", radio_comp_on ? "on" : "off", radio_comp_level,
+        radio_tx.comp_db10 / 10, radio_tx.comp_db10 < 0 ? 0 : radio_tx.comp_db10 % 10);
     say("AN0..7 before:");
     for (int i = 0; i < 8; i++)
         say(" %d", radio_tx.an_rx[i]);

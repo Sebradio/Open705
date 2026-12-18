@@ -65,6 +65,7 @@ struct settings {
     uint16_t filter_hz[8];
     int16_t filter_pbt1[8], filter_pbt2[8];
     uint8_t filter_soft[8];
+    uint8_t comp_on;                    /* COMP (FUNCTION): 1 on; files before it: 0, off */
 };
 
 /* the remote task, once the card is open: the newer good file, or the

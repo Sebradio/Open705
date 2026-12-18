@@ -2,8 +2,11 @@
  *
  *   FUNCTION                               20M  14.100.000
  *   [ P.AMP  ][  NB    ][  NR    ][ NOTCH  ]
- *   [ P.AMP1 ][  ON    ][  OFF   ][ AUTO   ]   [return]
+ *   [ P.AMP1 ][  ON    ][  OFF   ][ AUTO   ]
+ *   [ COMP   ]
+ *   [ ON 5   ]                                 [return]
  *
+ * four tiles a row, the popup as tall as its rows (one or two)
  * at the bottom of the screen, over the scope, so the frequency stays in
  * sight.
  *
@@ -17,7 +20,7 @@
 #include <stdbool.h>
 #include "lvgl.h"
 
-#define UI_FUNC_MAX 4
+#define UI_FUNC_MAX 8                   /* two rows of four */
 
 struct ui_func_item {
     const char *name;                   /* "P.AMP" */
