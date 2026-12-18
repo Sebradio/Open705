@@ -44,8 +44,10 @@
      The average power rises, the peak stays the ALC's. The meter's
      reading is how far under its most the gain is (0..20 dB: louder
      speech, more compression), as stock's COMP meter.
-   - CW, CW-R, RTTY, RTTY-R: a carrier (key down for as long as the
-     transmit bit is on; RTTY's mark), level FM_LEVEL.
+   - CW, CW-R: a carrier at level FM_LEVEL keyed by the keyer's envelope
+     (keyer.c) while the ARM has it on (CW), else for as long as the
+     transmit bit is on.
+   - RTTY, RTTY-R: a carrier (RTTY's mark), level FM_LEVEL.
    - The digital voice modes: the ARM's frequency (armlink.c link_tx()),
      Hz, a sample; its phase at level FM_LEVEL.
    Every mode ramps on and off over RAMP_N samples (raised cosine), so no
@@ -68,6 +70,7 @@
 #include "filt.h"
 #include "fmath.h"
 #include "armlink.h"
+#include "keyer.h"
 
 #define PI 3.14159265f
 #define FM_LEVEL 0.25f
@@ -344,6 +347,8 @@ void tx_frame(int on, int mode, float mic, float *si, float *sq)
     break;
   case RX_CW:
   case RX_CWR:
+    zi = keyer_on() ? FM_LEVEL * keyer_env() : FM_LEVEL;
+    break;
   case RX_RTTY:
   case RX_RTTYR:
     zi = FM_LEVEL;

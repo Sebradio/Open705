@@ -161,6 +161,24 @@ extern int radio_tx_level;              /* byte 2 of the FM "58" word (stock 0x6
 extern volatile int radio_mic_gain;
 /* COMP, SSB's speech compressor (our DSP's): on, and its level 0..10 */
 extern volatile int radio_comp_on, radio_comp_level;
+/* The CW keyer (radio.c key words, our DSP's dsp/keyer.c): its settings,
+ * sent when they change; wpm KEY SPEED, pitch CW PITCH (also the
+ * receiver's BFO in CW) */
+struct radio_keyer {
+    int type;                           /* 0 ELEC-KEY, 1 BUG-KEY, 2 STRAIGHT */
+    int reverse;                        /* the paddle reversed */
+    int iambic_a;                       /* 1 Iambic A, 0 B */
+    int ratio10;                        /* the dash, dots x 10 (28..45) */
+    int rise_ms;                        /* 2..8 */
+    int side;                           /* the side tone's level, 0..100 % */
+    int bkin;                           /* BK-IN: the paddle starts the transmitter */
+    int delay10;                        /* BK-IN's delay, dots x 10 (20..130) */
+    int wpm, pitch;
+};
+extern struct radio_keyer radio_key;
+extern volatile int radio_key_paddle;   /* the paddle now: bit 0 dot, bit 1 dash */
+/* the radio task, every 2 ms: the KEY jack read, to the DSP; BK-IN */
+void radio_key_poll(void);
 /* the PA's bias, DAC 2 ch 0, 1: -1 the radio's calibration (radio.c),
  * 0..FF this instead */
 extern int radio_tx_fidv, radio_tx_didv;
@@ -188,6 +206,7 @@ struct radio_tx_state {
     volatile int now[3], max[3], idle[3];   /* FORL, REFL, IDL: now, highest, before */
     volatile int alcl, alcl_max, alcl_min;  /* the sub-CPU's ALC reading: last, highest, lowest */
     volatile int comp_db10;             /* COMP's meter from our DSP, dB x 10; -1 none */
+    volatile int key_hold;              /* BK-IN: 1 the keyer still sending, 0 done; -1 not heard */
     uint16_t an_rx[8], an_tx[8];        /* every ADC input before, during (last) */
     uint8_t sub_rx[24], sub_tx[24];     /* the sub-CPU's readings (its block from 0x20) before, at the end */
 };
@@ -220,6 +239,9 @@ extern const char *(*radio_tx_check)(int mode);
 extern volatile const char *radio_tx_refused;
 extern volatile int radio_tx_refused_band;  /* 1: radio_tx_refused is the whole reason */
 extern volatile unsigned radio_tx_refusals;
+/* 1 if a transmission asked for now would start: a transmit path at the
+ * frequency, the battery not empty (or DC), who we are set (radio_tx_check) */
+int radio_tx_possible(void);
 /* a transmission the PA's protection ended (too much current; a high SWR
  * only folds the power back): why ("PA 3.5 A"), and a count for the
  * screen's note (radio.c tx_protect) */

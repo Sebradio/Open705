@@ -21,6 +21,7 @@
 #include "call_rx.h"
 #include "ids.h"
 #include "board.h"
+#include "adc.h"
 #include "dials.h"
 #include "keys.h"
 #include "call_log.h"
@@ -312,6 +313,83 @@ static int cmd_refcal(int argc, char **argv)
 }
 
 /* "smeter": the S-meter now, the DSP's field and as the screen has it */
+/* key [S]: the KEY jack's two ladders for S seconds (default 10), printed when
+ * they change: AN4 = tip (dot, straight key), AN5 = ring (dash); the
+ * watchdog fed (this is the remote task) */
+static int cmd_key(int argc, char **argv)
+{
+    int ok = 1, s = argc ? (int)parse_number(argv[0], 10, &ok) : 10;
+    unsigned d0 = 9999, h0 = 9999;
+    TickType_t end;
+
+    if (argc > 1 || !ok || s < 1 || s > 120)
+        return CMD_USAGE;
+    end = xTaskGetTickCount() + pdMS_TO_TICKS(s * 1000);
+    while ((int)(end - xTaskGetTickCount()) > 0) {
+        unsigned d = adc_read(4), h = adc_read(5);
+
+        if (d + 8 < d0 || d > d0 + 8 || h + 8 < h0 || h > h0 + 8) {
+            say("dot %4u  dash %4u\n", d, h);
+            d0 = d;
+            h0 = h;
+        }
+        watchdog_feed();
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return CMD_OK;
+}
+
+/* "keyer": the CW keyer's settings (radio.c radio_key; not saved: the
+ * KEYER SET page saves them); "keyer NAME V" sets one */
+static int cmd_keyer(int argc, char **argv)
+{
+    static const char *const types[] = { "elec", "bug", "straight" };
+    struct radio_keyer *k = &radio_key;
+    int ok = 1, v = argc == 2 ? (int)parse_number(argv[1], 10, &ok) : 0;
+
+    if (argc == 2) {
+        if (same_text(argv[0], "type")) {
+            for (v = 0; v < 3 && !same_text(argv[1], types[v]); v++)
+                ;
+            if (v == 3)
+                return CMD_USAGE;
+            k->type = v;
+        } else if (same_text(argv[0], "mode") && (same_text(argv[1], "a") || same_text(argv[1], "b")))
+            k->iambic_a = same_text(argv[1], "a");
+        else if (same_text(argv[0], "rev") || same_text(argv[0], "bkin")) {
+            v = same_text(argv[1], "on");
+            if (!v && !same_text(argv[1], "off"))
+                return CMD_USAGE;
+            if (same_text(argv[0], "rev"))
+                k->reverse = v;
+            else
+                k->bkin = v;
+        } else if (!ok)
+            return CMD_USAGE;
+        else if (same_text(argv[0], "wpm") && v >= 6 && v <= 48)
+            k->wpm = v;
+        else if (same_text(argv[0], "pitch") && v >= 300 && v <= 900)
+            k->pitch = v;
+        else if (same_text(argv[0], "ratio") && v >= 28 && v <= 45)
+            k->ratio10 = v;
+        else if (same_text(argv[0], "rise") && v >= 2 && v <= 8)
+            k->rise_ms = v;
+        else if (same_text(argv[0], "side") && v >= 0 && v <= 100)
+            k->side = v;
+        else if (same_text(argv[0], "delay") && v >= 20 && v <= 130)
+            k->delay10 = v;
+        else
+            return CMD_USAGE;
+    } else if (argc) {
+        return CMD_USAGE;
+    }
+    say("%s, %s, iambic %c, %d WPM, %d Hz, dash 1:%d.%d, rise %d ms, side tone %d%%, BK-IN %s delay %d.%d; "
+        "paddle %d\n", types[k->type], k->reverse ? "reversed" : "normal", k->iambic_a ? 'A' : 'B', k->wpm,
+        k->pitch, k->ratio10 / 10, k->ratio10 % 10, k->rise_ms, k->side, k->bkin ? "on" : "off",
+        k->delay10 / 10, k->delay10 % 10, radio_key_paddle);
+    return CMD_OK;
+}
+
 static int cmd_smeter(int argc, char **argv)
 {
     int m = radio.smeter;
@@ -423,6 +501,8 @@ const struct remote_command ui_commands[] = {
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
     { "call", "[show OFF|LINE|CARD]", 0, "the digital voice call now, or the last (drivers/call_rx.c); how it shows", cmd_call },
     { "refcal", "[start|stop|meas]", 0, "the reference's calibration; meas: a carrier near here, measured (refcal.c)", cmd_refcal },
+    { "key", "[S]", 0, "the KEY jack's dot and dash ladders (AN4, AN5) for S seconds", cmd_key },
+    { "keyer", "[type elec|bug|straight|mode a|b|rev|bkin on|off|wpm|pitch|ratio|rise|side|delay N]", 0, "the CW keyer's settings, not saved (radio.c radio_key)", cmd_keyer },
     { "smeter", "", 0, "the S-meter: the DSP's field, stock's S value, dB over S9 (radio.c)", cmd_smeter },
     { "rds", "[clear]", 0, "WFM's RDS: the station's PI, PTY, PS name, radio text, time; the decoder's state (modes/rds.c)", cmd_rds },
     { "wifi", "[on|off|scan|join SSID [PW]|console on|off|pass [PW]|powersave on|off|tci on|off]", 0, "Wi-Fi: its state; on or off, a scan, a network to join; the command line on TCP port 7050, its password; 802.11 power save; receive-only TCI on port 40001 (wifi/wifi.c)", cmd_wifi },

@@ -6,16 +6,16 @@
 #include "status_bar.h"
 #include "theme.h"
 
-enum icon { I_GPS, I_WIFI, I_BT, I_USB, I_SD, I_COUNT };
+enum icon { I_GPS, I_WIFI, I_BT, I_USB, I_SD, I_BATT, I_POWER, I_COUNT };
 
 /* each icon's box: x on the bar, width (all 18 high, from y 2) */
 static const struct { int x, w; } boxes[I_COUNT] = {
     [I_GPS] = { 202, 16 }, [I_WIFI] = { 222, 18 }, [I_BT] = { 244, 10 },
-    [I_USB] = { 380, 12 }, [I_SD] = { 396, 12 },
+    [I_USB] = { 380, 12 }, [I_SD] = { 396, 12 }, [I_BATT] = { 40, 52 }, [I_POWER] = { 94, 30 },
 };
 
 struct bar {
-    lv_obj_t *icon[I_COUNT], *volts, *clock, *tx;
+    lv_obj_t *icon[I_COUNT], *clock, *tx, *tx_text;
     struct ui_status shown;             /* what the icons draw from */
     bool first;
 };
@@ -83,6 +83,74 @@ static void triangle(int x0, int y0, int x1, int y1, int x2, int y2)
     lv_draw_triangle(ilayer, &d);
 }
 
+/* a rounded frame, 2 wide (@fill: filled) */
+static void frame(int x, int y, int w, int h, int r, int fill)
+{
+    lv_draw_rect_dsc_t d;
+    lv_area_t a = { ix + x, iy + y, ix + x + w - 1, iy + y + h - 1 };
+
+    lv_draw_rect_dsc_init(&d);
+    d.radius = r;
+    d.bg_opa = fill ? LV_OPA_COVER : LV_OPA_TRANSP;
+    d.bg_color = icol;
+    d.border_width = fill ? 0 : 2;
+    d.border_color = icol;
+    d.border_opa = LV_OPA_COVER;
+    lv_draw_rect(ilayer, &d, &a);
+}
+
+/* @t centred in the box at x, w wide, its top at y */
+static void text(int x, int y, int w, const lv_font_t *font, const char *t)
+{
+    lv_draw_label_dsc_t d;
+    lv_area_t a = { ix + x, iy + y, ix + x + w - 1, iy + 17 };
+
+    lv_draw_label_dsc_init(&d);
+    d.color = icol;
+    d.font = font;
+    d.text = t;
+    d.align = LV_TEXT_ALIGN_CENTER;
+    lv_draw_label(ilayer, &d, &a);
+}
+
+/* the battery (struct ui_status) */
+static void battery(const struct ui_status *s)
+{
+    char t[8];
+    int p = s->batt_pct;
+
+    icol = ui_c(s->batt_none || p < 0 ? UI_DIM : s->batt_dim ? UI_FAINT
+                : p <= 5 ? UI_RED : p <= 15 ? UI_AMBER : UI_GREEN);
+    frame(0, 0, 36, 18, 3, 0);          /* the body, as tall as TX's frame; its terminal */
+    dot(36, 6, 3, 6);
+    if (s->batt_none) {
+        icol = ui_c(UI_RED);
+        ln(13, 5, 23, 13, 2, 1);
+        ln(23, 5, 13, 13, 2, 1);
+        return;
+    }
+    if (p < 0) {
+        text(1, -1, 36, &ui_font_semi_14, "--");
+        return;
+    }
+    if (s->batt_bars) {                 /* four, a quarter each */
+        int n = p < 5 ? 0 : (p + 12) / 25 > 4 ? 4 : (p + 12) / 25;
+
+        for (int i = 0; i < n; i++)
+            dot(4 + i * 7, 4, 5, 10);
+    } else {
+        lv_snprintf(t, sizeof t, "%d", p);
+        text(1, -1, 36, &ui_font_semi_14, t);   /* in the middle [measured on the screen] */
+    }
+    if (s->batt_charging) {             /* a bolt, white, after the terminal */
+        int bx = 42;
+
+        icol = ui_c(UI_FG);
+        triangle(bx + 8, 1, bx, 10, bx + 5, 10);
+        triangle(bx + 3, 8, bx + 8, 8, bx + 1, 17);
+    }
+}
+
 static void draw(enum icon which, const struct ui_status *s)
 {
     static const uint32_t gps_c[] = { UI_FAINT, UI_AMBER, UI_GREEN };
@@ -129,6 +197,16 @@ static void draw(enum icon which, const struct ui_status *s)
         ln(6, 11, 10, 8, 2, 1);
         dot(9, 6, 3, 3);
         break;
+    case I_BATT:
+        battery(s);
+        break;
+    case I_POWER:                       /* "DC", "USB" in a frame; nothing on the battery */
+        if (s->power == UI_PWR_BATTERY)
+            break;
+        icol = ui_c(UI_CYAN);
+        frame(0, 0, 30, 18, 3, 0);
+        text(0, 1, 30, &ui_font_semi_12, s->power == UI_PWR_DC ? "DC" : "USB");
+        break;
     case I_SD:                          /* a card with a clipped corner and contacts */
         icol = ui_c(sd_c[s->sd]);
         ln(1, 16, 11, 16, 2, 1);
@@ -171,14 +249,13 @@ lv_obj_t *ui_status_bar_create(lv_obj_t *parent)
 
     lv_obj_set_user_data(o, b);
     lv_obj_add_event_cb(o, on_delete, LV_EVENT_DELETE, b);
-    b->tx = ui_box(o, 4, 2, 30, 18);    /* "TX": a red frame, red letters */
-    lv_obj_set_style_radius(b->tx, 2, 0);
+    b->tx = ui_box(o, 4, 2, 30, 18);    /* "TX" in a frame (ui_status_bar_set) */
+    lv_obj_set_style_radius(b->tx, 3, 0);
     lv_obj_set_style_border_width(b->tx, 2, 0);
-    lv_obj_set_style_border_color(b->tx, ui_c(UI_RED), 0);
-    lv_obj_center(ui_text(b->tx, &ui_font_bold_16, UI_RED, "TX"));
-    lv_obj_add_flag(b->tx, LV_OBJ_FLAG_HIDDEN);
-    b->volts = ui_text(o, &ui_font_semi_14, UI_GREEN, "--.-V");
-    lv_obj_set_pos(b->volts, 40, 2);
+    lv_obj_set_style_bg_color(b->tx, ui_c(UI_RED), 0);
+    lv_obj_set_style_bg_opa(b->tx, LV_OPA_TRANSP, 0);
+    b->tx_text = ui_text(b->tx, &ui_font_bold_16, UI_RED, "TX");
+    lv_obj_center(b->tx_text);
     b->clock = ui_text(o, &ui_font_bold_16, UI_FG, "--:--");
     lv_obj_align(b->clock, LV_ALIGN_TOP_RIGHT, -6, 1);
     for (int i = 0; i < I_COUNT; i++) {
@@ -194,18 +271,18 @@ void ui_status_bar_set(lv_obj_t *o, const struct ui_status *s)
     struct bar *b = lv_obj_get_user_data(o);
     struct ui_status *was = &b->shown;
 
-    if (b->first || s->tx != was->tx) {
-        if (s->tx)
-            lv_obj_remove_flag(b->tx, LV_OBJ_FLAG_HIDDEN);
-        else
-            lv_obj_add_flag(b->tx, LV_OBJ_FLAG_HIDDEN);
+    if (b->first || s->tx != was->tx || s->tx_ok != was->tx_ok) {
+        uint32_t c = s->tx || s->tx_ok ? UI_RED : UI_FAINT;
+
+        lv_obj_set_style_bg_opa(b->tx, s->tx ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_color(b->tx, ui_c(c), 0);
+        lv_obj_set_style_text_color(b->tx_text, ui_c(s->tx ? UI_FG : c), 0);
     }
-    if (b->first || s->volts_x10 != was->volts_x10) {
-        if (s->volts_x10 < 0)
-            lv_label_set_text(b->volts, "--.-V");
-        else
-            lv_label_set_text_fmt(b->volts, "%d.%dV", s->volts_x10 / 10, s->volts_x10 % 10);
-    }
+    if (b->first || s->batt_pct != was->batt_pct || s->batt_none != was->batt_none ||
+        s->batt_charging != was->batt_charging || s->batt_bars != was->batt_bars || s->batt_dim != was->batt_dim)
+        lv_obj_invalidate(b->icon[I_BATT]);
+    if (b->first || s->power != was->power)
+        lv_obj_invalidate(b->icon[I_POWER]);
     if (b->first || s->minutes != was->minutes) {
         if (s->minutes < 0)
             lv_label_set_text(b->clock, "--:--");

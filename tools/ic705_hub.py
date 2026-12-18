@@ -117,6 +117,13 @@ class Hub:
         self.password = password
         self.ser = None
         self.paused = False
+        # Only the reader thread closes or opens the port: on Windows,
+        # pyserial closing a handle another thread is reading from frees
+        # what that read still uses, and Python crashed (exit 139) when a
+        # command's thread closed it so. The others ask (drop) and wait
+        # for the next opening (opened counts them).
+        self.drop = False
+        self.opened = 0
         self.status = "starting"
         self.events = []                # (seq, kind, text)
         self.seq = 0
@@ -171,6 +178,10 @@ class Hub:
         import serial
         name, looked = None, 0.0
         while True:
+            if self.drop or self.paused:
+                self.drop = False
+                if self.ser:
+                    self.close()
             if self.paused:
                 self.set_status("port lent to ic705_update")
                 time.sleep(0.2)
@@ -191,6 +202,7 @@ class Hub:
                     if name.startswith("socket://") and self.password is not None:
                         s.write(self.password.encode() + b"\r")    # asked first
                     self.ser = s
+                    self.opened += 1
                     self.set_status(f"open {name}")
                 except Exception as e:
                     self.set_status(f"cannot open {name}: {e}")
@@ -213,12 +225,23 @@ class Hub:
                 self.push("rx", data.decode("utf-8", errors="replace").replace("\r", ""))
 
     def close(self):
+        """The reader thread's alone (above); the others: reopen()."""
         try:
             if self.ser:
                 self.ser.close()
         except Exception:
             pass
         self.ser = None
+
+    def reopen(self, seconds):
+        """The port closed and opened again by the reader, at most
+        @seconds; True if it was."""
+        n = self.opened
+        self.drop = True
+        end = time.time() + seconds
+        while self.opened == n and not self.paused and time.time() < end:
+            time.sleep(0.1)
+        return self.opened != n
 
     def wait_open(self, seconds):
         """The port open again (after a restart of the radio), at most
@@ -238,14 +261,16 @@ class Hub:
             try:
                 ser.write(text.encode())
             except Exception as e:
-                self.close()            # dead: the reader opens it again
+                self.drop = True        # dead: the reader opens it again
                 self.set_status("write failed (%s): opening the port again" % e)
                 raise RuntimeError(self.status)
 
     def release(self, on):
         self.paused = on
-        if on:
-            self.close()
+        if on:                          # the reader lets it go: wait for that
+            end = time.time() + 2
+            while self.ser is not None and time.time() < end:
+                time.sleep(0.05)
 
     def cmd(self, line, src, wait):
         for attempt in (1, 2):
@@ -266,15 +291,16 @@ class Hub:
                         ans = out[i + len(PROMPT):] if i or not out.startswith(line) else out
                         if ans.rstrip(" ").endswith(PROMPT.rstrip()) and "\n" in ans:
                             return ans, True
-                    if n == 0 and attempt == 1 and time.time() - sent > NO_ANSWER:
+                    # (not with a long wait: the radio sends a command's
+                    # echo with its output, when it ends; "key 40")
+                    if n == 0 and attempt == 1 and wait <= 10 and time.time() - sent > NO_ANSWER:
                         break           # not even the echo: a dead handle
                     left = end - time.time()
                     if left <= 0:
                         return out, False
                     self.cond.wait(min(left, 0.2))
-            self.close()
             self.set_status("no answer: opening the port again")
-            if not self.wait_open(5):
+            if not self.reopen(5):
                 raise RuntimeError(self.status)
         return "", False
 
