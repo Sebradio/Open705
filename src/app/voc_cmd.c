@@ -70,6 +70,7 @@
 #include "ysf.h"
 #include "nxdn.h"
 #include "dstar.h"
+#include "tetra.h"
 
 #define VOC_STACK   8192                /* words: 32 KB */
 #define BENCH_MAX   3000                /* frames: 60 s of voice */
@@ -79,7 +80,8 @@
 enum { JOB_FRAME, JOB_BENCH, JOB_CLEAR, JOB_TEST };
 
 #define FRAME_MAX   18                  /* bytes: IMBE's */
-#define PCM_N       160                 /* samples a frame, every codec's */
+#define PCM_N       160                 /* samples a frame, AMBE/IMBE/Codec2 */
+#define DV_PCM_MAX  240                 /* largest direct PCM frame (TETRA ACELP: 30 ms @ 8 kHz) */
 
 struct job {
     uint8_t what, codec, n;
@@ -164,6 +166,7 @@ static const struct dv_mode *mode_of(int m)
     case RADIO_NXDN48: return &dv_nxdn48;
     case RADIO_NXDN96: return &dv_nxdn96;
     case RADIO_DV: return &dv_dstar;
+    case RADIO_TETRA: return &dv_tetra;
     default: return 0;
     }
 }
@@ -403,6 +406,23 @@ static void voice_in(int codec, const uint8_t *b, int n)
     rx_frame(&j);
 }
 
+/* direct 8 kHz signed 16-bit PCM frame (modes.h dv_pcm): upsample and play */
+static void pcm_in(const int16_t *pcm, int n)
+{
+    if (!play || !pcm || n <= 0)
+        return;
+    if (n > DV_PCM_MAX)
+        n = DV_PCM_MAX;
+    static int16_t scaled[DV_PCM_MAX];
+    static int16_t s48[DV_PCM_MAX * UP6];
+
+    for (int i = 0; i < n; i++)
+        scaled[i] = (int16_t)(pcm[i] * PLAY_GAIN >> 8);
+    play_audio_start();
+    voc_up6(&up, scaled, n, s48);
+    play_audio_put(s48, n * UP6);
+}
+
 /* call_rx.c's hook (the dsp task): a frame from the DSP */
 static void frame_in(int codec, const uint8_t *b, int n)
 {
@@ -422,6 +442,7 @@ void voc_start(void)
     xTaskCreate(voc_task, "voc", VOC_STACK, 0, 1, &voc_handle);
     call_rx_frame = frame_in;
     dv_voice = voice_in;
+    dv_pcm = pcm_in;
     scope_rx_sample = link_sample;
 }
 
@@ -605,6 +626,56 @@ static int cmd_test(void)
     return CMD_OK;
 }
 
+static int cmd_tetra(int argc, char **argv)
+{
+    struct tetra_status st;
+
+    if (argc >= 2 && same_text(argv[1], "follow")) {
+        if (argc >= 3 && (same_text(argv[2], "on") || same_text(argv[2], "off")))
+            tetra_mode_set_follow(same_text(argv[2], "on"));
+    } else if (argc >= 2 && same_text(argv[1], "dmo")) {
+        if (argc >= 3 && (same_text(argv[2], "on") || same_text(argv[2], "off")))
+            tetra_mode_set_dmo_only(same_text(argv[2], "on"));
+    } else if (argc >= 2 && same_text(argv[1], "reset")) {
+        tetra_mode_reset();
+    }
+    tetra_mode_get_status(&st);
+    say("tetra: %s sync %d fol %d/%d dmo_only %d err %u%% off %d Hz clk %d ppm\n",
+        st.dmo ? "DMO" : "TMO", st.sync, st.following, st.follow_en, st.dmo_only,
+        st.phase_err, st.carrier_hz, st.clock_ppm);
+    if (st.have_cell) {
+        const char *cc = tetra_mcc_country(st.mcc);
+        say("  cell: %s%s%u-%u CC%u LA%u car %u dl %lu.%06lu ul %lu.%06lu aie %d load %u nb %u\n",
+            cc, cc[0] ? " " : "", (unsigned)st.mcc, (unsigned)st.mnc,
+            (unsigned)st.colour_code, (unsigned)st.la, (unsigned)st.main_carrier,
+            (unsigned long)(st.dl_freq_hz / 1000000u), (unsigned long)(st.dl_freq_hz % 1000000u),
+            (unsigned long)(st.ul_freq_hz / 1000000u), (unsigned long)(st.ul_freq_hz % 1000000u),
+            st.air_encryption, (unsigned)st.load, (unsigned)st.n_neighbours);
+    }
+    if (st.n_neighbours) {
+        say("  nb:");
+        for (uint8_t i = 0; i < st.n_neighbours; i++)
+            say(" %lu.%03luM(LA%u)",
+                (unsigned long)(st.neighbour[i].freq_hz / 1000000u),
+                (unsigned long)((st.neighbour[i].freq_hz % 1000000u) / 1000u),
+                (unsigned)st.neighbour[i].la);
+        say("\n");
+    }
+    say("  call %d voice %d id %u %s %lu src %lu ts %u enc %d crc %lu dmo_crc %lu bursts %lu\n",
+        st.in_call, st.voice, (unsigned)st.call_id, st.call_group ? "TG" : "SSI",
+        (unsigned long)st.call_dst, (unsigned long)st.call_talker, (unsigned)st.call_ts,
+        st.call_encrypted, (unsigned long)st.crc_ok, (unsigned long)st.dmo_crc_ok,
+        (unsigned long)st.dmo_bursts);
+    say("  speech ok %lu bad %lu reacq %lu realign %lu retunes %lu smp %lu\n",
+        (unsigned long)st.speech_ok, (unsigned long)st.speech_bad,
+        (unsigned long)st.reacquired, (unsigned long)st.realigned,
+        (unsigned long)st.retunes, (unsigned long)st.samples);
+    if (st.sds_count)
+        say("  sds #%lu src %lu dst %lu: '%s'\n", (unsigned long)st.sds_count,
+            (unsigned long)st.sds_src, (unsigned long)st.sds_dst, st.sds_text);
+    return CMD_OK;
+}
+
 int cmd_voc(int argc, char **argv)
 {
     if (!voc_handle) {
@@ -623,5 +694,7 @@ int cmd_voc(int argc, char **argv)
         return cmd_test();
     if (same_text(argv[0], "link"))
         return cmd_link(argc, argv);
+    if (same_text(argv[0], "tetra"))
+        return cmd_tetra(argc, argv);
     return CMD_USAGE;
 }

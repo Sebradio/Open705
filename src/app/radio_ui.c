@@ -137,7 +137,7 @@ static const struct band_key {
 
 static const char *const mode_names[RADIO_MODES] = {
     "LSB", "USB", "CW", "CW-R", "RTTY", "AM", "FM", "WFM",
-    "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN",
+    "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "TETRA",
 };
 
 int radio_ui_band_key(uint32_t hz)
@@ -224,6 +224,7 @@ static const struct { const char *name; uint32_t num, den; } ts_steps[] = {
 };
 #define N_TS ((int)(sizeof ts_steps / sizeof ts_steps[0]))
 #define TS_1K   2
+#define TS_5K   3
 #define TS_12K5 8
 #define TS_20K  9
 #define TS_100K 12
@@ -492,8 +493,9 @@ static const uint8_t multi_places[RADIO_MODES][UI_MULTI_PLACES] = {
     [RADIO_YSF]    = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
     [RADIO_P25]    = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
     [RADIO_M17]    = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
-    [RADIO_NXDN48] = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
-    [RADIO_NXDN96] = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
+    [RADIO_NXDN48]   = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
+    [RADIO_NXDN96]   = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
+    [RADIO_TETRA] = { M_NONE, M_NONE, M_NONE, M_MONITOR },
 };
 
 static struct ui_multi_item multi[UI_MULTI_PLACES];
@@ -645,7 +647,7 @@ static struct ui_mode_item modes[RADIO_MODES] = {
     { "RTTY", "FSK", false }, { "AM", 0, false }, { "FM", 0, false }, { "WFM", "BC", false },
     /* page 2: the digital voice modes (our DSP program's) */
     { "DV", "D-STAR", false }, { "DMR", 0, false }, { "YSF", "C4FM", false }, { "P25", 0, false },
-    { "M17", 0, false }, { "NXDN-N", "4800", false }, { "NXDN", "9600", false },
+    { "M17", 0, false }, { "NXDN-N", "4800", false }, { "NXDN", "9600", false }, { "TETRA", "TMO/DMO", false },
 };
 /* "2.4k", "2.65k", "500": a filter's width */
 static const char *bw_text(int hz)

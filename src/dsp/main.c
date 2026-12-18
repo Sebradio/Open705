@@ -221,7 +221,7 @@ static void pick_machine(void)
     rx = &rx_nfm;
     break;
   case RX_DSTAR: case RX_DMR: case RX_YSF: case RX_P25: case RX_M17:
-  case RX_NXDN48: case RX_NXDN96:
+  case RX_NXDN48: case RX_NXDN96: case RX_TETRA:
     rx = &rx_link;
     break;
   default:

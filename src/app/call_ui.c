@@ -50,9 +50,10 @@ static const char *mode_name(int mode)
     case CALL_YSF:    return "YSF";
     case CALL_P25:    return "P25";
     case CALL_M17:    return "M17";
-    case CALL_NXDN48: return "NXDN-N";
-    case CALL_NXDN96: return "NXDN";
-    default:          return "?";
+    case CALL_NXDN48:   return "NXDN-N";
+    case CALL_NXDN96:   return "NXDN";
+    case CALL_TETRA:    return "TETRA";
+    default:            return "?";
     }
 }
 
@@ -131,6 +132,42 @@ static void describe(const struct call_entry *e, struct desc *d)
             d->place_msg = 1;
         }
         break;
+    case CALL_TETRA: {
+        struct ids_info in;
+        int is_dmo = e->have_ids && (e->x1 & 0x80) != 0;
+        int cc = e->x1 & 0x3F;
+        int ts = e->x2;
+
+        if (e->have_ids && e->src && lookup(e->src, &in)) {
+            lv_snprintf(d->caller, sizeof d->caller, "%s", in.callsign);
+            if (t[CALL_T_RPT1][0])
+                lv_snprintf(d->sub, sizeof d->sub, "SSI %lu  %s", (unsigned long)e->src, t[CALL_T_RPT1]);
+            else
+                lv_snprintf(d->sub, sizeof d->sub, "SSI %lu", (unsigned long)e->src);
+        } else {
+            lv_snprintf(d->caller, sizeof d->caller, "%s", t[CALL_T_SRC][0] ? t[CALL_T_SRC] : "TETRA");
+            if (t[CALL_T_RPT1][0])
+                lv_snprintf(d->sub, sizeof d->sub, "%s", t[CALL_T_RPT1]);
+        }
+        if (t[CALL_T_ALIAS][0])
+            lv_snprintf(d->name, sizeof d->name, "%s", t[CALL_T_ALIAS]);
+        if (e->have_ids && e->dst)
+            lv_snprintf(d->dst, sizeof d->dst, e->flags & CALL_GROUP ? "TG %lu" : ARROW " %lu",
+                        (unsigned long)e->dst);
+        if (e->have_ids) {
+            if (is_dmo)
+                lv_snprintf(d->extra, sizeof d->extra, "DMO");
+            else if (ts >= 1 && ts <= 4)
+                lv_snprintf(d->extra, sizeof d->extra, "TS%d " DOT " CC%d", ts, cc);
+            else
+                lv_snprintf(d->extra, sizeof d->extra, "TMO " DOT " CC%d", cc);
+        }
+        if (t[CALL_T_MSG][0]) {
+            lv_snprintf(d->place, sizeof d->place, "%s", t[CALL_T_MSG]);
+            d->place_msg = (t[CALL_T_SFX][0] == '1');
+        }
+        break;
+    }
     default: {                          /* YSF, M17: the callsigns */
         const char *s = t[CALL_T_DST];
 

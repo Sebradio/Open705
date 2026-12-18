@@ -712,8 +712,9 @@ static const struct {
     [RADIO_YSF]    = DV_MODE(0x22),
     [RADIO_P25]    = DV_MODE(0x23),
     [RADIO_M17]    = DV_MODE(0x24),
-    [RADIO_NXDN48] = DV_MODE(0x25),
-    [RADIO_NXDN96] = DV_MODE(0x26),
+    [RADIO_NXDN48]   = DV_MODE(0x25),
+    [RADIO_NXDN96]   = DV_MODE(0x26),
+    [RADIO_TETRA]    = DV_MODE(0x27),
 #undef DV_MODE
 };
 
@@ -784,6 +785,7 @@ static const struct filter_range ranges[RADIO_MODES] = {
 #define DV_RANGE { 0, 0, 0, 0, 0, 0, 0, 0, { 15000 } }
     [RADIO_DV] = DV_RANGE, [RADIO_DMR] = DV_RANGE, [RADIO_YSF] = DV_RANGE, [RADIO_P25] = DV_RANGE,
     [RADIO_M17] = DV_RANGE, [RADIO_NXDN48] = DV_RANGE, [RADIO_NXDN96] = DV_RANGE,
+    [RADIO_TETRA] = { 0, 0, 0, 0, 0, 0, 0, 0, { 25000 } },
 #undef DV_RANGE
 };
 
@@ -1060,7 +1062,7 @@ static void mode_words(int mode, int band)
     if (modes[mode].w42)
         cmd(modes[mode].w42);
     if (RADIO_MODE_DV(mode))
-        cmd(0x73020602);                /* the rates of the modes on the ARM (src/modes/modes.h LINK_WORD) */
+        cmd(mode == RADIO_TETRA ? 0x73010000u : 0x73020602u); /* 48 kHz RX for TETRA, 24 kHz for others */
 }
 
 static volatile uint32_t sub_hz, sub_sent = 0xFFFFFFFF;
@@ -2598,6 +2600,11 @@ static int tx_poll(void)
             radio_tx_refused_band = 1;
             radio_tx_refusals++;
             LOGW("TX refused: the battery at %d mV, no DC", charger.vbat_mv);
+        } else if (want > 0 && !radio_tx.on && radio.mode == RADIO_TETRA) {
+            radio_tx_refused = "TETRA: receive only";
+            radio_tx_refused_band = 1;
+            radio_tx_refusals++;
+            LOGW("TX refused: TETRA is receive only");
         } else if (want > 0 && !radio_tx.on && !tx_path_at(radio.hz)) {
             radio_tx_refused = "200-400 MHz: receive only";
             radio_tx_refused_band = 1;

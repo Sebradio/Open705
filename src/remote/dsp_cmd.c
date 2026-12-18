@@ -650,7 +650,7 @@ int cmd_tx(int argc, char **argv)
 
 static const char *const mode_names[RADIO_MODES] = {
     "lsb", "usb", "cw", "cw-r", "rtty", "am", "fm", "wfm",
-    "dv", "dmr", "ysf", "p25", "m17", "nxdn48", "nxdn96",
+    "dv", "dmr", "ysf", "p25", "m17", "nxdn48", "nxdn96", "tetra",
 };
 
 /* "fm [MHZ] [VOL|MODE]": what to receive, as a request; the task that owns

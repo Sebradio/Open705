@@ -11,8 +11,9 @@
 #define DV_MODE_YSF    0x22
 #define DV_MODE_P25    0x23
 #define DV_MODE_M17    0x24
-#define DV_MODE_NXDN48 0x25
-#define DV_MODE_NXDN96 0x26
+#define DV_MODE_NXDN48   0x25
+#define DV_MODE_NXDN96   0x26
+#define DV_MODE_TETRA    0x27
 
 /* CI_IDS's flags, CI_TEXT's fields (callinfo.h) */
 #define DV_F_GROUP 1

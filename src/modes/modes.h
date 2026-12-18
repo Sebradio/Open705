@@ -42,6 +42,7 @@ struct dv_mode {
  * CI_FRAME: 1 AMBE+2, 2 D-STAR's AMBE, 3 IMBE, 4 Codec 2: 8 bytes, then
  * 1 to play it, 0 silence) */
 extern void (*dv_voice)(int codec, const uint8_t *b, int n);
+extern void (*dv_pcm)(const int16_t *pcm, int n);
 
 extern const struct dv_mode dv_m17;     /* m17.c */
 extern const struct dv_mode dv_dmr;     /* dmr.c */
@@ -50,5 +51,6 @@ extern const struct dv_mode dv_ysf;     /* ysf.c */
 extern const struct dv_mode dv_nxdn48;  /* nxdn.c */
 extern const struct dv_mode dv_nxdn96;
 extern const struct dv_mode dv_dstar;   /* dstar.c */
+extern const struct dv_mode dv_tetra;    /* tetra.c */
 
 #endif

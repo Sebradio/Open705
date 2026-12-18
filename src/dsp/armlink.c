@@ -4,8 +4,10 @@
 #include "filt.h"
 
 #define PI 3.14159265f
-/* radians a sample to OpenDMR's units, 5 a Hz (dvfront.c's) */
-#define K_DISC (48000.0f / (2.0f * PI) * 5.0f)
+/* radians a sample to OpenDMR's units, 5 a Hz (dvfront.c's); TETRA uses
+   2 a Hz (+-16.38 kHz full scale so 18 ksym/s pi/4-DQPSK never clips) */
+#define K_DISC       (48000.0f / (2.0f * PI) * 5.0f)
+#define K_DISC_TETRA (48000.0f / (2.0f * PI) * 2.0f)
 
 /* The filters: windowed sincs (linear phase: an IIR's group delay would
    smear the 4FSK symbols, dvfront.c), cut at 0.45 of the low rate.
@@ -39,6 +41,7 @@ static float y_tx;              /* this frame's frequency, the sample's units */
 
 static struct lp lp_i, lp_q;    /* the receiver's channel */
 static float pa, pb, pwr;
+static float k_disc = K_DISC;
 
 static void zero(float *x, int n)
 {
@@ -190,11 +193,14 @@ static void rates(void)
   }
 }
 
-/* the receive machine (rx.h): the channel 12.5 kHz wide, NXDN48's 6.25 */
+/* the receive machine (rx.h): 12.5 kHz wide, NXDN48's 6.25, TETRA's 25 */
 static void link_rx_reset(const struct rx_setup *s)
 {
-  float channel_hz = s->mode == RX_NXDN48 ? 6250.0f : 12500.0f;
+  float channel_hz = s->mode == RX_NXDN48 ? 6250.0f
+                   : s->mode == RX_TETRA  ? 25000.0f
+                   : 12500.0f;
 
+  k_disc = s->mode == RX_TETRA ? K_DISC_TETRA : K_DISC;
   rates();
   if (d_rx.n != D_TAPS * k_rx)
     dec_set(&d_rx, k_rx);       /* the first time */
@@ -213,7 +219,7 @@ static float link_rx(const struct rx_frame *f)
   b = lp_run(&lp_q, y);
   pwr = a * a + b * b;
   /* the frequency: the angle of (a + jb)(pa - j pb) */
-  v = atan2_(b * pa - a * pb, a * pa + b * pb) * K_DISC;
+  v = atan2_(b * pa - a * pb, a * pa + b * pb) * k_disc;
   pa = a;
   pb = b;
   if (dec_put(&d_rx, v, &v))

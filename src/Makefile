@@ -88,7 +88,19 @@ MODES      := modes/m17.c modes/m17_core.c modes/m17_demod.c modes/fsk4.c modes/
               modes/c2enc.c modes/dsp_math.c modes/dv_call.c modes/dmr.c modes/dmr_demod.c modes/dmr_l2.c \
               modes/p25.c modes/p25_demod.c modes/p25_frame.c modes/p25_fec.c modes/p25_tsbk.c \
               modes/ysf.c modes/ysf_core.c modes/nxdn.c modes/nxdn_core.c \
-              modes/dstar.c modes/dstar_core.c modes/dstar_demod.c modes/rds.c
+              modes/dstar.c modes/dstar_core.c modes/dstar_demod.c modes/rds.c \
+              modes/tetra.c modes/tetra/tetra_demod.c modes/tetra/tetra_burst.c modes/tetra/tetra_follow.c \
+              modes/tetra/libtetra/common.c modes/tetra/libtetra/dmo_rx.c modes/tetra/libtetra/tmo_rx.c \
+              modes/tetra/libtetra/l1/burst.c modes/tetra/libtetra/l1/l1.c \
+              modes/tetra/libtetra/l2/coding.c modes/tetra/libtetra/l2/conv.c \
+              modes/tetra/libtetra/l2/dmo_mac.c modes/tetra/libtetra/l2/lmac.c \
+              modes/tetra/libtetra/l2/speech.c modes/tetra/libtetra/l2/tmo_mac.c \
+              modes/tetra/libtetra/l2/tmo_ul_mac.c \
+              modes/tetra/libtetra/l3/dmo_cc.c modes/tetra/libtetra/l3/lip.c \
+              modes/tetra/libtetra/l3/sds.c modes/tetra/libtetra/l3/tmo_l3.c \
+              modes/tetra/libtetra/l3/tmo_mle.c modes/tetra/libtetra/util/bits.c \
+              modes/tetra/openacelp/oa_bits.c modes/tetra/openacelp/oa_dec.c \
+              modes/tetra/openacelp/oa_dsp.c modes/tetra/openacelp/oa_tables_tetra.c
 # Wi-Fi: the module's port and task, and TI's host driver
 WIFI       := wifi/nwp.c wifi/wifi.c wifi/netcon.c wifi/web.c wifi/web_page.S wifi/tci.c wifi/tci_server.c \
               $(addprefix $(SL_SRC)/,device.c driver.c flowcont.c fs.c netapp.c netcfg.c netutil.c nonos.c \
@@ -118,6 +130,8 @@ $(eval $(call image,app/APP.BIN,$(call objs,$(APP_SRC)),$(APP_LINK),$(APP_LOAD),
 
 # others' code as it is, without our warnings
 $(OUT)/obj/third_party/%.o: CFLAGS += -w
+$(OUT)/obj/modes/tetra/libtetra/%.o: CFLAGS += -w -Imodes/tetra/libtetra
+$(OUT)/obj/modes/tetra/openacelp/%.o: CFLAGS += -w -Imodes/tetra/openacelp
 # the host driver's headers, with our porting/user.h before TI's tree
 $(call objs,$(WIFI)): CFLAGS += -Iwifi/port -I$(SIMPLELINK)
 # the port saves the VFP registers of tasks that ask for it
@@ -127,7 +141,7 @@ $(OUT)/obj/$(PORT)/port.o: CFLAGS += -mfloat-abi=softfp -mfpu=vfpv3-d16
 # multiply-adds, so that the results are those of the PC
 # (tests/voc_bench_pc.c). Their tasks call portTASK_USES_FLOATING_POINT().
 FPU_CFLAGS := -mfloat-abi=softfp -mfpu=neon -ffp-contract=off -fsingle-precision-constant -Ivocoder
-$(patsubst %,$(OUT)/obj/%.o,$(basename $(VOCODER) $(MODES)) app/voc_cmd app/refcal): CFLAGS += $(FPU_CFLAGS) -Imodes
+$(patsubst %,$(OUT)/obj/%.o,$(basename $(VOCODER) $(MODES)) app/voc_cmd app/refcal): CFLAGS += $(FPU_CFLAGS) -Imodes -Imodes/tetra/include -Imodes/tetra
 $(OUT)/obj/rtos/start.o: CFLAGS += -mfloat-abi=softfp -mfpu=neon
 $(OUT)/obj/$(PORT)/portASM.o: CFLAGS += -mfloat-abi=softfp -mfpu=neon
 
