@@ -163,7 +163,7 @@ static void draw_graph(lv_event_t *e)
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_draw_line_dsc_t line;
     lv_area_t a;
-    int top, base, tick, prev_y = 0;
+    int top, base, tick, first, prev_y = 0;
     char b[16];
 
     lv_obj_get_coords(o, &a);
@@ -174,7 +174,9 @@ static void draw_graph(lv_event_t *e)
 
     /* the grid: a line a tick, two across (-20, -40 dB), the axis */
     tick = tick_of(view.axis_hi - view.axis_lo);
-    for (int hz = (view.axis_lo + tick - 1) / tick * tick; hz <= view.axis_hi; hz += tick) {
+    /* the first tick at or right of axis_lo (C's division rounds to 0) */
+    first = view.axis_lo < 0 ? -(-view.axis_lo / tick * tick) : (view.axis_lo + tick - 1) / tick * tick;
+    for (int hz = first; hz <= view.axis_hi; hz += tick) {
         int x = x_of(&a, hz), k = hz < 0 ? -hz : hz;
 
         vline(layer, x, top - 6, base, C_GRID, LV_OPA_COVER);

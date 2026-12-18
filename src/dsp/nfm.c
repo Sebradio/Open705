@@ -1,7 +1,10 @@
 /* The FM receive machine (rx.h): narrow FM, 5 kHz deviation (FM-N 2.5).
 
-   The 21 word's passband (FIL1 15 kHz, FIL2 10, FIL3 7 wide) sets the
-   low-pass on the IQ, to half of it. The frequency is the phase step from
+   The passband (the 21 word's FIL1 15 kHz, FIL2 10, FIL3 7 wide about
+   the carrier; or the 71 word's, any width, moved by the PBT) sets the
+   filter: the IQ shifted down by its middle fc, low-passed to half its
+   width (SHARP or SOFT, the 70 word), shifted back up, so a station
+   keeps its frequency. The frequency is the phase step from
    one sample to the next, the angle of y[n] conj(y[n-1]): radians per
    sample, 2 pi 5000 / 48000 = 0.654 at 5 kHz deviation. Then
    - the audio low-pass at 3 kHz (speech: the rest is noise),
@@ -11,7 +14,8 @@
      the discriminator an offset.
    No AGC: the discriminator does not follow the signal's level.
 
-       z --> low-pass BW/2 --> angle(y y'*) --> low-pass 3 kHz
+       z --> x e^-j2pi fc n --> low-pass BW/2 --> x e^+j2pi fc n
+           --> angle(y y'*) --> low-pass 3 kHz
            --> de-emphasis --> DC blocker --> x K_GAIN */
 
 #include "rx.h"
@@ -26,6 +30,7 @@
 #define K_GAIN   0.8f
 
 static struct lp lp_i, lp_q, lp_a;
+static struct nco down, up;     /* e^(-j 2 pi fc n), e^(+j 2 pi fc n) */
 static float pa, pb;            /* y[n-1] */
 static float d, x1, h;          /* de-emphasis, DC blocker */
 static float pwr;
@@ -34,7 +39,11 @@ static void nfm_reset(const struct rx_setup *s)
 {
   float bw = s->hi - s->lo;
 
-  lp_design(&lp_i, bw > 0.0f ? 0.5f * bw : 7500.0f);
+  float fc = bw > 0.0f ? 0.5f * (s->lo + s->hi) : 0.0f;
+
+  lp_design_shape(&lp_i, bw > 0.0f ? 0.5f * bw : 7500.0f, (int)s->shape);
+  nco_set(&down, -fc);
+  nco_set(&up, fc);
   lp_copy(&lp_q, &lp_i);
   lp_design(&lp_a, 3000.0f);
   pa = pb = d = x1 = h = pwr = 0.0f;
@@ -42,11 +51,16 @@ static void nfm_reset(const struct rx_setup *s)
 
 static float nfm_frame(const struct rx_frame *f)
 {
-  float x, y, a, b, v;
+  float x, y, a, b, c, v;
 
   rx_iq(f, &x, &y);
-  a = lp_run(&lp_i, x);
-  b = lp_run(&lp_q, y);
+  c = lp_run(&lp_i, x * down.c - y * down.s);
+  b = lp_run(&lp_q, x * down.s + y * down.c);
+  nco_step(&down);
+  /* back up by fc: (c + jb)(up.c + j up.s) */
+  a = c * up.c - b * up.s;
+  b = c * up.s + b * up.c;
+  nco_step(&up);
   pwr = a * a + b * b;
   /* angle of (a + jb)(pa - j pb) */
   v = atan2_(b * pa - a * pb, a * pa + b * pb) * K_DEV;

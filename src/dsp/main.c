@@ -153,7 +153,11 @@ static void set(float *field, float v)
      11 00 bb bb   the BFO: CW pitch, RTTY mark, Hz
      23 00 RR AA   AA the AGC (agc_seconds); RR the RF gain (rf.c)
      70 00 00 0s   ours: the filter's shape, s 0 SHARP, 1 SOFT (filt.h);
-                   stock's ARM program does not send it */
+                   stock's ARM program does not send it
+     71 LL LH HH   ours: the passband's edges, lo LLL and hi HHH, each
+                   12 bits signed in 12.5 Hz steps (+-25.6 kHz); after
+                   the 20 / 21 word, which cannot carry FM's wide ones
+                   or an AM or FM passband moved by the PBT */
 static void receiver_word(int w)
 {
   int top = (w >> 24) & 0xFF;
@@ -177,6 +181,11 @@ static void receiver_word(int w)
 
     set(&setup.lo, centre - 0.5f * width);
     set(&setup.hi, centre + 0.5f * width);
+  } else if (top == 0x71) {
+    int l = (w >> 12) & 0xFFF, h = w & 0xFFF;
+
+    set(&setup.lo, (float)(l >= 0x800 ? l - 0x1000 : l) * 12.5f);
+    set(&setup.hi, (float)(h >= 0x800 ? h - 0x1000 : h) * 12.5f);
   } else if (top == 0x70) {
     set(&setup.shape, (float)(w & 1));   /* filt.h LP_SHARP 0, LP_SOFT 1 */
   } else if (top == 0x11) {
