@@ -756,8 +756,12 @@ static uint8_t mode_agc[RADIO_MODES];
  *            600-2400); wider than 3 kHz, from 0
  *   CW       about the pitch (600 Hz, the 11 word); RTTY about 2210 Hz,
  *            between mark and space, as stock's narrow filters (21 words)
- *   AM       -w/2 .. w/2 about the carrier; no PBT
- *   FM, DV   the presets' own 21 words; FM's narrower ones FM-N */
+ *   AM, FM   -w/2 .. w/2 about the carrier
+ *   DV       the preset's own 21 word
+ * The defaults are stock's (the PBT at 0, FM's three widths). With our DSP
+ * there is room to experiment: AM's PBT, any FM width with its PBT and
+ * shape (the 71 word carries edges the 20 word cannot). With stock's: FM
+ * its three presets, no PBT on AM or FM. FM narrower than 15 kHz is FM-N. */
 struct filter_range {
     uint16_t min_hz, max_hz, step_hz;   /* step 0: the presets only */
     uint16_t pbt_max, pbt_step;         /* each PBT +-; 0: none */
@@ -773,8 +777,8 @@ static const struct filter_range ranges[RADIO_MODES] = {
     [RADIO_CW]   = { 50, 3600, 50, 1000, 50, 600, 0x40, 1, { 1200, 500, 250 } },
     [RADIO_CWR]  = { 50, 3600, 50, 1000, 50, 600, 0x40, 1, { 1200, 500, 250 } },
     [RADIO_RTTY] = { 50, 2700, 50, 1000, 50, 2210, 0x40, 1, { 2400, 500, 250 } },
-    [RADIO_AM]   = { 200, 10000, 200, 0, 0, 0, 0x00, 1, { 9000, 6000, 3000 } },
-    [RADIO_FM]   = { 0, 0, 0, 0, 0, 0, 0, 0, { 15000, 10000, 7000 } },
+    [RADIO_AM]   = { 200, 10000, 200, 5000, 100, 0, 0x00, 1, { 9000, 6000, 3000 } },
+    [RADIO_FM]   = { 3000, 30000, 500, 5000, 500, 0, 0x00, 1, { 15000, 10000, 7000 } },
 #define DV_RANGE { 0, 0, 0, 0, 0, 0, 0, 0, { 15000 } }
     [RADIO_DV] = DV_RANGE, [RADIO_DMR] = DV_RANGE, [RADIO_YSF] = DV_RANGE, [RADIO_P25] = DV_RANGE,
     [RADIO_M17] = DV_RANGE, [RADIO_NXDN48] = DV_RANGE, [RADIO_NXDN96] = DV_RANGE,
@@ -802,6 +806,19 @@ static int max_hz(int mode)
     return !dsp_from_sd && r->max_hz > 3600 ? 3600 : r->max_hz;
 }
 
+/* AM and FM's experiments, our DSP's only: stock's has FM's presets and
+ * no PBT about a carrier */
+static int step_of(int mode)
+{
+    return !dsp_from_sd && mode == RADIO_FM ? 0 : ranges[mode].step_hz;
+}
+
+static int pbt_max_of(int mode)
+{
+    return !dsp_from_sd && !ranges[mode].centre && mode != RADIO_LSB && mode != RADIO_USB
+           ? 0 : ranges[mode].pbt_max;
+}
+
 int radio_filter_range(int mode, struct radio_filter_range *out)
 {
     const struct filter_range *r;
@@ -812,8 +829,8 @@ int radio_filter_range(int mode, struct radio_filter_range *out)
     r = &ranges[mode];
     out->min_hz = r->min_hz;
     out->max_hz = max_hz(mode);
-    out->step_hz = r->step_hz;
-    out->pbt_max = r->pbt_max;
+    out->step_hz = step_of(mode);
+    out->pbt_max = pbt_max_of(mode);
     out->pbt_step = r->pbt_step;
     out->shape = r->shape && dsp_from_sd;
     out->presets = n;
@@ -836,22 +853,23 @@ static void filter_clamp(int mode, struct radio_filter *f)
 {
     const struct filter_range *r = &ranges[mode];
     int n = presets_of(mode), hz = f->hz, p1 = f->pbt1, p2 = f->pbt2, preset = -1;
+    int step = step_of(mode), pbt_max = pbt_max_of(mode);
 
     for (int i = 0; i < n; i++)
         if (hz == r->preset[i])
             preset = i;
-    if (!r->step_hz) {                  /* FM, DV: a preset */
+    if (!step) {                        /* DV; FM with stock's DSP: a preset */
         if (preset < 0)
             hz = r->preset[mode == RADIO_FM ? 0 : n - 1];
     } else if (preset < 0 || hz > max_hz(mode)) {
-        hz = (hz + r->step_hz / 2) / r->step_hz * r->step_hz;
+        hz = (hz + step / 2) / step * step;
         hz = hz < r->min_hz ? r->min_hz : hz > max_hz(mode) ? max_hz(mode) : hz;
     }
-    if (!r->pbt_max)
+    if (!pbt_max)
         p1 = p2 = 0;
     else {
-        p1 = pbt_clamp(p1, r->pbt_max, r->pbt_step);
-        p2 = pbt_clamp(p2, r->pbt_max, r->pbt_step);
+        p1 = pbt_clamp(p1, pbt_max, r->pbt_step);
+        p2 = pbt_clamp(p2, pbt_max, r->pbt_step);
         if (p1 - p2 > hz - 50)
             p1 = p2 + (hz - 50) / r->pbt_step * r->pbt_step;
         else if (p2 - p1 > hz - 50)
@@ -925,18 +943,23 @@ int radio_filter_edges(int mode, const struct radio_filter *f, int *lo, int *hi)
 }
 
 /* the 20 / 21 word for @f in @mode. Stock's own word where it has one (a
- * preset, the PBT at 0): its DSP program has seen only those; FM and DV
- * always. Otherwise the edges, in 12.5 Hz (low, signed, from 0x280) and
- * 25 Hz (high). */
+ * preset, the PBT at 0): its DSP program has seen only those; DV always,
+ * FM with stock's DSP. Otherwise the edges, in 12.5 Hz (low, signed, from
+ * 0x280) and 25 Hz (high), as far as they go: our DSP has them whole in
+ * the 71 word after. FM's wider ones: its widest preset. */
 static uint32_t filter_word(int mode, const struct radio_filter *f)
 {
     const struct filter_range *r = &ranges[mode];
     int n = presets_of(mode), lo, hi, l;
 
     for (int i = 0; i < n; i++)
-        if (f->hz == r->preset[i] && (!r->step_hz || (!f->pbt1 && !f->pbt2 && !dsp_from_sd)))
+        if (f->hz == r->preset[i] && (!step_of(mode) || (!f->pbt1 && !f->pbt2 && !dsp_from_sd)))
             return modes[mode].filter[i];
+    if (mode == RADIO_FM)
+        return modes[mode].filter[0];
     radio_filter_edges(mode, f, &lo, &hi);
+    lo = lo < -8000 ? -8000 : lo;       /* the 20 word's: 0x280 back to 0 */
+    hi = hi < 0 ? 0 : hi > 6375 ? 6375 : hi;
     l = 0x280 + div_round(lo * 2, 25);
     return 0x20000000 | (uint32_t)(r->side | (l >> 8 & 3)) << 16 | (uint32_t)(l & 0xFF) << 8 |
            (uint32_t)(hi / 25 & 0xFF);
@@ -998,13 +1021,19 @@ static uint32_t func_word(int mode)
     return 0x00400006 | dd << 8;
 }
 
-/* the filter's 20/21 word, our DSP's 70 (the shape), then 22 (FM-N for
- * FM's narrower ones) */
+/* the filter's 20/21 word, our DSP's 70 (the shape) and 71 (the edges),
+ * then 22 (FM-N for FM's narrower ones) */
 static void filter_words(int mode, const struct radio_filter *f)
 {
     cmd(filter_word(mode, f));
-    if (dsp_from_sd && ranges[mode].shape)
+    if (dsp_from_sd && ranges[mode].shape) {
+        int lo, hi;
+
+        radio_filter_edges(mode, f, &lo, &hi);
         cmd(0x70000000 | f->soft);
+        cmd(0x71000000 | (uint32_t)(div_round(lo * 2, 25) & 0xFFF) << 12 |
+            (uint32_t)(div_round(hi * 2, 25) & 0xFFF));
+    }
     cmd(f->hz < 15000 && modes[mode].code_narrow ? modes[mode].code_narrow : modes[mode].code);
 }
 
