@@ -24,13 +24,14 @@ switch-on, the radio starts the stock firmware as usual.
 |---|---|
 | WFM RDS | The station name (PS) and radio text (RT); can be turned off at SET > Function ¹ |
 | 0–32 MHz band scope | All of HF on one screen, any width; stock's widest is ±500 kHz ¹ |
+| Wider filters, real response | SSB up to 5.0 kHz for eSSB (stock: 3.6 kHz); the filter popup draws the filter's real response as you set width, twin PBT and shape |
 | 200–400 MHz receive | A range stock does not open; receive only |
 | More digital voice | DMR, YSF, P25, NXDN (4800/9600) and M17, receive and transmit; stock has D-STAR only |
 | Built-in web page | The screen, receive audio, touch, keys and dials in a browser; nothing to install |
 | Power page | SET > Battery: charger state, battery voltage, charge and discharge current, external supply |
 | Automatic reference calibration | The reference oscillator calibrated against WWV or CHU |
 | Command line | Over USB or Wi-Fi (TCP 7050): program updates, screenshots, the log, simulated input |
-| TCI, receive only | Frequency, mode, S-meter and receive audio over Wi-Fi (TCP 40001) for SDR programs and WSJT-X; `TCI=ON` in `WIFI.TXT`; transmitting commands are refused |
+| TCI, receive only | Frequency, mode, S-meter and receive audio over Wi-Fi (TCP 40001) for SDR and decoding programs that speak TCI; `TCI=ON` in `WIFI.TXT` or `wifi tci on`; off by default; transmit commands are refused, and so is tuning while transmitting |
 | Fully open | The ARM, SHARC and FPGA parts can all be changed and built yourself |
 
 ¹ Needs Open705's FPGA design (see below).
@@ -38,7 +39,8 @@ switch-on, the radio starts the stock firmware as usual.
 ## Features
 
 **Receive**
-- SSB, CW, RTTY, AM, FM, WFM; filters, AGC, NB, NR, notch, preamp and attenuator
+- SSB, CW, RTTY, AM, FM, WFM; AGC, NB, NR, notch, preamp and attenuator
+- Receive filters kept for each mode: any width (SSB 300 Hz – 5.0 kHz, CW 50 Hz – 3.6 kHz, AM to 10 kHz), twin PBT as stock, SHARP or SOFT shape, preset widths in one touch
 - This radio's receive calibration read from its EEPROM (V/UHF tracking filters, per-band S-meter)
 
 **Transmit**
