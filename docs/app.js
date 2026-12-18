@@ -533,15 +533,15 @@
     if (logLine !== undefined) elProgressLog.textContent = logLine;
   }
 
-  /* ---- Releases & Same-Origin Firmware Manifest Loader (zero CORS!) ---- */
+  /* ---- Same-Origin Firmware Manifest Loader (zero CORS!) ---- */
   async function loadReleases() {
     elRelSelect.innerHTML = `<option value="">Chargement des firmwares…</option>`;
     elRelAssets.innerHTML = `<p class="muted">Lecture du manifeste…</p>`;
     releases = [];
 
-    // 1) Same-origin manifest hosted on GitHub Pages (./firmware/manifest.json): zero CORS, instant 1-click USB flash!
+    // Same-origin manifest hosted on GitHub Pages (./firmware/manifest.json): zero CORS, instant 1-click USB flash!
     try {
-      const mr = await fetch("./firmware/manifest.json", { cache: "no-cache" });
+      const mr = await fetch(`./firmware/manifest.json?t=${Date.now()}`, { cache: "no-store" });
       if (mr.ok) {
         const m = await mr.json();
         if (m && Array.isArray(m.files) && m.files.length) {
@@ -562,21 +562,8 @@
       }
     } catch (_) { /* ignore when opened via file:// */ }
 
-    // 2) Also fetch GitHub Releases for history / direct DL links
-    try {
-      const r = await fetch(`https://api.github.com/repos/${GH_REPO}/releases`, {
-        headers: { Accept: "application/vnd.github+json" },
-      });
-      if (r.ok) {
-        const ghRels = await r.json();
-        if (Array.isArray(ghRels)) {
-          ghRels.forEach((rel) => releases.push(rel));
-        }
-      }
-    } catch (_) {}
-
     if (releases.length === 0) {
-      elRelSelect.innerHTML = `<option value="">Aucun firmware distant</option>`;
+      elRelSelect.innerHTML = `<option value="">Aucun firmware en ligne</option>`;
       elRelAssets.innerHTML = `<p class="muted">Utilisez la zone de fichiers locaux à droite pour glisser-déposer vos fichiers.</p>`;
       elRelNotes.hidden = true;
       updateFlashButtons();
