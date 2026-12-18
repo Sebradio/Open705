@@ -8,7 +8,7 @@ Open705 是 Icom IC-705 的开源替代固件，覆盖电台的全部可编程�
 > 本项目与 Icom 无关，不由 Icom 制作、支持或认可。使用风险自负。
 
 <p align="center">
-  <img src="docs/images/screen-wfm.png" width="400" alt="WFM 立体声广播：RDS 电台名、立体声图标，频谱显示整个 FM 广播波段">
+  <img src="docs/images/screen-wfm-stereo.png" width="400" alt="WFM 立体声广播：RDS 电台名、立体声图标，频谱显示整个 FM 广播波段">
   <img src="docs/images/screen-span.png" width="400" alt="0–32 MHz 频谱：一屏显示整个 HF">
   <img src="docs/images/screen-filter.png" width="400" alt="滤波器弹窗：带宽、双 PBT、形状和真实响应曲线">
   <img src="docs/images/screen-history.png" width="400" alt="接收记录：DMR、D-STAR、NXDN、P25、YSF、M17">
