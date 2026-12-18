@@ -1,8 +1,10 @@
 # Icom firmware and everything decoded from it: never in this repository
-firmware/
+/firmware/
 *.dat
 *.bin
 *.BIN
+!docs/firmware/
+!docs/firmware/**
 
 # build output
 build/

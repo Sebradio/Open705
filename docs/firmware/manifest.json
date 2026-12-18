@@ -1,0 +1,26 @@
+{
+  "version": "v0.6.1-tetra2",
+  "title": "Open705 by F4JGF v0.6.1-tetra2",
+  "updated": "2026-12-18",
+  "notes": "TETRA TMO/DMO (voix claire OpenACELP, suivi TCH, SDS/LIP) + nouvelle carte d'affichage agrandie en bas du spectre (sans couvrir la fréquence) + correctif audio AK4951.",
+  "files": [
+    {
+      "name": "APP.BIN",
+      "url": "./firmware/APP.BIN",
+      "size": 1103804,
+      "default": true
+    },
+    {
+      "name": "DSPPROG.BIN",
+      "url": "./firmware/DSPPROG.BIN",
+      "size": 58496,
+      "default": true
+    },
+    {
+      "name": "BOOT.BIN",
+      "url": "./firmware/BOOT.BIN",
+      "size": 84404,
+      "default": false
+    }
+  ]
+}

@@ -533,33 +533,60 @@
     if (logLine !== undefined) elProgressLog.textContent = logLine;
   }
 
-  /* ---- GitHub Releases Loader (dynamic: supports ANY 8.3 asset!) ---- */
+  /* ---- Releases & Same-Origin Firmware Manifest Loader (zero CORS!) ---- */
   async function loadReleases() {
-    elRelSelect.innerHTML = `<option value="">Chargement depuis ${GH_REPO}…</option>`;
-    elRelAssets.innerHTML = `<p class="muted">Interrogation de l'API GitHub…</p>`;
+    elRelSelect.innerHTML = `<option value="">Chargement des firmwares…</option>`;
+    elRelAssets.innerHTML = `<p class="muted">Lecture du manifeste…</p>`;
+    releases = [];
+
+    // 1) Same-origin manifest hosted on GitHub Pages (./firmware/manifest.json): zero CORS, instant 1-click USB flash!
+    try {
+      const mr = await fetch("./firmware/manifest.json", { cache: "no-cache" });
+      if (mr.ok) {
+        const m = await mr.json();
+        if (m && Array.isArray(m.files) && m.files.length) {
+          releases.push({
+            name: `${m.title || m.version} — Flash 1 clic`,
+            tag_name: m.version || "latest",
+            body: m.notes || "",
+            sameOrigin: true,
+            assets: m.files.map((f) => ({
+              name: f.name,
+              size: f.size || 0,
+              browser_download_url: f.url,
+              updated_at: m.updated || new Date().toISOString(),
+              defaultChecked: f.default,
+            })),
+          });
+        }
+      }
+    } catch (_) { /* ignore when opened via file:// */ }
+
+    // 2) Also fetch GitHub Releases for history / direct DL links
     try {
       const r = await fetch(`https://api.github.com/repos/${GH_REPO}/releases`, {
         headers: { Accept: "application/vnd.github+json" },
       });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      releases = await r.json();
-      if (!Array.isArray(releases) || releases.length === 0) {
-        elRelSelect.innerHTML = `<option value="">Aucune release publiée</option>`;
-        elRelAssets.innerHTML = `<p class="muted">Aucune release trouvée sur <code>${GH_REPO}</code>. Utilisez la zone de fichiers locaux à droite.</p>`;
-        elRelNotes.hidden = true;
-        updateFlashButtons();
-        return;
+      if (r.ok) {
+        const ghRels = await r.json();
+        if (Array.isArray(ghRels)) {
+          ghRels.forEach((rel) => releases.push(rel));
+        }
       }
-      elRelSelect.innerHTML = releases
-        .map((rel, i) => `<option value="${i}">${rel.name || rel.tag_name} (${rel.tag_name})</option>`)
-        .join("");
-      renderRelease(0);
-    } catch (err) {
-      elRelSelect.innerHTML = `<option value="">Impossible de joindre GitHub</option>`;
-      elRelAssets.innerHTML = `<p class="muted">Erreur GitHub (${err.message}). Vous pouvez toujours glisser-déposer vos fichiers locaux à droite.</p>`;
+    } catch (_) {}
+
+    if (releases.length === 0) {
+      elRelSelect.innerHTML = `<option value="">Aucun firmware distant</option>`;
+      elRelAssets.innerHTML = `<p class="muted">Utilisez la zone de fichiers locaux à droite pour glisser-déposer vos fichiers.</p>`;
       elRelNotes.hidden = true;
       updateFlashButtons();
+      return;
     }
+
+    elRelSelect.innerHTML = releases
+      .map((rel, i) => `<option value="${i}">${rel.name || rel.tag_name} (${rel.tag_name})</option>`)
+      .join("");
+    renderRelease(0);
   }
 
   function renderRelease(idx) {
@@ -580,7 +607,9 @@
     elRelAssets.innerHTML = "";
     assets.forEach((a, i) => {
       const up = a.name.toUpperCase();
-      const defaultChecked = up === "APP.BIN" || up === "DSPPROG.BIN";
+      const defaultChecked = typeof a.defaultChecked === "boolean"
+        ? a.defaultChecked
+        : (up === "APP.BIN" || up === "DSPPROG.BIN");
       const row = document.createElement("div");
       row.className = "asset-item";
       row.innerHTML = `
@@ -591,7 +620,7 @@
         </label>
         <div class="row-inline">
           <span class="mono small muted">${fmtSize(a.size)}</span>
-          <a class="link-btn btn-sm" href="${a.browser_download_url}" target="_blank" rel="noopener noreferrer" title="Télécharger ce fichier">DL</a>
+          <a class="link-btn btn-sm" href="${a.browser_download_url}" download="${up}" target="_blank" rel="noopener noreferrer" title="Télécharger ce fichier">DL</a>
         </div>
       `;
       row.querySelector("input").addEventListener("change", updateFlashButtons);
