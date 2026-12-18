@@ -1,6 +1,6 @@
 # Open705
 
-[中文](README.md) · **[Installation guide](docs/install.md)** · [Support Open705](#support-open705)
+[中文](README.md) · **[Download](https://github.com/va3bpf/Open705/releases/latest)** · **[Installation guide](docs/install.md)** · [Support Open705](#support-open705)
 
 Open705 is open-source replacement firmware for the Icom IC-705. It covers
 every programmable part of the radio: the ARM application, the SHARC DSP
@@ -12,59 +12,47 @@ switch-on, the radio starts the stock firmware as usual.
 > Icom. Use it at your own risk.
 
 <p align="center">
-  <img src="docs/images/screen-wfm.png" width="400" alt="WFM broadcast: RDS, meter and band scope">
-  <img src="docs/images/screen-span.png" width="400" alt="SPAN: up to 0–32 MHz">
-  <img src="docs/images/screen-mode.png" width="400" alt="Choosing the mode">
-  <img src="docs/images/screen-menu.png" width="400" alt="The menu">
+  <img src="docs/images/screen-wfm.png" width="400" alt="WFM stereo broadcast: RDS station name, the stereo icon, the whole FM band on the scope">
+  <img src="docs/images/screen-span.png" width="400" alt="A 0–32 MHz band scope: all of HF on one screen">
+  <img src="docs/images/screen-filter.png" width="400" alt="The filter popup: width, twin PBT, shape and the real response">
+  <img src="docs/images/screen-history.png" width="400" alt="RX history: DMR, D-STAR, NXDN, P25, YSF, M17">
+  <img src="docs/images/screen-battery.png" width="400" alt="SET > Battery: the power source, battery voltage, charging">
+</p>
+<p align="center">
+  <img src="docs/images/screen-web.png" width="808" alt="The built-in web page: the radio's screen, knobs, keys and stereo audio">
 </p>
 
 ## Beyond the stock firmware
 
 | Feature | |
 |---|---|
-| WFM RDS | The station name (PS) and radio text (RT); can be turned off at SET > Function ¹ |
-| WFM stereo | Decoded whenever the stereo pilot is there: left and right apart in the headphones, stereo on the web page with a STEREO mark; without headphones the speaker plays both channels summed; the status bar shows headphones and stereo ¹ |
+| WFM stereo and RDS | Stereo decoded whenever the pilot is there, left and right apart in headphones and on the web page; the station name and radio text ¹ |
 | 0–32 MHz band scope | All of HF on one screen, any width; stock's widest is ±500 kHz ¹ |
-| Wider filters, real response | SSB up to 5.0 kHz for eSSB (stock: 3.6 kHz); the filter popup draws the filter's real response as you set width, twin PBT and shape |
+| Wider filters | SSB up to 5.0 kHz for eSSB (stock: 3.6 kHz); the popup draws the filter's real response |
 | 200–400 MHz receive | A range stock does not open; receive only |
 | More digital voice | DMR, YSF, P25, NXDN (4800/9600) and M17, receive and transmit; stock has D-STAR only |
-| Built-in web page | The screen, receive audio, touch, keys and dials in a browser; nothing to install |
-| Power | The status bar shows the battery's charge (a percentage or bars, as chosen), charging, and DC or USB power; SET > Battery the voltages, currents and the USB port's kind; a note when the battery runs low, and no transmitting on an empty battery without DC |
+| Built-in web page | The screen, stereo audio, touch, keys and dials in a browser; nothing to install |
+| Power | The status bar shows the charge, charging, and DC or USB power; SET > Battery the voltages, currents and the USB port's kind |
 | Automatic reference calibration | The reference oscillator calibrated against WWV or CHU |
-| Command line | Over USB or Wi-Fi (TCP 7050): program updates, screenshots, the log, simulated input |
-| TCI, receive only | Frequency, mode, S-meter and receive audio over Wi-Fi (TCP 40001) for SDR and decoding programs that speak TCI; `TCI=ON` in `WIFI.TXT` or `wifi tci on`; off by default; transmit commands are refused, and so is tuning while transmitting |
+| Command line and TCI | Program updates, screenshots and the log over USB or Wi-Fi; receive-only TCI for SDR and decoding programs |
 | Fully open | The ARM, SHARC and FPGA parts can all be changed and built yourself |
 
 ¹ Needs Open705's FPGA design (see below).
 
-## Features
+## Status
 
-**Receive**
-- SSB, CW, RTTY, AM, FM, WFM; AGC, NB, NR, notch, preamp and attenuator
-- Receive filters kept for each mode: any width (SSB 300 Hz – 5.0 kHz, CW 50 Hz – 3.6 kHz, AM to 10 kHz), twin PBT as stock, SHARP or SOFT shape, preset widths in one touch
-- This radio's receive calibration read from its EEPROM (V/UHF tracking filters, per-band S-meter)
+Menu items and keys not yet implemented show "not yet".
 
-**Transmit**
-- FM, SSB, AM and all digital modes; HF to 50 MHz, 144 MHz and 430 MHz
-- Hand-microphone and Bluetooth headset PTT; power set by RF POWER
-
-**Digital voice**
-- D-STAR, DMR, YSF, P25, NXDN and M17, with the vocoders running on the ARM
-- Call sign and per-mode IDs at SET > My Station
-
-**Display and controls**
-- The stock main-screen layout and touch control; main dial, keys and knobs
-- A stock-style bar meter: the S scale above, a switchable Po, SWR, ALC, COMP, VD or ID scale below; a compact meter with the scope enlarged
-- Spectrum and waterfall, CENTER / FIX, EXPD, SPAN
-
-**Connectivity**
-- Wi-Fi: the built-in web page and TCP command line; network set at SET > WLAN Set or in `WIFI.TXT` on the card
-- Bluetooth headset: audio and PTT
-- GPS: sky plot, grid locator, position; the status bar's clock from GPS time
-
-**Power and calibration**
-- Charging while switched on; RX/TX and CHARGE LEDs
-- SET > Function > REF Adjust: reference oscillator calibration
+| Area | Works | Not yet |
+|---|---|---|
+| Receive | SSB, CW, RTTY, AM, FM, WFM; AGC, NB, NR, notch, preamp, attenuator; filters kept for each mode (width, twin PBT, SHARP/SOFT); this radio's receive calibration read from its EEPROM | |
+| Transmit | HF to 50 MHz, 144 MHz and 430 MHz, every band checked into a dummy load; FM and the digital modes; ALC for SSB and AM, COMP for SSB; CW key and keyer (Iambic A/B, BUG, STRAIGHT), side tone, BK-IN semi break-in | Microphone gain calibration, TBW (fixed at 300–2700 Hz); CW full break-in and keyer memories; RTTY FSK |
+| Digital voice | D-STAR, DMR, YSF, P25, NXDN and M17, receive and transmit, with the vocoders on the ARM; call sign and per-mode IDs at SET > My Station; RX history | |
+| Display and controls | The stock main-screen layout and touch control; main dial, keys and knobs; the bar meter (Po, SWR, ALC, COMP, VD, ID); spectrum and waterfall | The UI font in Regular weight only |
+| Audio | Speaker, stereo headphones (a headphones icon on the status bar), Bluetooth headset | USB audio |
+| Connectivity | Wi-Fi web page and command line (TCP 7050), receive-only TCI (TCP 40001, off by default); Bluetooth headset audio and PTT; GPS sky plot, grid locator and time | Transmitting from the web page; CI-V (USB and network), so RS-BA1 and Icom's apps cannot connect; pairing new Bluetooth devices (a headset paired under the stock firmware works as it is) |
+| Power | Charging while on; charge, voltages, currents; a note when the battery runs low, and no transmitting on an empty battery without DC | |
+| Menus | SET > Function, Time Set, WLAN Set, My Station, Battery; SCOPE, CS, CD, GPS, KEYER | The other SET groups; AUDIO, VOICE, METER, SWR, MEMORY, SCAN, MPAD, RECORD, DV MEMORY, DV A-RPLY, DV GW, PICTURE, DTMF, PRESET; the SPEECH, CALL, MPAD and SCAN keys |
 
 ### Open705's FPGA (in testing)
 
@@ -73,6 +61,19 @@ WFM (a 192 kHz composite signal to the SHARC), the wide band scope, and
 transmit on HF, 50 MHz and V/UHF at stock's output power. Put it on the
 card as `FPGATEST.BIN` to use it; if it fails to load, the stock
 `FPGA.BIN` is loaded instead, so the radio always starts.
+
+## Download and install
+
+Each version's programs are on the
+[Releases](https://github.com/va3bpf/Open705/releases) page.
+
+**Back up the radio first**: its main flash and its two EEPROMs, which
+hold this radio's calibration. Only the bootstrap of the main flash
+changes, through the radio's own firmware updater; a power cut during
+that update leaves a radio that only a flash programmer and the backup
+can bring back. Step by step, with the way back to stock and what to do
+when something goes wrong: [the installation guide](docs/install.md)
+(中文: [安装手册](docs/install.zh.md)).
 
 ## Start-up
 
@@ -87,21 +88,6 @@ card as `FPGATEST.BIN` to use it; if it fails to load, the stock
    programs over the USB serial port.
 4. `APP.BIN` loads the FPGA (`FPGATEST.BIN` first, else `FPGA.BIN`), then
    the SHARC from `DSPPROG.BIN`.
-
-## Current limitations
-
-Menu items and keys not yet implemented show "not yet".
-
-| Area | Status |
-|---|---|
-| Transmit | FM and the digital modes work; every band has been checked into a dummy load at low power. SSB and AM have an ALC (speech peaks reach RF POWER on every band; AM never over-modulates), and SSB has COMP, the speech compressor (switched in FUNCTION, its compression on the COMP meter); microphone gain calibration and TBW (fixed at 300–2700 Hz) are missing. CW has a key and keyer (ELEC-KEY Iambic A/B, BUG-KEY, STRAIGHT; MENU > KEYER), a side tone and BK-IN semi break-in (switched in FUNCTION, its delay in MULTI); no full break-in (F-BK-IN) or keyer memories yet. RTTY only sends a carrier while PTT is held: no FSK yet |
-| Bluetooth | New devices cannot be paired; a headset paired under the stock firmware works as it is |
-| Wi-Fi | The web page cannot transmit yet; no CI-V over LAN, so RS-BA1 and Icom's apps cannot connect |
-| CI-V, USB audio | Not yet; USB is used only for program updates and the command line |
-| SET menu | Function, Time Set, WLAN Set, My Station and Battery; the other groups not yet |
-| Menu functions | AUDIO, VOICE, METER, SWR, MEMORY, SCAN, MPAD, RECORD, DV MEMORY, CS, DV A-RPLY, DV GW, PICTURE, DTMF, PRESET |
-| Keys | SPEECH, CALL, MPAD, SCAN, TWIN PBT push, the microphone's V/M |
-| Fonts | The UI font, Atkinson Hyperlegible, is Regular weight only for now |
 
 ## Roadmap
 
@@ -168,16 +154,6 @@ python fpga\build.py trx
 The result, `fpga/build/trx/FPGA.BIN`, goes onto the card's `\IC-705\`
 as `FPGATEST.BIN`.
 
-## Installing
-
-**Back up the radio first**: its main flash and its two EEPROMs, which
-hold this radio's calibration. Only the bootstrap of the main flash
-changes, through the radio's own firmware updater; a power cut during
-that update leaves a radio that only a flash programmer and the backup
-can bring back. Step by step, with the way back to stock and what to do
-when something goes wrong: `docs/install.md`
-(中文: `docs/install.zh.md`).
-
 ## Layout
 
 | Path | |
@@ -201,7 +177,7 @@ when something goes wrong: `docs/install.md`
 ## Documentation
 
 - `docs/install.md` ([中文](docs/install.zh.md)): backing up, installing, going back, recovery
-- `docs/card.md`: the SD card programs and remote mode
+- `docs/card.md`: the SD card programs, remote mode, the command line and TCI
 - `docs/ic705/BOARD.md`, `IO_MAP.md`: the hardware
 - `docs/ic705/DSP_BOOT.md`, `DSP.md`: the DSP and FPGA, their start-up,
   the words between the ARM and the SHARC, and our SHARC program
