@@ -11,6 +11,7 @@ struct charger_state {
     int enabled;                        /* to charge when there is a source (SET: Charging (Power ON)) */
     int source;                         /* a source on the input (USB or DC) */
     int type;                           /* its kind as the detector saw it, 0..5 (charger.c) */
+    int usb_code;                       /* the detector's register 3 (the USB port's), -1 not read */
     int input_ma, charge_ma;            /* the limits set: from the source, into the battery */
     int charging;                       /* the charger says it charges (pre-charge or fast) */
     int ichg_ma, idchg_ma;              /* its ADC: into the battery, out of it */
@@ -28,6 +29,18 @@ extern struct charger_state charger;
  * it should be (written again whenever it differs: a new source resets
  * it), the CHARGE LED */
 void charger_poll(void);
+
+/* What powers the radio, from the charger's input: the DC jack and the
+ * USB port both feed it, the higher wins [HW, 2026-12-18: DC 11.6 V at
+ * the input, USB alone 3.7..5 V]. Over CHARGER_DC_MV: DC. */
+enum { CHARGER_ON_BATTERY, CHARGER_ON_USB, CHARGER_ON_DC };
+#define CHARGER_DC_MV 7000
+int charger_power(void);
+/* the battery's charge, 0..100 %, from its voltage (two Li-ion cells);
+ * -1 not known (no reading yet), or no battery (charger_no_battery) */
+int charger_percent(void);
+/* 1: a source, and no battery to be seen (its voltage under 5.5 V) */
+int charger_no_battery(void);
 
 /* switching off: the CHARGE LED off, as nothing will keep it right. The
  * charger goes on as set (charging, if it was, until the chip finds the

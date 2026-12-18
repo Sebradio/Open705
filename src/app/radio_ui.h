@@ -20,6 +20,9 @@ struct settings;
 /* what the radio is on, into @s: as the station to start on, and as the
  * band key's place to go back to. Any task. */
 void radio_ui_remember(struct settings *s);
+/* the CW keyer's settings (radio_key, drivers/radio.h) into the saved
+ * settings, all of them (keyer_saved) */
+void radio_ui_keyer_save(void);
 
 void radio_ui_create(void);             /* the main screen, built-in layout, not shown */
 /* "ui warn" (ui_cmd.c): the PA protection's bubble for five seconds with

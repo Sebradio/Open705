@@ -16,7 +16,9 @@
 
    Bits 27..26 of the type-1 word are a subtype: the stock program sends
    3 in WFM [HW, 1C6A0000]; so do we. Ours: subtype 1 while transmitting
-   with COMP, its meter in dB x 10 in bits 25..16 (tx.c) instead. */
+   with COMP, its meter in dB x 10 in bits 25..16 (tx.c) instead;
+   subtype 2 while transmitting with BK-IN, bit 16 keyer_hold(): 1 the
+   keyer still wants the transmitter, 0 done (keyer.c). */
 
 #include "board.h"
 #include "arm.h"
@@ -24,6 +26,7 @@
 #include "status.h"
 #include "rx.h"
 #include "tx.h"
+#include "keyer.h"
 
 #define SM_FRAMES 480           /* frames per reading: 10 ms */
 #define SM_PER_DB 5.184f        /* 103.68 per decade of amplitude [stock] */
@@ -187,6 +190,9 @@ int status_command(int w)
     } else if (dbg_left) {
       dbg_left--;
       f[0] = dbg_word;
+      arm_send(f, 1);
+    } else if (keyer_hold() >= 0) {
+      f[0] = 0x18000000 | keyer_hold() << 16;
       arm_send(f, 1);
     } else if (tx_comp_meter() >= 0) {
       f[0] = 0x14000000 | tx_comp_meter() << 16;

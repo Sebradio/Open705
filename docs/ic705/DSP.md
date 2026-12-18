@@ -1402,11 +1402,43 @@ routes to SPORT3B.
   S-meter. [HW, 2026-12-18, 14.2 MHz, 10 %] a tone at 0.25: 0.08 W
   without, 0.89 W at level 5, 1.11 W at level 10 with the meter at
   7.6 dB.
-- CW and RTTY: a carrier (RTTY's mark only, no keying yet).
+- CW: the carrier follows the keyer's envelope (below). RTTY: a carrier
+  (its mark only, no keying yet).
 - Every mode has 5 ms raised-cosine ramps.
 - The digital modes send nothing yet.
 
 **PTT.** The microphone's PTT (P5_5, high when pressed) keys the transmitter for as long as it is held, 3 minutes at most (`drivers/radio.c`).
+
+**The CW key and keyer** (ours; src/dsp/keyer.c, `drivers/radio.c` key
+section) [HW, 2026-12-17]:
+- The KEY jack: tip = dot (and a straight key), ring = dash, sleeve =
+  common [SM p18]. Each side is a resistor ladder into the ARM's ADC,
+  shared with the external keypad: AN4 (SKYS) the tip, AN5 (DSHK) the
+  ring. Released 1023, the keypad's levels 412..880, the paddle closed
+  about 110; under 300 is pressed.
+- The ARM reads both every 2 ms (the radio task's loop) in CW, and sends
+  the paddle when it changes: `69 00 00 0p`, bit 0 dot, bit 1 dash
+  (swapped already for a reversed paddle).
+- Its settings: `68 0k vvvv`, k = 0 KEY SPEED (WPM), 1 the key type
+  (0 ELEC-KEY, 1 BUG-KEY, 2 STRAIGHT), 2 Iambic B, 3 the dash ratio x 10
+  (28..45), 4 the rise time ms, 5 the side tone level %, 6 the pitch Hz,
+  7 BK-IN, 8 BK-IN's delay in dots x 10, 9 on (the keyer in use: CW and
+  our DSP). Sent when they change, and all again after a mode change.
+  CW PITCH also sets the receiver's BFO (the `11` word) with our DSP.
+- The DSP times the elements to the sample: a dot 1.2 s / WPM, the
+  space a dot, a dash ratio x a dot; raised-cosine edges over the rise
+  time. CW's carrier follows that envelope while transmitting; the side
+  tone (the envelope x the level, at the pitch) goes to the speaker and
+  the headset, transmitting or not. With BK-IN off the paddle makes the
+  side tone alone (practice), and keys the carrier while the PTT holds
+  the transmitter.
+- BK-IN (semi break-in): the paddle pressed starts a transmission; the
+  keyer remembers what the paddles do until the transmit bit has been on
+  12 ms (the ARM's TX start takes about 60 ms, the PA's bias last), so
+  the first element is late, never short. While transmitting, the status
+  word's type 1 carries subtype 2 (bits 27..26), bit 16 1 while the
+  keyer still wants the transmitter: sending, or within the delay of the
+  last element. At 0 the ARM ends the transmission.
 
 ## Transmit meters and their calibration  (2026-12-11)
 

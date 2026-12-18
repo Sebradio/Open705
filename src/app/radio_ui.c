@@ -79,6 +79,7 @@
 #include "status_bar.h"
 #include "theme.h"
 #include "bt.h"
+#include "charger.h"
 #include "usb.h"
 #include "warn.h"
 #include "wifi.h"
@@ -475,13 +476,13 @@ static void knob_push(void)
 /* What stock puts in the MULTI column, mode by mode (the stock screens in
  * the emulator, 2026-12-10). Most are transmit settings: they are kept
  * and saved, but do nothing while transmit is locked. */
-enum { M_NONE, M_RF_POWER, M_MIC_GAIN, M_COMP, M_MONITOR, M_KEY_SPEED, M_CW_PITCH, M_TPF };
+enum { M_NONE, M_RF_POWER, M_MIC_GAIN, M_COMP, M_MONITOR, M_KEY_SPEED, M_CW_PITCH, M_TPF, M_BKIN_DELAY };
 
 static const uint8_t multi_places[RADIO_MODES][UI_MULTI_PLACES] = {
     [RADIO_LSB]  = { M_RF_POWER, M_MIC_GAIN, M_COMP, M_MONITOR },
     [RADIO_USB]  = { M_RF_POWER, M_MIC_GAIN, M_COMP, M_MONITOR },
-    [RADIO_CW]   = { M_RF_POWER, M_KEY_SPEED, M_CW_PITCH, M_NONE },
-    [RADIO_CWR]  = { M_RF_POWER, M_KEY_SPEED, M_CW_PITCH, M_NONE },
+    [RADIO_CW]   = { M_RF_POWER, M_KEY_SPEED, M_CW_PITCH, M_BKIN_DELAY },
+    [RADIO_CWR]  = { M_RF_POWER, M_KEY_SPEED, M_CW_PITCH, M_BKIN_DELAY },
     [RADIO_RTTY] = { M_RF_POWER, M_TPF, M_NONE, M_MONITOR },
     [RADIO_AM]   = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
     [RADIO_FM]   = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
@@ -563,6 +564,11 @@ static void multi_values(void)
             format(it->value, sizeof it->value, "%dHz", s.cw_pitch);
             it->level = (s.cw_pitch - 300) * 100 / (900 - 300);
             break;
+        case M_BKIN_DELAY:              /* the CW keyer's (radio_key), dots */
+            it->name = "BK-IN DELAY";
+            format(it->value, sizeof it->value, "%d.%d", radio_key.delay10 / 10, radio_key.delay10 % 10);
+            it->level = (radio_key.delay10 - 20) * 100 / (130 - 20);
+            break;
         case M_TPF:
             it->name = "TPF";
             format(it->value, sizeof it->value, "%s", s.tpf ? "ON" : "OFF");
@@ -591,6 +597,11 @@ static void multi_adjust(int k, int steps)
     case M_KEY_SPEED: s.key_wpm = clamp(s.key_wpm + steps, 6, 48); break;
     case M_CW_PITCH:  s.cw_pitch = clamp(s.cw_pitch + steps * 5, 300, 900); break;
     case M_TPF:       s.tpf = !s.tpf; break;
+    case M_BKIN_DELAY:
+        radio_key.delay10 = clamp(radio_key.delay10 + steps, 20, 130);
+        radio_ui_keyer_save();
+        multi_values();
+        return;
     default:          return;
     }
     s.multi_saved = 1;
@@ -598,7 +609,26 @@ static void multi_adjust(int k, int steps)
     radio_mic_gain = s.mic_gain;        /* to the DSP (radio.c, mic_word) */
     radio_comp_level = s.comp;          /* and COMP's level (comp_word) */
     radio_tx_power = s.rf_power;        /* the drive (radio.c tx_drive_of, issue #14) */
+    radio_key.wpm = s.key_wpm;          /* the keyer (radio.c radio_key_poll) */
+    radio_key.pitch = s.cw_pitch;
     multi_values();
+}
+
+void radio_ui_keyer_save(void)
+{
+    struct settings s;
+
+    settings_get(&s);
+    s.keyer_saved = 1;
+    s.key_type = (uint8_t)radio_key.type;
+    s.key_reverse = (uint8_t)radio_key.reverse;
+    s.key_iambic_a = (uint8_t)radio_key.iambic_a;
+    s.key_ratio = (uint8_t)radio_key.ratio10;
+    s.key_rise = (uint8_t)radio_key.rise_ms;
+    s.key_side = (uint8_t)radio_key.side;
+    s.key_bkin = (uint8_t)radio_key.bkin;
+    s.key_delay = (uint8_t)radio_key.delay10;
+    settings_set(&s);
 }
 
 static void open_multi_popup(void)
@@ -741,9 +771,9 @@ static void open_filter_popup(void)
 /* ------------------------------------------------------------ FUNC popup */
 
 /* the tiles: in the analog modes P.AMP, NB, NR, NOTCH, then COMP on the
- * second row; in the digital voice modes P.AMP, CALL and HISTORY (NB, NR,
- * NOTCH and COMP are not theirs) */
-enum { F_PREAMP, F_NB, F_NR, F_NOTCH, F_COMP, F_CALL, F_HISTORY, F_COUNT };
+ * second row (in CW BK-IN there instead); in the digital voice modes
+ * P.AMP, CALL and HISTORY (NB, NR, NOTCH and COMP are not theirs) */
+enum { F_PREAMP, F_NB, F_NR, F_NOTCH, F_COMP, F_CALL, F_HISTORY, F_BKIN, F_COUNT };
 static const char *const preamp_names[RADIO_PREAMPS] = { "P.AMP1", "P.AMP2", "OFF", "ATT" };
 static int func_state[F_COUNT];         /* what the popup shows */
 static int func_tiles[UI_FUNC_MAX], func_n;     /* the popup's tiles: F_* */
@@ -751,7 +781,7 @@ static int func_tiles[UI_FUNC_MAX], func_n;     /* the popup's tiles: F_* */
 static void func_item(int i, struct ui_func_item *it)
 {
     static const char *const names[F_COUNT] = { "P.AMP", "NB", "NR", "NOTCH", "COMP", "CALL",
-                                                "HISTORY" };
+                                                "HISTORY", "BK-IN" };
     static char comp[8];
     static const int func[F_NOTCH + 1] = { RADIO_FUNC_PREAMP, RADIO_FUNC_NB, RADIO_FUNC_NR,
                                            RADIO_FUNC_NOTCH };
@@ -773,6 +803,12 @@ static void func_item(int i, struct ui_func_item *it)
         if (v)
             lv_snprintf(comp, sizeof comp, "ON %d", s.comp);
         it->value = v ? comp : "OFF";
+        it->on = v;
+        return;
+    }
+    if (i == F_BKIN) {                  /* CW, our DSP's keyer: semi break-in */
+        it->enabled = radio.rx && dsp_from_sd;
+        it->value = v ? "BK-IN" : "OFF";
         it->on = v;
         return;
     }
@@ -824,6 +860,9 @@ static void func_tapped(int tile)
             s.comp_on = (uint8_t)func_state[i];
             settings_set(&s);
             radio_comp_on = func_state[i];      /* to the DSP (radio.c comp_word) */
+        } else if (i == F_BKIN) {
+            radio_key.bkin = func_state[i];     /* radio.c radio_key_poll */
+            radio_ui_keyer_save();
         }
     }
     func_item(i, &it);
@@ -839,6 +878,7 @@ static void open_func_popup(void)
     func_state[F_NR] = radio.nr;
     func_state[F_NOTCH] = radio.notch;
     func_state[F_COMP] = radio_comp_on;
+    func_state[F_BKIN] = radio_key.bkin;
     func_state[F_CALL] = call_ui_show();
     func_n = 0;
     if (RADIO_MODE_DV(tuned_mode())) {
@@ -847,7 +887,8 @@ static void open_func_popup(void)
         func_tiles[func_n++] = F_HISTORY;
     } else {
         for (int i = F_PREAMP; i <= F_COMP; i++)
-            func_tiles[func_n++] = i;
+            func_tiles[func_n++] = i == F_COMP && (tuned_mode() == RADIO_CW || tuned_mode() == RADIO_CWR)
+                                   ? F_BKIN : i;
     }
     for (int t = 0; t < func_n; t++)
         func_item(func_tiles[t], &items[t]);
@@ -1392,6 +1433,55 @@ static int local_minutes(void)
 }
 
 /* the status bar's icons (status_bar.h) */
+/* the battery and the source for the status bar (charger.c, which
+ * charger_poll() reads once a second) */
+static void battery_state(struct ui_status *st)
+{
+    struct settings s;
+    int p = charger_percent(), pw = charger_power();
+
+    settings_get(&s);
+    st->batt_pct = p;
+    st->batt_none = charger_no_battery();
+    st->batt_charging = charger.charging;
+    st->batt_bars = s.batt_bars;
+    st->batt_dim = p >= 0 && p <= 5 && !charger.charging && (xTaskGetTickCount() / pdMS_TO_TICKS(500)) % 2;
+    st->power = pw == CHARGER_ON_DC ? UI_PWR_DC : pw == CHARGER_ON_USB ? UI_PWR_USB : UI_PWR_BATTERY;
+}
+
+/* Notes when the source comes or goes, and when the battery runs low:
+ * BATTERY LOW once under 15 %, BATTERY EMPTY once under 5 % (again
+ * after it has been charged over 20 %) */
+static void battery_notes(void)
+{
+    static int power = -1, warned;      /* warned: 15 or 5, the last note's */
+    static unsigned polls;
+    int p = charger_percent(), pw = charger_power();
+    char t[40];
+
+    if (charger.polls == polls || charger.polls < 3)
+        return;                         /* a new reading, once it has settled */
+    polls = charger.polls;
+    if (power >= 0 && pw != power)
+        menu_ui_note(pw == CHARGER_ON_DC ? "DC POWER" : pw == CHARGER_ON_USB ? "USB POWER" : "ON BATTERY");
+    power = pw;
+    if (p < 0 || charger.charging || pw == CHARGER_ON_DC) {
+        if (p > 20)
+            warned = 0;
+        return;
+    }
+    if (p <= 5 && warned != 5) {
+        warned = 5;
+        menu_ui_note_in("BATTERY EMPTY: charge it", UI_RED);
+    } else if (p <= 15 && !warned) {
+        warned = 15;
+        lv_snprintf(t, sizeof t, "BATTERY LOW  %d%%", p);
+        menu_ui_note_in(t, UI_AMBER);
+    } else if (p > 20) {
+        warned = 0;
+    }
+}
+
 static void icon_states(struct ui_status *st)
 {
     static struct wifi_status w;        /* static: it holds the scan list */
@@ -1424,9 +1514,10 @@ static void get(int bind, struct ui_value *v)
     case B_STATUS:
         status = (struct ui_status){
             .tx = radio_tx.on != 0,
-            .volts_x10 = radio_vd_mv < 0 ? -1 : (radio_vd_mv + 50) / 100,
+            .tx_ok = radio_tx_possible() != 0,
             .minutes = local_minutes(),
         };
+        battery_state(&status);
         icon_states(&status);
         v->ptr = &status;
         break;
@@ -1999,10 +2090,11 @@ void radio_ui_update(void)
                 lv_snprintf(t, sizeof t, "%s", (const char *)radio_tx_refused);
             else
                 lv_snprintf(t, sizeof t, "No %s: SET > My Station", (const char *)radio_tx_refused);
-            menu_ui_note(t);
+            menu_ui_note_in(t, radio_tx_refused_band ? UI_RED : UI_CYAN);
         }
     }
     tx_warning();
+    battery_notes();
     if (ui_span_popup_is_open()) {      /* the span and edges as they are now */
         struct ui_span_view v = span_view();
 

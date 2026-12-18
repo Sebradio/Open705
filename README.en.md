@@ -28,7 +28,7 @@ switch-on, the radio starts the stock firmware as usual.
 | 200–400 MHz receive | A range stock does not open; receive only |
 | More digital voice | DMR, YSF, P25, NXDN (4800/9600) and M17, receive and transmit; stock has D-STAR only |
 | Built-in web page | The screen, receive audio, touch, keys and dials in a browser; nothing to install |
-| Power page | SET > Battery: charger state, battery voltage, charge and discharge current, external supply |
+| Power | The status bar shows the battery's charge (a percentage or bars, as chosen), charging, and DC or USB power; SET > Battery the voltages, currents and the USB port's kind; a note when the battery runs low, and no transmitting on an empty battery without DC |
 | Automatic reference calibration | The reference oscillator calibrated against WWV or CHU |
 | Command line | Over USB or Wi-Fi (TCP 7050): program updates, screenshots, the log, simulated input |
 | TCI, receive only | Frequency, mode, S-meter and receive audio over Wi-Fi (TCP 40001) for SDR and decoding programs that speak TCI; `TCI=ON` in `WIFI.TXT` or `wifi tci on`; off by default; transmit commands are refused, and so is tuning while transmitting |
@@ -93,7 +93,7 @@ Menu items and keys not yet implemented show "not yet".
 
 | Area | Status |
 |---|---|
-| Transmit | FM and the digital modes work; every band has been checked into a dummy load at low power. SSB and AM have an ALC (speech peaks reach RF POWER on every band; AM never over-modulates), and SSB has COMP, the speech compressor (switched in FUNCTION, its compression on the COMP meter); microphone gain calibration and TBW (fixed at 300–2700 Hz) are missing. CW and RTTY only send a carrier while PTT is held: no key, keyer or FSK yet |
+| Transmit | FM and the digital modes work; every band has been checked into a dummy load at low power. SSB and AM have an ALC (speech peaks reach RF POWER on every band; AM never over-modulates), and SSB has COMP, the speech compressor (switched in FUNCTION, its compression on the COMP meter); microphone gain calibration and TBW (fixed at 300–2700 Hz) are missing. CW has a key and keyer (ELEC-KEY Iambic A/B, BUG-KEY, STRAIGHT; MENU > KEYER), a side tone and BK-IN semi break-in (switched in FUNCTION, its delay in MULTI); no full break-in (F-BK-IN) or keyer memories yet. RTTY only sends a carrier while PTT is held: no FSK yet |
 | Bluetooth | New devices cannot be paired; a headset paired under the stock firmware works as it is |
 | Wi-Fi | The web page cannot transmit yet; no CI-V over LAN, so RS-BA1 and Icom's apps cannot connect |
 | CI-V, USB audio | Not yet; USB is used only for program updates and the command line |

@@ -13,17 +13,24 @@
 
 #define LBL_X   14
 #define VAL_X   180                     /* "Charging (Power ON)" is long */
-#define ROW_H   28
+#define ROW_H   26
 #define KEY_H   34
 
-enum { K_OFF, K_ON, K_RETURN };
+enum { K_CHARGE, K_RETURN };
+
+/* a switch: its two choices' names either side, the right one when on */
+struct sw {
+    lv_obj_t *track, *knob, *left, *right;
+};
 
 static struct {
     lv_obj_t *root;
     int top, h;
-    lv_obj_t *k_off, *k_on, *state, *batt, *charge, *dis, *src, *kind;
+    struct sw charge;                   /* Charging (Power ON): OFF ON */
+    lv_obj_t *display;                  /* Battery Display: a choice, Percent or Bars */
+    lv_obj_t *power, *state, *batt, *current, *src, *kind;
     unsigned polls;                     /* charger.polls, as shown */
-    int on_shown;
+    int on_shown, bars_shown;
     void (*exit)(void);
 } b;
 
@@ -53,6 +60,51 @@ static lv_obj_t *row(int i, const char *name)
     return l;
 }
 
+#define SW_W 46
+#define SW_H 24
+
+/* row @i's switch, a touch on it: @id to on_key */
+static void switch_make(struct sw *w, int i, int id, const char *left, const char *right)
+{
+    int y = b.top + 6 + i * ROW_H, lw;
+
+    w->left = ui_text(b.root, &ui_font_bold_16, UI_DIM, left);
+    lv_obj_set_pos(w->left, VAL_X, y + 2);
+    lw = 36;                            /* the same for every switch: their tracks in line */
+    w->track = ui_box(b.root, VAL_X + lw + 8, y, SW_W, SW_H);
+    lv_obj_set_style_radius(w->track, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(w->track, LV_OPA_COVER, 0);
+    lv_obj_add_flag(w->track, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(w->track, 12);
+    lv_obj_add_event_cb(w->track, on_key, LV_EVENT_CLICKED, (void *)(intptr_t)id);
+    w->knob = ui_box(w->track, 2, 2, SW_H - 4, SW_H - 4);
+    lv_obj_set_style_radius(w->knob, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(w->knob, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(w->knob, ui_c(UI_FG), 0);
+    lv_obj_remove_flag(w->knob, LV_OBJ_FLAG_CLICKABLE);
+    w->right = ui_text(b.root, &ui_font_bold_16, UI_DIM, right);
+    lv_obj_set_pos(w->right, VAL_X + lw + 8 + SW_W + 8, y + 2);
+}
+
+/* on: the knob right, the track cyan, the right name lit */
+static void switch_show(struct sw *w, int on)
+{
+    lv_obj_set_style_bg_color(w->track, ui_c(on ? UI_CYAN : UI_FAINT), 0);
+    lv_obj_set_x(w->knob, on ? SW_W - SW_H + 2 : 2);
+    lv_obj_set_style_text_color(w->left, ui_c(on ? UI_DIM : UI_FG), 0);
+    lv_obj_set_style_text_color(w->right, ui_c(on ? UI_FG : UI_DIM), 0);
+}
+
+static void set_bars(int bars)
+{
+    struct settings s;
+
+    settings_get(&s);
+    s.batt_bars = (uint8_t)bars;
+    settings_set(&s);
+    b.polls--;
+}
+
 /* the switch, into the settings; the charger follows at its next poll */
 static void set_on(int on)
 {
@@ -68,17 +120,51 @@ static void set_on(int on)
 static void on_key(lv_event_t *e)
 {
     switch ((int)(intptr_t)lv_event_get_user_data(e)) {
-    case K_OFF:
-        set_on(0);
-        break;
-    case K_ON:
-        set_on(1);
+    case K_CHARGE:
+        set_on(!charger.enabled);
         break;
     default:
         if (b.exit)
             b.exit();
         break;
     }
+}
+
+static void on_display(lv_event_t *e)
+{
+    set_bars(lv_dropdown_get_selected(lv_event_get_target(e)) == 1);
+}
+
+/* Battery Display: a drop-down (a choice of styles, not on or off), in
+ * the theme's colours */
+static lv_obj_t *display_make(int i)
+{
+    lv_obj_t *d = lv_dropdown_create(b.root), *list;
+
+    lv_dropdown_set_options_static(d, "Percent\nBars");
+    lv_dropdown_set_symbol(d, "\xE2\x96\xBC");      /* our fonts have no LVGL symbols */
+    lv_obj_set_pos(d, VAL_X, b.top + 4 + i * ROW_H);
+    lv_obj_set_size(d, 130, 26);
+    lv_obj_set_style_pad_ver(d, 2, 0);
+    lv_obj_set_style_pad_hor(d, 8, 0);
+    lv_obj_set_style_radius(d, 4, 0);
+    lv_obj_set_style_bg_color(d, ui_c(UI_PANEL_HI), 0);
+    lv_obj_set_style_border_color(d, ui_c(UI_EDGE), 0);
+    lv_obj_set_style_border_width(d, 1, 0);
+    lv_obj_set_style_text_color(d, ui_c(UI_FG), 0);
+    lv_obj_set_style_text_font(d, &ui_font_bold_16, 0);
+    lv_obj_set_ext_click_area(d, 6);
+    lv_obj_add_event_cb(d, on_display, LV_EVENT_VALUE_CHANGED, 0);
+    list = lv_dropdown_get_list(d);
+    lv_obj_set_style_bg_color(list, ui_c(UI_PANEL_HI), 0);
+    lv_obj_set_style_border_color(list, ui_c(UI_CYAN), 0);
+    lv_obj_set_style_border_width(list, 1, 0);
+    lv_obj_set_style_radius(list, 4, 0);
+    lv_obj_set_style_text_color(list, ui_c(UI_FG), 0);
+    lv_obj_set_style_text_font(list, &ui_font_bold_16, 0);
+    lv_obj_set_style_bg_color(list, ui_c(0x0E6A80), LV_PART_SELECTED | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(list, ui_c(0x0E6A80), LV_PART_SELECTED | LV_STATE_PRESSED);
+    return d;
 }
 
 /* mV as "6.91 V" */
@@ -99,17 +185,18 @@ void battery_ui_build(lv_obj_t *root, int top, void (*exit)(void))
     ky = b.h - KEY_H - 4;
 
     row(0, "Charging (Power ON)");
-    b.k_off = key(root, VAL_X, top + 6, 64, 26, K_OFF, "OFF");
-    b.k_on = key(root, VAL_X + 68, top + 6, 64, 26, K_ON, "ON");
-    b.state = row(1, "State");
-    b.batt = row(2, "Battery");
-    b.charge = row(3, "Charge");
-    b.dis = row(4, "Discharge");
-    b.src = row(5, "Source");
-    b.kind = row(6, "Source Kind");
+    switch_make(&b.charge, 0, K_CHARGE, "OFF", "ON");
+    row(1, "Battery Display");
+    b.display = display_make(1);
+    b.power = row(2, "Power Source");
+    b.batt = row(3, "Battery");
+    b.state = row(4, "State");
+    b.current = row(5, "Current");
+    b.src = row(6, "Input");
+    b.kind = row(7, "USB Port");
     ui_return_icon(key(root, LV_HOR_RES - 10 - UI_POPUP_RETURN_W, ky, UI_POPUP_RETURN_W, KEY_H,
                        K_RETURN, ""));
-    b.on_shown = -1;
+    b.on_shown = b.bars_shown = -1;
     b.polls = charger.polls - 1;        /* the first update draws all */
     battery_ui_update();
 }
@@ -121,14 +208,19 @@ void battery_ui_closed(void)
 
 void battery_ui_update(void)
 {
-    /* the source's kind (charger.c: from the USB charger detector) */
-    static const char *const kinds[] = {
-        "Unknown", "USB port", "1 A charger", "1.5 A charger", "2 A charger", "2.8 A source",
+    /* the USB port's, the detector's register 3 bits 3..0 (MAX14656's
+     * charger type, BC1.2 and Apple's; stock's input limits for them,
+     * charger.c DETECT, agree: 500, 1500, 1500, 500, 1000, 2000 mA) */
+    static const char *const usb_kinds[16] = {
+        "nothing", "PC port", "PC port, charging", "USB charger", "Apple", "Apple", "Apple", "special",
+        "-", "-", "-", "-", "Apple", "-", "-", "-",
     };
     const struct charger_state *c = &charger;
     const char *state;
     uint32_t colour;
     char t[64], v[16];
+    struct settings s;
+    int pw = charger_power(), pct = charger_percent();
 
     if (!b.root || c->polls == b.polls)
         return;
@@ -136,9 +228,25 @@ void battery_ui_update(void)
 
     if (c->enabled != b.on_shown) {
         b.on_shown = c->enabled;
-        ui_tile_style(b.k_off, c->enabled ? UI_TILE_NORMAL : UI_TILE_CYAN);
-        ui_tile_style(b.k_on, c->enabled ? UI_TILE_CYAN : UI_TILE_NORMAL);
+        switch_show(&b.charge, c->enabled);
     }
+    settings_get(&s);
+    if (s.batt_bars != b.bars_shown) {
+        b.bars_shown = s.batt_bars;
+        lv_dropdown_set_selected(b.display, s.batt_bars ? 1 : 0);
+    }
+
+    /* DC or USB from the input's voltage (charger.h CHARGER_DC_MV) */
+    if (!c->ok)
+        format(t, sizeof t, "-");
+    else if (pw == CHARGER_ON_DC)
+        format(t, sizeof t, "DC  %d.%d V", c->vbus_mv / 1000, c->vbus_mv % 1000 / 100);
+    else if (pw == CHARGER_ON_USB)
+        format(t, sizeof t, "USB  %d.%d V", c->vbus_mv / 1000, c->vbus_mv % 1000 / 100);
+    else
+        format(t, sizeof t, "Battery");
+    lv_label_set_text(b.power, t);
+    lv_obj_set_style_text_color(b.power, ui_c(pw == CHARGER_ON_BATTERY ? UI_FG : UI_CYAN), 0);
 
     if (!c->ok)
         state = "The charger does not answer", colour = UI_RED;
@@ -155,17 +263,30 @@ void battery_ui_update(void)
     lv_label_set_text(b.state, state);
     lv_obj_set_style_text_color(b.state, ui_c(colour), 0);
 
-    /* as the status bar shows it (BTVIN), else the charger's ADC */
-    volts(v, sizeof v, radio_vd_mv > 0 ? radio_vd_mv : c->vbat_mv);
-    lv_label_set_text(b.batt, c->ok || radio_vd_mv > 0 ? v : "-");
-
-    if (c->ok && c->charge_ma)
-        format(t, sizeof t, "%d mA  (set %d mA)", c->ichg_ma, c->charge_ma);
+    /* the charger's ADC (BTVIN, AN7, read 4.9 V against its 6.4 V: not
+     * the battery's) and the charge it makes */
+    volts(v, sizeof v, c->vbat_mv);
+    if (!c->ok)
+        format(t, sizeof t, "-");
+    else if (charger_no_battery())
+        format(t, sizeof t, "none");
+    else if (pct >= 0)
+        format(t, sizeof t, "%d %%   %s", pct, v);
     else
-        format(t, sizeof t, c->ok ? "%d mA" : "-", c->ichg_ma);
-    lv_label_set_text(b.charge, t);
-    format(t, sizeof t, c->ok ? "%d mA" : "-", c->idchg_ma);
-    lv_label_set_text(b.dis, t);
+        format(t, sizeof t, "%s", v);
+    lv_label_set_text(b.batt, t);
+    lv_obj_set_style_text_color(b.batt, ui_c(pct < 0 ? UI_FG : pct <= 5 ? UI_RED : pct <= 15 ? UI_AMBER
+                                                                     : UI_GREEN), 0);
+
+    if (!c->ok)
+        format(t, sizeof t, "-");
+    else if (c->ichg_ma)
+        format(t, sizeof t, "%d mA in  (set %d mA)", c->ichg_ma, c->charge_ma);
+    else if (c->idchg_ma)
+        format(t, sizeof t, "%d mA out", c->idchg_ma);
+    else
+        format(t, sizeof t, "0 mA");
+    lv_label_set_text(b.current, t);
 
     if (c->ok && c->source) {
         /* at its limit (the input's voltage or current held down): amber */
@@ -173,11 +294,17 @@ void battery_ui_update(void)
                c->iin_ma, c->status & CHARGER_LIMITED ? "  (at its limit)" : "");
         lv_label_set_text(b.src, t);
         lv_obj_set_style_text_color(b.src, ui_c(c->status & CHARGER_LIMITED ? UI_AMBER : UI_FG), 0);
-        format(t, sizeof t, "%s (%d mA)", kinds[c->type], c->input_ma);   /* the input limit */
-        lv_label_set_text(b.kind, t);
     } else {
         lv_label_set_text(b.src, c->ok ? "none" : "-");
         lv_obj_set_style_text_color(b.src, ui_c(UI_DIM), 0);
-        lv_label_set_text(b.kind, "-");
+    }
+    /* the USB charger detector's (MAX14656: D+ D-, BC1.2): what is on the
+     * USB port, whatever else powers the radio */
+    if (c->ok && c->usb_code >= 0 && (c->usb_code & 15)) {
+        format(t, sizeof t, "%s (%d.%d A)", usb_kinds[c->usb_code & 15], c->input_ma / 1000,
+               c->input_ma % 1000 / 100);
+        lv_label_set_text(b.kind, t);
+    } else {
+        lv_label_set_text(b.kind, c->ok && c->source ? "nothing" : "-");
     }
 }
