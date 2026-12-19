@@ -287,7 +287,9 @@ int scope_frame(int i, int q)
     float wk = win(got) * (1.0f / 2147483648.0f);
 
     re[got] = (float)si * wk;
-    im[got] = (float)sq * wk;
+    /* Stock FPGA's DFR_SCIF is mirrored like DFR_RXIF (agc.c); our FPGA
+       (rx_ours) already negates Q in trx.sv. */
+    im[got] = (rx_ours ? (float)sq : -(float)sq) * wk;
     if (++got == N) {
       got = -1;
       stage = BITREV;

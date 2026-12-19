@@ -1,8 +1,8 @@
 {
-  "version": "v0.6.1-tetra2",
-  "title": "Open705 by F4JGF v0.6.1-tetra2",
-  "updated": "2026-12-18",
-  "notes": "TETRA TMO/DMO (voix claire OpenACELP, suivi TCH, SDS/LIP) + nouvelle carte d'affichage agrandie en bas du spectre (sans couvrir la fréquence) + correctif audio AK4951.",
+  "version": "v0.6.1-tetra3",
+  "title": "Open705 by F4JGF v0.6.1-tetra3",
+  "updated": "2026-12-19",
+  "notes": "Correctif sens du spectre gauche/droite sur FPGA officiel Icom (FPGA.BIN) + TETRA TMO/DMO (voix claire OpenACELP, suivi TCH, SDS/LIP) + carte d'affichage agrandie en bas du spectre + correctif audio AK4951.",
   "files": [
     {
       "name": "APP.BIN",
@@ -13,7 +13,7 @@
     {
       "name": "DSPPROG.BIN",
       "url": "./firmware/DSPPROG.BIN",
-      "size": 58496,
+      "size": 58532,
       "default": true
     },
     {
