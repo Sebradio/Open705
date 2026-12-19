@@ -1,13 +1,13 @@
 {
-  "version": "v0.6.1-tetra3",
-  "title": "Open705 by F4JGF v0.6.1-tetra3",
+  "version": "v0.6.2-mem1",
+  "title": "Open705 by F4JGF v0.6.2-mem1",
   "updated": "2026-12-19",
-  "notes": "Correctif sens du spectre gauche/droite sur FPGA officiel Icom (FPGA.BIN) + TETRA TMO/DMO (voix claire OpenACELP, suivi TCH, SDS/LIP) + carte d'affichage agrandie en bas du spectre + correctif audio AK4951.",
+  "notes": "Mémoires & Zones complètes (250 canaux / 20 zones dans MEMORY.BIN, lecture/écriture USB bidirectionnelle get/put avec chargement à chaud), Scan Mémoires/Zones & VFO (analogique + DV/TETRA), menus activés (MEMORY, DV MEMORY, SCAN, AUDIO, METER, MPAD, SET > Display / DV Set / Bluetooth / SD Card), éditeur Web USB Mémoires & Zones, plus garde de redémarrage à chaud sub-CPU et TETRA TMO/DMO.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1103804,
+      "size": 1129288,
       "default": true
     },
     {
@@ -19,7 +19,7 @@
     {
       "name": "BOOT.BIN",
       "url": "./firmware/BOOT.BIN",
-      "size": 84404,
+      "size": 84984,
       "default": false
     }
   ]

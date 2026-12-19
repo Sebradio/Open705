@@ -44,6 +44,8 @@
 #include "ids.h"
 #include "call_log.h"
 #include "call_ui.h"
+#include "mem.h"
+#include "scan.h"
 #include "dsp_files.h"
 #include "settings.h"
 #include "sublink.h"
@@ -53,6 +55,7 @@
 #include "netcon.h"
 #include "web.h"
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
+#include "../modes/tetra.h"
 
 #define APP_NAME "IC-705 LVGL 0.2 (FreeRTOS " tskKERNEL_VERSION_NUMBER ", LVGL 9.2.2)"
 
@@ -179,8 +182,22 @@ static void gui_task(void *arg)
         stats.flush_ms = lv_port_flush_ms();
 
         if (xTaskGetTickCount() - last >= pdMS_TO_TICKS(100)) {
+            struct settings bls;
+
             last += pdMS_TO_TICKS(100);
-            lcd_auto_backlight(0);
+            settings_get(&bls);
+            if (bls.bl_manual) {
+                unsigned pct = bls.bl_level ? bls.bl_level : 60;
+                unsigned lvl = pct * 416u / 100u;
+
+                if (lvl < 4)
+                    lvl = 4;
+                if (lcd_backlight_level() != lvl)
+                    lcd_backlight(lvl);
+            } else {
+                lcd_auto_backlight(0);
+            }
+            scan_poll();
             if (sublink_stats()->received != received) {
                 received = sublink_stats()->received;
                 lv_label_set_text_fmt(link, "Sub-CPU link: %u/%u frames acknowledged, %u received",
@@ -261,6 +278,7 @@ void app_switch_off(void)
     watchdog_stop();                    /* the remote task stops too; POWER may stay held */
     if (!remote_busy()) {               /* not with the card mid-write */
         settings_save();
+        mem_save();
         wifi_file_poll();               /* a Wi-Fi change not yet on the card */
     }
     for (int i = 0; i < LCD_W * LCD_H; i++)
@@ -275,6 +293,7 @@ void app_switch_off(void)
 void app_leaving(void)
 {
     wifi_leave_wait(3000);
+    mem_poll();
     wifi_file_poll();
 }
 
@@ -375,6 +394,10 @@ static void dsp_task(void *arg)
                 radio_key.delay10 = s.key_delay;
         }
         radio_tx_power = s.multi_saved ? s.rf_power : 100;  /* RF POWER as the MULTI popup shows it */
+        radio_audio_out = s.audio_out <= 3 ? s.audio_out : 0;
+        radio_wfm_mono = s.wfm_mono ? 1 : 0;
+        tetra_mode_set_dmo_only(s.tetra_dmo ? 1 : 0);
+        tetra_mode_set_follow(s.tetra_nofollow ? 0 : 1);
         if (s.rx_saved) {
             radio.rf_gain = s.rf;       /* goes out with radio_set() */
             radio_sql(s.sql);
@@ -387,6 +410,7 @@ static void dsp_task(void *arg)
                 radio_filter_put(m, &f);
             }
         radio_set(radio_ui_start_hz(), radio_ui_start_mode());
+        radio_sub_resend();             /* force sub-CPU LO + FPGA NCO on warm restart */
         scope_start();
         /* the span left, else stock's in WFM: +-25 kHz */
         radio_scope_span(s.scope_khz ? s.scope_khz : 50);
@@ -431,6 +455,7 @@ static void card_ready(void)
     dsp_files_load();                   /* first: the dsp task waits for it */
     ui_cmd_started();
     call_log_load();
+    mem_load();
     wifi_file_load();
 }
 
@@ -439,6 +464,7 @@ static void card_poll(void)
 {
     ids_poll();
     call_log_poll();
+    mem_poll();
     wifi_file_poll();
 }
 

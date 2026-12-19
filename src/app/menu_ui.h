@@ -20,6 +20,9 @@
 
 void menu_ui_open(void);                /* the MENU key */
 void menu_ui_quick(void);               /* the QUICK key */
+void menu_ui_open_mem(void);            /* KEY_MIC_VM: open MEMORY */
+void menu_ui_open_scan(void);           /* KEY_SCAN: open SCAN */
+void menu_ui_open_mpad(void);           /* KEY_MPAD: open MPAD */
 int menu_ui_is_open(void);
 /* the keys and dials while a page is open: 1 if taken */
 int menu_ui_input(const struct input_event *e);

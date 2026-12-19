@@ -21,11 +21,14 @@
     "BOOT.BIN": "Chargeur SD (boot)",
     "FPGA.BIN": "Bitstream FPGA Icom",
     "FPGATEST.BIN": "Bitstream FPGA Open705",
+    "MEMORY.BIN": "Mémoires & Zones",
+    "CALLLOG.BIN": "Historique appels DV",
     "IDS.BIN": "Base d'identifiants DMR/Ham",
     "WIFI.TXT": "Configuration Wi-Fi",
     "SETTINGS.BIN": "Réglages sauvegardés",
+    "SETTINGS.BAK": "Sauvegarde réglages",
     "TETRAIDS.BIN": "Base d'IDs TETRA",
-    "LAYOUT.JSC": "Mise en page écran",
+    "LAYOUT.JSN": "Mise en page écran",
   };
 
   /* ---- CRC-32 (IEEE 802.3, identical to zlib.crc32 & Open705 lib.c) ---- */
@@ -327,6 +330,35 @@
       });
     }
 
+    getFile(name, onProgress) {
+      return this.enqueue(async () => {
+        if (!this.connected) throw new Error("IC-705 non connecté");
+        const upName = name.toUpperCase();
+        if (!isValid83(upName)) throw new Error(`Nom 8.3 invalide : ${upName}`);
+        this.buf = new Uint8Array(0);
+        await this.writeText(`get ${upName}\r`);
+        await this.readUntil([CRLF_BYTES], 4000); // echo
+        const hdr = await this.readUntil([CRLF_BYTES, PROMPT_BYTES], 6000);
+        const line = this.dec.decode(hdr.data).replace(/\r/g, "").replace(PROMPT, "").trim();
+        const parts = line.split(/\s+/);
+        if (parts.length !== 4 || parts[0] !== "get") {
+          if (hdr.mark !== PROMPT_BYTES) {
+            try { await this.readUntil([PROMPT_BYTES], 2000); } catch (_) {}
+          }
+          throw new Error(line || `Impossible de lire ${upName}`);
+        }
+        const size = parseInt(parts[2], 10);
+        const wantCrc = parts[3].toLowerCase().padStart(8, "0");
+        const raw = size > 0 ? await this.readExact(size, 30000, onProgress) : new Uint8Array(0);
+        await this.readUntil([PROMPT_BYTES], 5000);
+        const gotCrc = hex8(crc32(raw));
+        if (gotCrc !== wantCrc) {
+          throw new Error(`CRC-32 invalide pour ${upName} (${gotCrc} != ${wantCrc})`);
+        }
+        return raw;
+      });
+    }
+
     captureShot(onProgress) {
       return this.enqueue(async () => {
         if (!this.connected) throw new Error("IC-705 non connecté");
@@ -463,8 +495,9 @@
     const controls = [
       elRestart, elRun, elBtnLs, elTermIn, elTermSend, elBtnTune,
       elBtnTetraPoll, elBtnFollow, elBtnDmo, elBtnTetraReset, elBtnShot,
+      $("btn-mem-read"), $("btn-mem-write"),
     ];
-    controls.forEach((c) => { c.disabled = !on; });
+    controls.forEach((c) => { if (c) c.disabled = !on; });
     document.querySelectorAll(".quick-cmd").forEach((b) => { b.disabled = !on; });
     updateFlashButtons();
   }
@@ -777,9 +810,26 @@
           <td class="mono"><strong>${r.name}</strong></td>
           <td><span class="role-tag">${isDir ? "Dossier" : roleOf(r.name)}</span></td>
           <td class="num">${isDir ? "&lt;dir&gt;" : fmtSize(r.size)}</td>
-          <td class="act">${isDir ? "" : `<button type="button" class="btn btn-danger btn-sm">Supprimer</button>`}</td>
+          <td class="act">${isDir ? "" : `<button type="button" class="btn btn-ghost btn-sm btn-sd-get" title="Télécharger depuis la carte SD">DL</button> <button type="button" class="btn btn-danger btn-sm btn-sd-del">Suppr.</button>`}</td>
         `;
-        const delBtn = tr.querySelector("button");
+        const getBtn = tr.querySelector(".btn-sd-get");
+        if (getBtn) {
+          getBtn.addEventListener("click", async () => {
+            getBtn.disabled = true;
+            try {
+              appendTerm(`[GET] Lecture de ${r.name}…\n`);
+              const data = await radio.getFile(r.name);
+              downloadBlob(new Blob([data], { type: "application/octet-stream" }), r.name);
+              appendTerm(`[GET] ${r.name} téléchargé (${data.length} o)\n`);
+            } catch (err) {
+              appendTerm(`[ERREUR GET] ${err.message}\n`);
+              alert(`Lecture impossible : ${err.message}`);
+            } finally {
+              getBtn.disabled = false;
+            }
+          });
+        }
+        const delBtn = tr.querySelector(".btn-sd-del");
         if (delBtn) {
           delBtn.addEventListener("click", async () => {
             const warn = PROTECTED_FILES.has(r.name.toUpperCase())
@@ -1008,6 +1058,760 @@
   });
   $("btn-term-clear").addEventListener("click", () => { elTermOut.textContent = ""; });
 
+  /* =====================================================================
+   * MEMORY & ZONE EDITOR (\IC-705\MEMORY.BIN)
+   * ===================================================================== */
+  const MEM_MAX_ZONES = 20;
+  const MEM_MAX_CHANS = 250;
+  const MEM_HDR_SIZE = 16;
+  const MEM_ZONE_SIZE = 16;
+  const MEM_CHAN_SIZE = 88;
+
+  const MEM_F_SKIP = 0x01;
+  const MEM_F_RX_ONLY = 0x02;
+  const MEM_F_GROUP = 0x04;
+  const MEM_F_TETRA_DMO = 0x08;
+  const MEM_F_TETRA_NOFOLLOW = 0x10;
+  const MEM_F_FILT_SOFT = 0x20;
+
+  const MODE_NAMES = [
+    "LSB", "USB", "CW", "CW-R", "RTTY", "AM", "FM", "WFM",
+    "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "TETRA",
+  ];
+  const CTCSS_TONES = [
+    0, 67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8, 97.4,
+    100.0, 103.5, 107.2, 110.9, 114.8, 118.8, 123.0, 127.3, 131.8, 136.5, 141.3,
+    146.2, 151.4, 156.7, 162.2, 167.9, 173.8, 179.9, 186.2, 192.8, 203.5, 206.5,
+    210.7, 218.1, 225.7, 229.1, 233.6, 241.8, 250.3, 254.1,
+  ];
+
+  let memZones = ["General"];
+  let memChans = [];
+  let memSelectedZone = -1; // -1 = all
+  let memEditingIdx = -1;   // -1 = new, >=0 = edit index
+  let memDirty = false;
+  let memChecked = new Set();
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function writeFixedStr(buf, off, len, str) {
+    const enc = new TextEncoder().encode((str || "").slice(0, len - 1));
+    buf.fill(0, off, off + len);
+    buf.set(enc.subarray(0, len - 1), off);
+  }
+
+  function readFixedStr(buf, off, len) {
+    let end = off;
+    while (end < off + len && buf[end] !== 0) end++;
+    return new TextDecoder("utf-8", { fatal: false }).decode(buf.subarray(off, end));
+  }
+
+  function encodeMemoryBin(zones, chans) {
+    const nz = Math.max(1, Math.min(MEM_MAX_ZONES, zones.length));
+    const nc = Math.min(MEM_MAX_CHANS, chans.length);
+    const total = MEM_HDR_SIZE + nz * MEM_ZONE_SIZE + nc * MEM_CHAN_SIZE;
+    const out = new Uint8Array(total);
+    const dv = new DataView(out.buffer);
+
+    for (let i = 0; i < 8; i++) out[i] = "IC705MEM".charCodeAt(i);
+    out[8] = 1; // version
+    out[9] = nz;
+    dv.setUint16(10, nc, true);
+
+    let off = MEM_HDR_SIZE;
+    for (let z = 0; z < nz; z++) {
+      writeFixedStr(out, off, MEM_ZONE_SIZE, zones[z] || `Zone ${z + 1}`);
+      off += MEM_ZONE_SIZE;
+    }
+
+    for (let i = 0; i < nc; i++) {
+      const c = chans[i];
+      writeFixedStr(out, off, 16, c.name || "");
+      dv.setUint32(off + 16, (c.rx_hz >>> 0), true);
+      dv.setUint32(off + 20, (c.tx_hz >>> 0), true);
+      out[off + 24] = c.mode & 0xff;
+      out[off + 25] = Math.min(nz - 1, c.zone || 0);
+      out[off + 26] = c.flags & 0xff;
+      out[off + 27] = c.dup & 0xff;
+      dv.setUint16(off + 28, c.filter_hz || 0, true);
+      out[off + 30] = c.step_idx || 0;
+      out[off + 31] = c.preamp || 0;
+      out[off + 32] = Math.min(100, c.tx_power || 0);
+      out[off + 33] = c.dm_cc || 0;
+      out[off + 34] = c.dm_ts || 0;
+      out[off + 35] = 0;
+      dv.setUint16(off + 36, c.ctcss_tx || 0, true);
+      dv.setUint16(off + 38, c.ctcss_rx || 0, true);
+      dv.setUint16(off + 40, c.p25_nac || 0, true);
+      dv.setUint16(off + 42, 0, true);
+      dv.setUint32(off + 44, (c.tg >>> 0), true);
+      writeFixedStr(out, off + 48, 9, c.dstar_ur || "");
+      writeFixedStr(out, off + 57, 9, c.dstar_rpt1 || "");
+      writeFixedStr(out, off + 66, 9, c.dstar_rpt2 || "");
+      off += MEM_CHAN_SIZE;
+    }
+
+    const sum = crc32(out.subarray(MEM_HDR_SIZE));
+    dv.setUint32(12, sum, true);
+    return out;
+  }
+
+  function decodeMemoryBin(bytes) {
+    if (bytes.length < MEM_HDR_SIZE) throw new Error("Fichier MEMORY.BIN trop court");
+    const magic = new TextDecoder().decode(bytes.subarray(0, 8));
+    if (magic !== "IC705MEM") throw new Error(`En-tête invalide (${magic})`);
+    const ver = bytes[8];
+    if (ver !== 1) throw new Error(`Version MEMORY.BIN non supportée (${ver})`);
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const nz = bytes[9];
+    const nc = dv.getUint16(10, true);
+    const wantCrc = dv.getUint32(12, true);
+    const expectedLen = MEM_HDR_SIZE + nz * MEM_ZONE_SIZE + nc * MEM_CHAN_SIZE;
+    if (nz < 1 || nz > MEM_MAX_ZONES || nc > MEM_MAX_CHANS || bytes.length !== expectedLen) {
+      throw new Error(`Structure MEMORY.BIN invalide (${nz} zones, ${nc} canaux, ${bytes.length} o)`);
+    }
+    const gotCrc = crc32(bytes.subarray(MEM_HDR_SIZE));
+    if (gotCrc !== wantCrc) throw new Error(`CRC-32 invalide (${hex8(gotCrc)} != ${hex8(wantCrc)})`);
+
+    const zones = [];
+    let off = MEM_HDR_SIZE;
+    for (let z = 0; z < nz; z++) {
+      zones.push(readFixedStr(bytes, off, MEM_ZONE_SIZE) || `Zone ${z + 1}`);
+      off += MEM_ZONE_SIZE;
+    }
+    const chans = [];
+    for (let i = 0; i < nc; i++) {
+      chans.push({
+        name: readFixedStr(bytes, off, 16),
+        rx_hz: dv.getUint32(off + 16, true),
+        tx_hz: dv.getUint32(off + 20, true),
+        mode: bytes[off + 24],
+        zone: bytes[off + 25],
+        flags: bytes[off + 26],
+        dup: bytes[off + 27],
+        filter_hz: dv.getUint16(off + 28, true),
+        step_idx: bytes[off + 30],
+        preamp: bytes[off + 31],
+        tx_power: bytes[off + 32],
+        dm_cc: bytes[off + 33],
+        dm_ts: bytes[off + 34],
+        ctcss_tx: dv.getUint16(off + 36, true),
+        ctcss_rx: dv.getUint16(off + 38, true),
+        p25_nac: dv.getUint16(off + 40, true),
+        tg: dv.getUint32(off + 44, true),
+        dstar_ur: readFixedStr(bytes, off + 48, 9),
+        dstar_rpt1: readFixedStr(bytes, off + 57, 9),
+        dstar_rpt2: readFixedStr(bytes, off + 66, 9),
+      });
+      off += MEM_CHAN_SIZE;
+    }
+    return { zones, chans };
+  }
+
+  function populateCtcssSelect(sel) {
+    sel.innerHTML = CTCSS_TONES.map((t) =>
+      `<option value="${Math.round(t * 10)}">${t === 0 ? "Aucun" : `${t.toFixed(1)} Hz`}</option>`
+    ).join("");
+  }
+  populateCtcssSelect($("ed-ctcss-tx"));
+  populateCtcssSelect($("ed-ctcss-rx"));
+
+  function fmtMhz(hz) {
+    return (hz / 1e6).toFixed(5);
+  }
+
+  function parseMhz(str) {
+    const v = parseFloat(String(str || "").trim().replace(",", "."));
+    return Number.isFinite(v) && v > 0 ? Math.round(v * 1e6) : 0;
+  }
+
+  function summarizeChanParams(c) {
+    const parts = [];
+    if (c.dup === 1 && c.tx_hz) parts.push(`DUP- (${((c.rx_hz - c.tx_hz) / 1e6).toFixed(3)})`);
+    else if (c.dup === 2 && c.tx_hz) parts.push(`DUP+ (${((c.tx_hz - c.rx_hz) / 1e6).toFixed(3)})`);
+    else if (c.dup === 3 && c.tx_hz) parts.push(`TX ${fmtMhz(c.tx_hz)}`);
+
+    if (c.mode === 6) {
+      if (c.ctcss_tx) parts.push(`T ${(c.ctcss_tx / 10).toFixed(1)}`);
+      if (c.ctcss_rx) parts.push(`TSQL ${(c.ctcss_rx / 10).toFixed(1)}`);
+    } else if (c.mode === 8) {
+      if (c.dstar_ur) parts.push(`UR:${c.dstar_ur}`);
+      if (c.dstar_rpt1) parts.push(`R1:${c.dstar_rpt1}`);
+    } else if (c.mode === 9) {
+      parts.push(`CC${c.dm_cc}`);
+      if (c.dm_ts) parts.push(`TS${c.dm_ts}`);
+      if (c.tg) parts.push(`${(c.flags & MEM_F_GROUP) ? "TG" : "PC"} ${c.tg}`);
+    } else if (c.mode === 10) {
+      if (c.dm_cc) parts.push(`DG-ID ${c.dm_cc}`);
+    } else if (c.mode === 11) {
+      if (c.p25_nac) parts.push(`NAC ${c.p25_nac.toString(16).toUpperCase()}`);
+      if (c.tg) parts.push(`TG ${c.tg}`);
+    } else if (c.mode === 12) {
+      parts.push(`CAN ${c.dm_cc}`);
+      if (c.dstar_ur) parts.push(`DST:${c.dstar_ur}`);
+    } else if (c.mode === 13 || c.mode === 14) {
+      if (c.dm_cc) parts.push(`RAN ${c.dm_cc}`);
+      if (c.tg) parts.push(`TG ${c.tg}`);
+    } else if (c.mode === 15) {
+      parts.push((c.flags & MEM_F_TETRA_DMO) ? "DMO seul" : "TMO+DMO");
+      parts.push((c.flags & MEM_F_TETRA_NOFOLLOW) ? "Follow OFF" : "Follow ON");
+      if (c.tg) parts.push(`SSI ${c.tg}`);
+    }
+    if (c.filter_hz) parts.push(`BW ${(c.filter_hz / 1000).toFixed(1)}k`);
+    if (c.tx_power) parts.push(`${c.tx_power}%`);
+    return parts.join(" • ") || "—";
+  }
+
+  function updateMemStatus(note) {
+    const el = $("mem-status");
+    const base = `${memChans.length}/${MEM_MAX_CHANS} canaux • ${memZones.length} zone${memZones.length > 1 ? "s" : ""}`;
+    el.textContent = note ? `${base} • ${note}` : (memDirty ? `${base} • Non envoyé` : base);
+    el.className = `status-pill ${memDirty ? "status-warn" : "status-ok"}`;
+  }
+
+  function renderZones() {
+    const bar = $("zone-bar");
+    bar.innerHTML = "";
+    const allBtn = document.createElement("button");
+    allBtn.type = "button";
+    allBtn.className = `zone-pill ${memSelectedZone === -1 ? "active" : ""}`;
+    allBtn.innerHTML = `Toutes <span class="z-cnt">(${memChans.length})</span>`;
+    allBtn.addEventListener("click", () => { memSelectedZone = -1; renderMemAll(); });
+    bar.appendChild(allBtn);
+
+    memZones.forEach((zn, zi) => {
+      const cnt = memChans.filter((c) => c.zone === zi).length;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `zone-pill ${memSelectedZone === zi ? "active" : ""}`;
+      b.innerHTML = `Z${zi + 1} ${escapeHtml(zn)} <span class="z-cnt">(${cnt})</span>`;
+      b.addEventListener("click", () => { memSelectedZone = zi; renderMemAll(); });
+      bar.appendChild(b);
+    });
+
+    $("btn-zone-rename").disabled = memSelectedZone < 0;
+    $("btn-zone-del").disabled = memSelectedZone < 0 || memZones.length <= 1;
+
+    const opts = memZones.map((zn, zi) => `<option value="${zi}">Z${zi + 1}: ${escapeHtml(zn)}</option>`).join("");
+    $("ed-zone").innerHTML = opts;
+    $("bulk-zone-select").innerHTML = opts;
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]));
+  }
+
+  function renderMemTable() {
+    const tb = $("mem-tbody");
+    const q = $("mem-search").value.trim().toLowerCase();
+    const fMode = parseInt($("mem-filter-mode").value, 10);
+
+    const visible = [];
+    memChans.forEach((c, idx) => {
+      if (memSelectedZone >= 0 && c.zone !== memSelectedZone) return;
+      if (fMode >= 0 && c.mode !== fMode) return;
+      if (q) {
+        const hay = `${c.name} ${fmtMhz(c.rx_hz)} ${MODE_NAMES[c.mode] || ""} ${memZones[c.zone] || ""} ${summarizeChanParams(c)}`.toLowerCase();
+        if (!hay.includes(q)) return;
+      }
+      visible.push({ c, idx });
+    });
+
+    if (!visible.length) {
+      tb.innerHTML = `<tr><td colspan="9" class="muted">Aucun canal affiché. Cliquez sur <strong>+ Nouveau canal</strong>, <strong>+ Exemples FR</strong> ou <strong>Lire depuis IC-705</strong>.</td></tr>`;
+      updateBulkButtons();
+      return;
+    }
+
+    tb.innerHTML = "";
+    visible.forEach(({ c, idx }) => {
+      const tr = document.createElement("tr");
+      const flagsHtml =
+        ((c.flags & MEM_F_SKIP) ? `<span class="flag-badge flag-skip">SKIP</span>` : "") +
+        ((c.flags & MEM_F_RX_ONLY) ? `<span class="flag-badge flag-rx">RX</span>` : "");
+      tr.innerHTML = `
+        <td><input type="checkbox" class="chk-mem-row" data-idx="${idx}" ${memChecked.has(idx) ? "checked" : ""}></td>
+        <td class="mono muted">${idx + 1}</td>
+        <td><strong>${escapeHtml(c.name || "(sans nom)")}</strong></td>
+        <td><span class="role-tag">Z${c.zone + 1} ${escapeHtml(memZones[c.zone] || "")}</span></td>
+        <td class="num">${fmtMhz(c.rx_hz)}</td>
+        <td class="mono"><strong>${MODE_NAMES[c.mode] || c.mode}</strong></td>
+        <td class="small muted">${escapeHtml(summarizeChanParams(c))}</td>
+        <td>${flagsHtml || "<span class=\"muted\">—</span>"}</td>
+        <td class="act">
+          <button type="button" class="btn btn-ghost btn-sm btn-ed" title="Éditer">Édit</button>
+          <button type="button" class="btn btn-ghost btn-sm btn-up" title="Monter">&uarr;</button>
+          <button type="button" class="btn btn-ghost btn-sm btn-dn" title="Descendre">&darr;</button>
+          <button type="button" class="btn btn-ghost btn-sm btn-dup" title="Dupliquer">&#x2398;</button>
+          <button type="button" class="btn btn-danger btn-sm btn-del" title="Supprimer">&times;</button>
+        </td>
+      `;
+      tr.querySelector(".chk-mem-row").addEventListener("change", (e) => {
+        if (e.target.checked) memChecked.add(idx);
+        else memChecked.delete(idx);
+        updateBulkButtons();
+      });
+      tr.querySelector(".btn-ed").addEventListener("click", () => openEditor(idx));
+      tr.querySelector(".btn-up").addEventListener("click", () => {
+        if (idx > 0) {
+          [memChans[idx - 1], memChans[idx]] = [memChans[idx], memChans[idx - 1]];
+          memDirty = true;
+          memChecked.clear();
+          renderMemAll();
+        }
+      });
+      tr.querySelector(".btn-dn").addEventListener("click", () => {
+        if (idx < memChans.length - 1) {
+          [memChans[idx + 1], memChans[idx]] = [memChans[idx], memChans[idx + 1]];
+          memDirty = true;
+          memChecked.clear();
+          renderMemAll();
+        }
+      });
+      tr.querySelector(".btn-dup").addEventListener("click", () => {
+        if (memChans.length >= MEM_MAX_CHANS) return alert("Limite de 250 canaux atteinte.");
+        memChans.splice(idx + 1, 0, { ...c });
+        memDirty = true;
+        renderMemAll();
+      });
+      tr.querySelector(".btn-del").addEventListener("click", () => {
+        memChans.splice(idx, 1);
+        memDirty = true;
+        memChecked.clear();
+        renderMemAll();
+      });
+      tb.appendChild(tr);
+    });
+    updateBulkButtons();
+  }
+
+  function updateBulkButtons() {
+    const any = memChecked.size > 0;
+    $("btn-bulk-zone").disabled = !any;
+    $("btn-bulk-del").disabled = !any;
+  }
+
+  function renderMemAll(note) {
+    renderZones();
+    renderMemTable();
+    updateMemStatus(note);
+  }
+
+  function syncEditorFieldVisibility() {
+    const m = parseInt($("ed-mode").value, 10);
+    const dup = parseInt($("ed-dup").value, 10);
+    const show = (cls, on) => document.querySelectorAll(`.${cls}`).forEach((el) => { el.hidden = !on; });
+    show("ed-grp-tx", m !== 7 && m !== 15);
+    show("ed-grp-fm", m === 6);
+    show("ed-grp-dmr", m === 9);
+    show("ed-grp-dstar", m === 8);
+    show("ed-grp-p25", m === 11);
+    show("ed-grp-nxdn", m === 13 || m === 14);
+    show("ed-grp-m17", m === 12);
+    show("ed-grp-ysf", m === 10);
+    show("ed-grp-tetra", m === 15);
+    show("ed-grp-analog", m < 8);
+    $("ed-tx").disabled = dup === 0;
+    $("ed-tx-label").textContent = dup === 3 ? "Fréquence TX (MHz)" : "Décalage relais (MHz)";
+    if (m === 15) $("ed-rxonly").checked = true;
+  }
+
+  function openEditor(idx) {
+    memEditingIdx = idx;
+    const isNew = idx < 0;
+    const c = isNew ? {
+      name: "", rx_hz: 145500000, tx_hz: 0, mode: 6, zone: memSelectedZone >= 0 ? memSelectedZone : 0,
+      flags: MEM_F_GROUP, dup: 0, filter_hz: 0, step_idx: 0, preamp: 0, tx_power: 0,
+      dm_cc: 1, dm_ts: 1, ctcss_tx: 0, ctcss_rx: 0, p25_nac: 0x293, tg: 0,
+      dstar_ur: "CQCQCQ", dstar_rpt1: "", dstar_rpt2: "",
+    } : memChans[idx];
+
+    $("mem-editor-title").textContent = isNew ? "Nouveau canal mémoire" : `Éditer le canal #${idx + 1}`;
+    $("ed-name").value = c.name || "";
+    $("ed-zone").value = String(c.zone || 0);
+    $("ed-rx").value = fmtMhz(c.rx_hz);
+    $("ed-mode").value = String(c.mode);
+    $("ed-dup").value = String(c.dup || 0);
+    if (c.dup === 1 && c.tx_hz) $("ed-tx").value = ((c.rx_hz - c.tx_hz) / 1e6).toFixed(4);
+    else if (c.dup === 2 && c.tx_hz) $("ed-tx").value = ((c.tx_hz - c.rx_hz) / 1e6).toFixed(4);
+    else if (c.dup === 3 && c.tx_hz) $("ed-tx").value = fmtMhz(c.tx_hz);
+    else $("ed-tx").value = "";
+
+    $("ed-ctcss-tx").value = String(c.ctcss_tx || 0);
+    $("ed-ctcss-rx").value = String(c.ctcss_rx || 0);
+    $("ed-dmr-cc").value = String(c.dm_cc || 0);
+    $("ed-dmr-ts").value = String(c.dm_ts || 0);
+    $("ed-dmr-tg").value = String(c.tg || 0);
+    $("ed-dmr-group").checked = (c.flags & MEM_F_GROUP) !== 0;
+
+    $("ed-dstar-ur").value = c.dstar_ur || "CQCQCQ";
+    $("ed-dstar-r1").value = c.dstar_rpt1 || "";
+    $("ed-dstar-r2").value = c.dstar_rpt2 || "";
+
+    $("ed-p25-nac").value = (c.p25_nac || 0x293).toString(16).toUpperCase();
+    $("ed-p25-tg").value = String(c.tg || 0);
+    $("ed-nxdn-ran").value = String(c.dm_cc || 0);
+    $("ed-nxdn-tg").value = String(c.tg || 0);
+    $("ed-m17-can").value = String(c.dm_cc || 0);
+    $("ed-m17-dst").value = c.dstar_ur || "ALL";
+    $("ed-ysf-dgid").value = String(c.dm_cc || 0);
+
+    $("ed-tetra-mode").value = (c.flags & MEM_F_TETRA_DMO) ? "1" : "0";
+    $("ed-tetra-tg").value = String(c.tg || 0);
+    $("ed-tetra-follow").checked = (c.flags & MEM_F_TETRA_NOFOLLOW) === 0;
+
+    $("ed-filt").value = String(c.filter_hz || 0);
+    $("ed-preamp").value = String(c.preamp || 0);
+    $("ed-pwr").value = String(c.tx_power || 0);
+    $("ed-skip").checked = (c.flags & MEM_F_SKIP) !== 0;
+    $("ed-rxonly").checked = (c.flags & MEM_F_RX_ONLY) !== 0;
+    $("ed-soft").checked = (c.flags & MEM_F_FILT_SOFT) !== 0;
+
+    syncEditorFieldVisibility();
+    $("mem-editor-card").hidden = false;
+    $("ed-name").focus();
+  }
+
+  $("ed-mode").addEventListener("change", syncEditorFieldVisibility);
+  $("ed-dup").addEventListener("change", syncEditorFieldVisibility);
+  $("btn-mem-new").addEventListener("click", () => openEditor(-1));
+  $("btn-ed-close").addEventListener("click", () => { $("mem-editor-card").hidden = true; });
+  $("btn-ed-cancel").addEventListener("click", () => { $("mem-editor-card").hidden = true; });
+
+  $("mem-editor-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const rx_hz = parseMhz($("ed-rx").value);
+    if (!rx_hz) return alert("Fréquence RX invalide (en MHz, ex: 145.600).");
+    const mode = parseInt($("ed-mode").value, 10);
+    const dup = (mode === 7 || mode === 15) ? 0 : parseInt($("ed-dup").value, 10);
+    const txVal = parseMhz($("ed-tx").value);
+    let tx_hz = 0;
+    if (dup === 1) tx_hz = Math.max(0, rx_hz - txVal);
+    else if (dup === 2) tx_hz = rx_hz + txVal;
+    else if (dup === 3) tx_hz = txVal;
+
+    let flags = 0;
+    if ($("ed-skip").checked) flags |= MEM_F_SKIP;
+    if ($("ed-rxonly").checked || mode === 15) flags |= MEM_F_RX_ONLY;
+    if (mode === 9 && $("ed-dmr-group").checked) flags |= MEM_F_GROUP;
+    if (mode === 15 && $("ed-tetra-mode").value === "1") flags |= MEM_F_TETRA_DMO;
+    if (mode === 15 && !$("ed-tetra-follow").checked) flags |= MEM_F_TETRA_NOFOLLOW;
+    if (mode < 8 && $("ed-soft").checked) flags |= MEM_F_FILT_SOFT;
+
+    let dm_cc = 0, dm_ts = 0, tg = 0, p25_nac = 0;
+    let dstar_ur = "", dstar_rpt1 = "", dstar_rpt2 = "";
+    if (mode === 9) {
+      dm_cc = parseInt($("ed-dmr-cc").value, 10) || 0;
+      dm_ts = parseInt($("ed-dmr-ts").value, 10) || 0;
+      tg = parseInt($("ed-dmr-tg").value, 10) || 0;
+    } else if (mode === 8) {
+      dstar_ur = $("ed-dstar-ur").value.trim().toUpperCase().slice(0, 8);
+      dstar_rpt1 = $("ed-dstar-r1").value.trim().toUpperCase().slice(0, 8);
+      dstar_rpt2 = $("ed-dstar-r2").value.trim().toUpperCase().slice(0, 8);
+    } else if (mode === 11) {
+      p25_nac = parseInt($("ed-p25-nac").value.trim(), 16) || 0;
+      tg = parseInt($("ed-p25-tg").value, 10) || 0;
+    } else if (mode === 13 || mode === 14) {
+      dm_cc = parseInt($("ed-nxdn-ran").value, 10) || 0;
+      tg = parseInt($("ed-nxdn-tg").value, 10) || 0;
+    } else if (mode === 12) {
+      dm_cc = parseInt($("ed-m17-can").value, 10) || 0;
+      dstar_ur = $("ed-m17-dst").value.trim().toUpperCase().slice(0, 8);
+    } else if (mode === 10) {
+      dm_cc = parseInt($("ed-ysf-dgid").value, 10) || 0;
+    } else if (mode === 15) {
+      tg = parseInt($("ed-tetra-tg").value, 10) || 0;
+    }
+
+    const ch = {
+      name: $("ed-name").value.trim().slice(0, 15),
+      rx_hz,
+      tx_hz,
+      mode,
+      zone: parseInt($("ed-zone").value, 10) || 0,
+      flags,
+      dup,
+      filter_hz: parseInt($("ed-filt").value, 10) || 0,
+      step_idx: 0,
+      preamp: parseInt($("ed-preamp").value, 10) || 0,
+      tx_power: parseInt($("ed-pwr").value, 10) || 0,
+      dm_cc,
+      dm_ts,
+      ctcss_tx: mode === 6 ? (parseInt($("ed-ctcss-tx").value, 10) || 0) : 0,
+      ctcss_rx: mode === 6 ? (parseInt($("ed-ctcss-rx").value, 10) || 0) : 0,
+      p25_nac,
+      tg,
+      dstar_ur,
+      dstar_rpt1,
+      dstar_rpt2,
+    };
+
+    if (memEditingIdx < 0) {
+      if (memChans.length >= MEM_MAX_CHANS) return alert("Limite de 250 canaux atteinte.");
+      memChans.push(ch);
+    } else {
+      memChans[memEditingIdx] = ch;
+    }
+    memDirty = true;
+    $("mem-editor-card").hidden = true;
+    renderMemAll();
+  });
+
+  /* Zone CRUD */
+  $("btn-zone-add").addEventListener("click", () => {
+    if (memZones.length >= MEM_MAX_ZONES) return alert("Maximum 20 zones atteint.");
+    const name = prompt("Nom de la nouvelle zone (15 car. max) :", `Zone ${memZones.length + 1}`);
+    if (!name || !name.trim()) return;
+    memZones.push(name.trim().slice(0, 15));
+    memSelectedZone = memZones.length - 1;
+    memDirty = true;
+    renderMemAll();
+  });
+
+  $("btn-zone-rename").addEventListener("click", () => {
+    if (memSelectedZone < 0) return;
+    const name = prompt("Nouveau nom de la zone :", memZones[memSelectedZone]);
+    if (!name || !name.trim()) return;
+    memZones[memSelectedZone] = name.trim().slice(0, 15);
+    memDirty = true;
+    renderMemAll();
+  });
+
+  $("btn-zone-del").addEventListener("click", () => {
+    if (memSelectedZone < 0 || memZones.length <= 1) return;
+    const zi = memSelectedZone;
+    if (!confirm(`Supprimer la zone "${memZones[zi]}" ? Ses canaux seront déplacés vers Z1.`)) return;
+    memZones.splice(zi, 1);
+    memChans.forEach((c) => {
+      if (c.zone === zi) c.zone = 0;
+      else if (c.zone > zi) c.zone--;
+    });
+    memSelectedZone = -1;
+    memDirty = true;
+    renderMemAll();
+  });
+
+  /* Search / Filter / Bulk actions */
+  $("mem-search").addEventListener("input", renderMemTable);
+  $("mem-filter-mode").addEventListener("change", renderMemTable);
+  $("chk-mem-all").addEventListener("change", (e) => {
+    memChecked.clear();
+    if (e.target.checked) {
+      document.querySelectorAll(".chk-mem-row").forEach((cb) => {
+        cb.checked = true;
+        memChecked.add(parseInt(cb.dataset.idx, 10));
+      });
+    } else {
+      document.querySelectorAll(".chk-mem-row").forEach((cb) => { cb.checked = false; });
+    }
+    updateBulkButtons();
+  });
+  $("btn-bulk-zone").addEventListener("click", () => {
+    const targetZ = parseInt($("bulk-zone-select").value, 10) || 0;
+    memChecked.forEach((idx) => { if (memChans[idx]) memChans[idx].zone = targetZ; });
+    memChecked.clear();
+    $("chk-mem-all").checked = false;
+    memDirty = true;
+    renderMemAll();
+  });
+  $("btn-bulk-del").addEventListener("click", () => {
+    if (!memChecked.size) return;
+    if (!confirm(`Supprimer ${memChecked.size} canal(aux) sélectionné(s) ?`)) return;
+    memChans = memChans.filter((_, idx) => !memChecked.has(idx));
+    memChecked.clear();
+    $("chk-mem-all").checked = false;
+    memDirty = true;
+    renderMemAll();
+  });
+
+  /* USB Read / Write MEMORY.BIN */
+  $("btn-mem-read").addEventListener("click", async () => {
+    const btn = $("btn-mem-read");
+    btn.disabled = true;
+    updateMemStatus("Lecture USB…");
+    try {
+      const raw = await radio.getFile("MEMORY.BIN");
+      const parsed = decodeMemoryBin(raw);
+      memZones = parsed.zones;
+      memChans = parsed.chans;
+      memSelectedZone = -1;
+      memChecked.clear();
+      memDirty = false;
+      renderMemAll("Lu depuis IC-705");
+      appendTerm(`[MEM] MEMORY.BIN lu (${raw.length} o : ${memZones.length} zones, ${memChans.length} canaux)\n`);
+    } catch (err) {
+      appendTerm(`[ERREUR MEM] ${err.message}\n`);
+      if (/no file|E_NOFILE/i.test(err.message)) {
+        updateMemStatus("Aucun MEMORY.BIN sur la SD");
+        alert("Aucun fichier MEMORY.BIN sur la carte SD pour l'instant.\nCréez vos canaux ici puis cliquez sur « Envoyer vers IC-705 ».");
+      } else {
+        updateMemStatus("Erreur lecture");
+        alert(`Erreur lecture MEMORY.BIN : ${err.message}`);
+      }
+    } finally {
+      btn.disabled = !radio.connected;
+    }
+  });
+
+  $("btn-mem-write").addEventListener("click", async () => {
+    const btn = $("btn-mem-write");
+    btn.disabled = true;
+    updateMemStatus("Envoi USB…");
+    try {
+      const bin = encodeMemoryBin(memZones, memChans);
+      const res = await radio.putFile("MEMORY.BIN", bin, Date.now());
+      appendTerm(`[MEM] ${res.message} (${res.elapsed} s)\n`);
+      const rel = await radio.command("mem reload", 5000);
+      appendTerm(`[MEM] ${rel.trim()}\n`);
+      memDirty = false;
+      renderMemAll("Synchronisé !");
+      await refreshSdList();
+    } catch (err) {
+      appendTerm(`[ERREUR MEM] ${err.message}\n`);
+      updateMemStatus("Erreur envoi");
+      alert(`Erreur envoi MEMORY.BIN : ${err.message}`);
+    } finally {
+      btn.disabled = !radio.connected;
+    }
+  });
+
+  /* Import / Export (JSON, CSV, BIN) & Starter Presets */
+  $("btn-mem-exp-json").addEventListener("click", () => {
+    const data = JSON.stringify({ version: 1, zones: memZones, channels: memChans }, null, 2);
+    downloadBlob(new Blob([data], { type: "application/json" }), "ic705-memories.json");
+  });
+
+  $("btn-mem-exp-csv").addEventListener("click", () => {
+    const hdr = "name,zone,rx_mhz,tx_mhz,mode,dup,ctcss_tx,ctcss_rx,dm_cc,dm_ts,tg,p25_nac,dstar_ur,dstar_rpt1,dstar_rpt2,filter_hz,preamp,tx_power,flags";
+    const lines = memChans.map((c) => [
+      `"${(c.name || "").replace(/"/g, "\"\"")}"`,
+      `"${(memZones[c.zone] || "General").replace(/"/g, "\"\"")}"`,
+      fmtMhz(c.rx_hz),
+      c.tx_hz ? fmtMhz(c.tx_hz) : "",
+      MODE_NAMES[c.mode] || "FM",
+      c.dup || 0,
+      c.ctcss_tx ? (c.ctcss_tx / 10).toFixed(1) : "",
+      c.ctcss_rx ? (c.ctcss_rx / 10).toFixed(1) : "",
+      c.dm_cc || 0,
+      c.dm_ts || 0,
+      c.tg || 0,
+      c.p25_nac ? c.p25_nac.toString(16).toUpperCase() : "",
+      c.dstar_ur || "",
+      c.dstar_rpt1 || "",
+      c.dstar_rpt2 || "",
+      c.filter_hz || 0,
+      c.preamp || 0,
+      c.tx_power || 0,
+      c.flags || 0,
+    ].join(","));
+    downloadBlob(new Blob([[hdr, ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" }), "ic705-memories.csv");
+  });
+
+  $("btn-mem-exp-bin").addEventListener("click", () => {
+    const bin = encodeMemoryBin(memZones, memChans);
+    downloadBlob(new Blob([bin], { type: "application/octet-stream" }), "MEMORY.BIN");
+  });
+
+  $("btn-mem-import").addEventListener("click", () => $("mem-import-input").click());
+  $("mem-import-input").addEventListener("change", async () => {
+    const file = $("mem-import-input").files[0];
+    $("mem-import-input").value = "";
+    if (!file) return;
+    try {
+      const lname = file.name.toLowerCase();
+      if (lname.endsWith(".bin")) {
+        const parsed = decodeMemoryBin(new Uint8Array(await file.arrayBuffer()));
+        memZones = parsed.zones;
+        memChans = parsed.chans;
+      } else if (lname.endsWith(".json")) {
+        const obj = JSON.parse(await file.text());
+        if (!Array.isArray(obj.zones) || !Array.isArray(obj.channels)) throw new Error("Format JSON invalide");
+        memZones = obj.zones.slice(0, MEM_MAX_ZONES).map((z) => String(z).slice(0, 15));
+        if (!memZones.length) memZones = ["General"];
+        memChans = obj.channels.slice(0, MEM_MAX_CHANS);
+      } else {
+        const text = await file.text();
+        const rows = text.split(/\r?\n/).filter((l) => l.trim());
+        if (rows.length < 2) throw new Error("CSV vide");
+        const zones = [];
+        const zoneOf = (zn) => {
+          const clean = (zn || "General").replace(/^"|"$/g, "").trim().slice(0, 15) || "General";
+          let idx = zones.indexOf(clean);
+          if (idx < 0 && zones.length < MEM_MAX_ZONES) { idx = zones.length; zones.push(clean); }
+          return idx >= 0 ? idx : 0;
+        };
+        const chans = [];
+        for (let r = 1; r < rows.length && chans.length < MEM_MAX_CHANS; r++) {
+          const cols = rows[r].split(",").map((s) => s.replace(/^"|"$/g, "").trim());
+          const rx_hz = parseMhz(cols[2]);
+          if (!rx_hz) continue;
+          const mIdx = MODE_NAMES.indexOf((cols[4] || "FM").toUpperCase());
+          chans.push({
+            name: (cols[0] || "").slice(0, 15),
+            zone: zoneOf(cols[1]),
+            rx_hz,
+            tx_hz: parseMhz(cols[3]),
+            mode: mIdx >= 0 ? mIdx : 6,
+            dup: parseInt(cols[5], 10) || 0,
+            ctcss_tx: cols[6] ? Math.round(parseFloat(cols[6]) * 10) : 0,
+            ctcss_rx: cols[7] ? Math.round(parseFloat(cols[7]) * 10) : 0,
+            dm_cc: parseInt(cols[8], 10) || 0,
+            dm_ts: parseInt(cols[9], 10) || 0,
+            tg: parseInt(cols[10], 10) || 0,
+            p25_nac: cols[11] ? parseInt(cols[11], 16) || 0 : 0,
+            dstar_ur: (cols[12] || "").slice(0, 8),
+            dstar_rpt1: (cols[13] || "").slice(0, 8),
+            dstar_rpt2: (cols[14] || "").slice(0, 8),
+            filter_hz: parseInt(cols[15], 10) || 0,
+            step_idx: 0,
+            preamp: parseInt(cols[16], 10) || 0,
+            tx_power: parseInt(cols[17], 10) || 0,
+            flags: parseInt(cols[18], 10) || 0,
+          });
+        }
+        memZones = zones.length ? zones : ["General"];
+        memChans = chans;
+      }
+      memSelectedZone = -1;
+      memDirty = true;
+      renderMemAll("Importé");
+    } catch (err) {
+      alert(`Erreur import : ${err.message}`);
+    }
+  });
+
+  $("btn-mem-preset").addEventListener("click", () => {
+    const ensureZone = (name) => {
+      let i = memZones.indexOf(name);
+      if (i < 0 && memZones.length < MEM_MAX_ZONES) { i = memZones.length; memZones.push(name); }
+      return i >= 0 ? i : 0;
+    };
+    const zVhf = ensureZone("VHF-UHF FR");
+    const zPmr = ensureZone("PMR446");
+    const zDv = ensureZone("Numerique DV");
+    const zTet = ensureZone("TETRA");
+    const samples = [
+      { name: "VHF Appel FM", rx_hz: 145500000, tx_hz: 0, mode: 6, zone: zVhf, flags: 0, dup: 0, filter_hz: 15000, step_idx: 0, preamp: 0, tx_power: 50, dm_cc: 0, dm_ts: 0, ctcss_tx: 0, ctcss_rx: 0, p25_nac: 0, tg: 0, dstar_ur: "", dstar_rpt1: "", dstar_rpt2: "" },
+      { name: "UHF Appel FM", rx_hz: 433500000, tx_hz: 0, mode: 6, zone: zVhf, flags: 0, dup: 0, filter_hz: 15000, step_idx: 0, preamp: 0, tx_power: 50, dm_cc: 0, dm_ts: 0, ctcss_tx: 0, ctcss_rx: 0, p25_nac: 0, tg: 0, dstar_ur: "", dstar_rpt1: "", dstar_rpt2: "" },
+      { name: "PMR446 Ch1", rx_hz: 446006250, tx_hz: 0, mode: 6, zone: zPmr, flags: MEM_F_RX_ONLY, dup: 0, filter_hz: 10000, step_idx: 0, preamp: 0, tx_power: 0, dm_cc: 0, dm_ts: 0, ctcss_tx: 0, ctcss_rx: 0, p25_nac: 0, tg: 0, dstar_ur: "", dstar_rpt1: "", dstar_rpt2: "" },
+      { name: "PMR446 Ch8", rx_hz: 446093750, tx_hz: 0, mode: 6, zone: zPmr, flags: MEM_F_RX_ONLY, dup: 0, filter_hz: 10000, step_idx: 0, preamp: 0, tx_power: 0, dm_cc: 0, dm_ts: 0, ctcss_tx: 0, ctcss_rx: 0, p25_nac: 0, tg: 0, dstar_ur: "", dstar_rpt1: "", dstar_rpt2: "" },
+      { name: "DMR Direct FR", rx_hz: 433450000, tx_hz: 0, mode: 9, zone: zDv, flags: MEM_F_GROUP, dup: 0, filter_hz: 0, step_idx: 0, preamp: 0, tx_power: 50, dm_cc: 1, dm_ts: 1, ctcss_tx: 0, ctcss_rx: 0, p25_nac: 0, tg: 208, dstar_ur: "", dstar_rpt1: "", dstar_rpt2: "" },
+      { name: "D-STAR Simplex", rx_hz: 433400000, tx_hz: 0, mode: 8, zone: zDv, flags: 0, dup: 0, filter_hz: 0, step_idx: 0, preamp: 0, tx_power: 50, dm_cc: 0, dm_ts: 0, ctcss_tx: 0, ctcss_rx: 0, p25_nac: 0, tg: 0, dstar_ur: "CQCQCQ", dstar_rpt1: "", dstar_rpt2: "" },
+      { name: "TETRA 427.9625", rx_hz: 427962500, tx_hz: 0, mode: 15, zone: zTet, flags: MEM_F_RX_ONLY, dup: 0, filter_hz: 0, step_idx: 0, preamp: 0, tx_power: 0, dm_cc: 0, dm_ts: 0, ctcss_tx: 0, ctcss_rx: 0, p25_nac: 0, tg: 0, dstar_ur: "", dstar_rpt1: "", dstar_rpt2: "" },
+    ];
+    samples.forEach((s) => { if (memChans.length < MEM_MAX_CHANS) memChans.push(s); });
+    memDirty = true;
+    renderMemAll("Exemples ajoutés");
+  });
+
   /* Init */
+  renderMemAll();
   loadReleases();
 })();

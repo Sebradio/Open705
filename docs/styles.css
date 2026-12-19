@@ -509,3 +509,96 @@ code {
   text-align: center;
   padding-top: 8px;
 }
+
+/* Memory & Zone Editor */
+.mem-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.zone-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.zone-pill {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.zone-pill:hover { border-color: var(--cyan); color: var(--cyan); }
+.zone-pill.active {
+  background: var(--amber-dim);
+  border-color: var(--amber);
+  color: var(--amber);
+}
+.zone-pill .z-cnt {
+  opacity: 0.72;
+  font-weight: 500;
+  margin-left: 4px;
+}
+
+.mem-editor-card {
+  border-color: var(--amber);
+  background: linear-gradient(160deg, var(--panel-hi), var(--panel));
+}
+
+.ed-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 900px) { .ed-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .ed-grid { grid-template-columns: 1fr; } }
+
+.ed-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ed-field label {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.ed-field .input-text, .ed-field .input-select {
+  width: 100%;
+  min-width: 0;
+}
+.ed-flags-row {
+  grid-column: span 2;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding-top: 16px;
+}
+.ed-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.flag-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  margin-right: 4px;
+}
+.flag-skip { background: var(--amber-dim); color: var(--amber); }
+.flag-rx { background: rgba(56, 189, 248, 0.14); color: var(--cyan); }
+.mem-table .act { white-space: nowrap; }
+.sd-table .act { width: 175px; white-space: nowrap; }

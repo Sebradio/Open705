@@ -26,6 +26,8 @@
 #include "keys.h"
 #include "call_log.h"
 #include "call_ui.h"
+#include "mem.h"
+#include "scan.h"
 #include "voc_cmd.h"
 #include "radio.h"
 #include "radio_ui.h"
@@ -496,9 +498,156 @@ static int cmd_wifi(int argc, char **argv)
     return CMD_OK;
 }
 
+/* "mem": memory channels and zones (\IC-705\MEMORY.BIN) */
+static int cmd_mem(int argc, char **argv)
+{
+    int r;
+
+    if (!argc || same_text(argv[0], "list")) {
+        int nz = mem_zone_count(), nc = mem_count();
+        char zn[MEM_NAME_LEN];
+        struct mem_chan c;
+
+        say("MEMORY.BIN: %d zones, %d/%d channels (active %d)\n", nz, nc, MEM_MAX_CHANS,
+            mem_active() >= 0 ? mem_active() + 1 : 0);
+        for (int z = 0; z < nz; z++) {
+            mem_zone_get(z, zn, sizeof zn);
+            say("  Z%d: %s\n", z + 1, zn);
+        }
+        for (int i = 0; i < nc; i++) {
+            if (!mem_get(i, &c))
+                continue;
+            say("  %3d [Z%d] %lu.%05lu MHz %s  %s%s%s\n", i + 1, c.zone + 1,
+                (unsigned long)(c.rx_hz / 1000000u), (unsigned long)(c.rx_hz % 1000000u / 10u),
+                mem_mode_name(c.mode), c.name, (c.flags & MEM_F_SKIP) ? " [SKIP]" : "",
+                (c.flags & MEM_F_RX_ONLY) ? " [RX]" : "");
+        }
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "reload")) {
+        r = mem_reload();
+        if (r)
+            say("error: %s: %s\n", MEM_FILE, error_name(r));
+        else
+            say("ok %d zones, %d channels reloaded\n", mem_zone_count(), mem_count());
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "save")) {
+        r = mem_save();
+        if (r)
+            say("error: %s: %s\n", MEM_FILE, error_name(r));
+        else
+            say("ok %d zones, %d channels saved\n", mem_zone_count(), mem_count());
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "clear")) {
+        mem_clear();
+        r = mem_save();
+        if (r)
+            say("cleared in RAM (save: %s)\n", error_name(r));
+        else
+            say("ok cleared and saved\n");
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "add")) {
+        int z = 0, ok = 1;
+
+        if (argc >= 2)
+            z = (int)parse_number(argv[1], 10, &ok) - 1;
+        if (!ok || z < 0 || z >= mem_zone_count())
+            return CMD_USAGE;
+        r = mem_add_current(z);
+        if (r < 0)
+            say("error: memory full\n");
+        else
+            say("ok added channel #%d\n", r + 1);
+        return CMD_OK;
+    }
+    if (argc == 2 && (same_text(argv[0], "recall") || same_text(argv[0], "del") ||
+                      same_text(argv[0], "skip"))) {
+        int ok, idx = (int)parse_number(argv[1], 10, &ok) - 1;
+
+        if (!ok || idx < 0 || idx >= mem_count())
+            return CMD_USAGE;
+        if (same_text(argv[0], "recall")) {
+            if (mem_apply(idx) < 0)
+                say("error: cannot tune channel #%d\n", idx + 1);
+            else
+                say("ok recalled channel #%d\n", idx + 1);
+        } else if (same_text(argv[0], "del")) {
+            mem_delete(idx);
+            say("ok deleted channel #%d\n", idx + 1);
+        } else {
+            int sk = mem_toggle_skip(idx);
+            say("ok channel #%d skip %s\n", idx + 1, sk ? "on" : "off");
+        }
+        return CMD_OK;
+    }
+    return CMD_USAGE;
+}
+
+/* "scan": memory/zone and VFO range scanner */
+static int cmd_scan(int argc, char **argv)
+{
+    if (!argc || same_text(argv[0], "status")) {
+        say("scan: %s, resume %s, sq %d dB, hits %lu",
+            scan.kind == SCAN_MEM ? "MEM" : scan.kind == SCAN_VFO ? "VFO" : "OFF",
+            scan_resume_name(scan.resume), scan.sq_db, (unsigned long)scan.hits);
+        if (scan.kind == SCAN_MEM)
+            say(", zone %d, ch #%d%s", scan.zone + 1, scan.chan_idx + 1, scan.paused ? " (PAUSED)" : "");
+        else if (scan.kind == SCAN_VFO)
+            say(", %lu..%lu Hz step %lu%s", (unsigned long)scan.vfo_lo, (unsigned long)scan.vfo_hi,
+                (unsigned long)scan.vfo_step, scan.paused ? " (PAUSED)" : "");
+        say("\n");
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "stop")) {
+        scan_stop();
+        say("ok stopped\n");
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "skip")) {
+        scan_skip_current();
+        say("ok skipped\n");
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "mem") || same_text(argv[0], "dv")) {
+        int z = -1, ok = 1;
+
+        if (argc >= 2)
+            z = (int)parse_number(argv[1], 10, &ok) - 1;
+        if (!ok)
+            return CMD_USAGE;
+        if (scan_start_mem(z, same_text(argv[0], "dv")) < 0)
+            say("error: no scannable channels\n");
+        else
+            say("ok scanning memories\n");
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "vfo") && argc >= 4) {
+        int ok1, ok2, ok3;
+        uint32_t lo = parse_number(argv[1], 10, &ok1);
+        uint32_t hi = parse_number(argv[2], 10, &ok2);
+        uint32_t st = parse_number(argv[3], 10, &ok3);
+
+        if (!ok1 || !ok2 || !ok3)
+            return CMD_USAGE;
+        if (scan_start_vfo(lo, hi, st, radio.mode) < 0)
+            say("error: invalid VFO range\n");
+        else
+            say("ok scanning VFO %lu..%lu Hz\n", (unsigned long)lo, (unsigned long)hi);
+        return CMD_OK;
+    }
+    return CMD_USAGE;
+}
+
 const struct remote_command ui_commands[] = {
     { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|warn|touch X Y [MS]|key NAME|dial NAME N", 1,
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
+    { "mem", "[list|reload|save|clear|add [Z]|recall N|del N|skip N]", 0,
+      "memory channels and zones (\\IC-705\\MEMORY.BIN, mem.c)", cmd_mem },
+    { "scan", "[mem [Z]|dv [Z]|vfo LO_HZ HI_HZ STEP_HZ|stop|skip|status]", 0,
+      "memory/zone or VFO range scanner (scan.c)", cmd_scan },
     { "call", "[show OFF|LINE|CARD]", 0, "the digital voice call now, or the last (drivers/call_rx.c); how it shows", cmd_call },
     { "refcal", "[start|stop|meas]", 0, "the reference's calibration; meas: a carrier near here, measured (refcal.c)", cmd_refcal },
     { "key", "[S]", 0, "the KEY jack's dot and dash ladders (AN4, AN5) for S seconds", cmd_key },

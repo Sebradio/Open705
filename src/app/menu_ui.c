@@ -6,11 +6,19 @@
  * look (theme.h). The tiles' pictures are ours: a few lines each. */
 #include "FreeRTOS.h"
 #include "task.h"
+#include "bt.h"
+#include "call_log.h"
 #include "call_ui.h"
 #include "dials.h"
 #include "gps_ui.h"
+#include "mem.h"
+#include "mem_ui.h"
+#include "meter_ui.h"
 #include "radio.h"
 #include "refcal_ui.h"
+#include "remote.h"
+#include "scan.h"
+#include "scan_ui.h"
 #include "wifi_ui.h"
 #include "battery_ui.h"
 #include "keys.h"
@@ -20,6 +28,7 @@
 #include "popup.h"
 #include "settings.h"
 #include "theme.h"
+#include "../modes/tetra.h"
 
 #define TOP      23                     /* under the status bar */
 #define BAR_H    22                     /* the title bar */
@@ -238,7 +247,8 @@ static void on_icon_draw(lv_event_t *e)
 
 /* ------------------------------------------------------------ what the pages hold */
 
-enum act { A_NONE, A_SCOPE, A_SET, A_HISTORY, A_GPS, A_MYST, A_KEYER };
+enum act { A_NONE, A_SCOPE, A_SET, A_HISTORY, A_GPS, A_MYST, A_KEYER,
+           A_AUDIO, A_METER, A_MEMORY, A_SCAN, A_MPAD, A_DVMEM };
 
 struct tile_def {
     const char *name;
@@ -247,11 +257,11 @@ struct tile_def {
 };
 
 static const struct tile_def menu_tiles[2][10] = {
-    { { "SCOPE", I_SCOPE, A_SCOPE }, { "AUDIO", I_AUDIO, A_NONE }, { "VOICE", I_VOICE, A_NONE },
-      { "METER", I_METER, A_NONE }, { "SWR", I_SWR, A_NONE }, { "MEMORY", I_MEMORY, A_NONE },
-      { "SCAN", I_SCAN, A_NONE }, { "MPAD", I_MPAD, A_NONE }, { "RECORD", I_RECORD, A_NONE },
+    { { "SCOPE", I_SCOPE, A_SCOPE }, { "AUDIO", I_AUDIO, A_AUDIO }, { "VOICE", I_VOICE, A_NONE },
+      { "METER", I_METER, A_METER }, { "SWR", I_SWR, A_NONE }, { "MEMORY", I_MEMORY, A_MEMORY },
+      { "SCAN", I_SCAN, A_SCAN }, { "MPAD", I_MPAD, A_MPAD }, { "RECORD", I_RECORD, A_NONE },
       { "SET", I_SET, A_SET } },
-    { { "DV MEMORY", I_DVMEM, A_NONE }, { "CS", I_CS, A_MYST }, { "CD", I_CD, A_HISTORY },
+    { { "DV MEMORY", I_DVMEM, A_DVMEM }, { "CS", I_CS, A_MYST }, { "CD", I_CD, A_HISTORY },
       { "DV A-RPLY", I_REPLY, A_NONE }, { "DV GW", I_GW, A_NONE }, { "PICTURE", I_PICTURE, A_NONE },
       { "GPS", I_GPS, A_GPS }, { "DTMF", I_DTMF, A_NONE }, { "PRESET", I_PRESET, A_NONE },
       { "SET", I_SET, A_SET } },
@@ -276,10 +286,16 @@ static const char *const set_groups[] = {
 };
 #define N_SET ((int)(sizeof set_groups / sizeof set_groups[0]))
 
+#define SET_TONE 0                      /* "Tone Control/TBW": Audio page (P_AUDIO) */
 #define SET_FUNC 1                      /* "Function": its page (P_FUNC) */
 #define SET_MYST 2                      /* "My Station": its page (P_MYST) */
+#define SET_DV   3                      /* "DV Set": its page (P_DVSET) */
+#define SET_LOG  5                      /* "QSO/RX Log": opens RX History */
+#define SET_DISP 7                      /* "Display": its page (P_DISP) */
 #define SET_TIME 8                      /* "Time Set": its page (P_TIME) */
+#define SET_BT   9                      /* "Bluetooth Set": its page (P_BT) */
 #define SET_WLAN 10                     /* "WLAN Set": its page (P_WLAN, wifi_ui.c) */
+#define SET_SD   11                     /* "SD Card": its page (P_SDCARD) */
 #define SET_BATT 13                     /* "Battery": its page (P_BATT, battery_ui.c) */
 
 /* the QUICK MENU's items */
@@ -288,13 +304,15 @@ enum { Q_HISTORY, Q_CALL, Q_N };
 /* ------------------------------------------------------------ the pages */
 
 enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME, P_FUNC, P_REF, P_WLAN, P_BATT,
-            P_MYST, P_KEYER };
+            P_MYST, P_KEYER, P_MEM, P_DVMEM, P_SCAN, P_METER, P_AUDIO, P_MPAD, P_DISP, P_DVSET,
+            P_BT, P_SDCARD };
 /* the pages that are lists */
 #define IS_LIST(p) ((p) == P_SET || (p) == P_QUICK || (p) == P_TIME || (p) == P_FUNC || (p) == P_MYST || \
-                    (p) == P_KEYER)
+                    (p) == P_KEYER || (p) == P_AUDIO || (p) == P_MPAD || (p) == P_DISP || \
+                    (p) == P_DVSET || (p) == P_BT || (p) == P_SDCARD)
 /* the pages whose rows' values the MAIN dial changes (a second touch:
  * on, again: off) */
-#define IS_EDIT(p) ((p) == P_TIME || (p) == P_KEYER)
+#define IS_EDIT(p) ((p) == P_TIME || (p) == P_KEYER || (p) == P_AUDIO || (p) == P_DISP || (p) == P_BT)
 #define ROWS 4
 
 static struct {
@@ -350,6 +368,12 @@ static void act(enum act a, const char *name)
     case A_GPS: want(P_GPS); break;
     case A_MYST: pg.sel = pg.top = 0; want(P_MYST); break;
     case A_KEYER: pg.sel = pg.top = 0; want(P_KEYER); break;
+    case A_AUDIO: pg.sel = pg.top = 0; want(P_AUDIO); break;
+    case A_METER: want(P_METER); break;
+    case A_MEMORY: want(P_MEM); break;
+    case A_DVMEM: want(P_DVMEM); break;
+    case A_SCAN: want(P_SCAN); break;
+    case A_MPAD: pg.sel = pg.top = 0; want(P_MPAD); break;
     default:
         lv_snprintf(t, sizeof t, "%s: not yet", name);
         menu_ui_note(t);
@@ -373,9 +397,10 @@ static void on_page_no(lv_event_t *e)
 static void on_return(lv_event_t *e)
 {
     (void)e;
-    if (pg.at == P_TIME || pg.at == P_FUNC || pg.at == P_MYST)
+    if (pg.at == P_TIME || pg.at == P_FUNC || pg.at == P_MYST || pg.at == P_DISP ||
+        pg.at == P_DVSET || pg.at == P_BT || pg.at == P_SDCARD)
         want(P_SET);
-    else if (pg.at == P_SET || pg.at == P_KEYER)
+    else if (pg.at == P_SET || pg.at == P_KEYER || pg.at == P_AUDIO || pg.at == P_MPAD)
         want(P_MENU1);
     else
         close_all();
@@ -453,6 +478,29 @@ static void build_batt(void)
 {
     pg.root = frame(0, "BATTERY");
     battery_ui_build(pg.root, BAR_H, wlan_exit);       /* its return: back to SET too */
+}
+
+static void menu1_exit(void)
+{
+    want(P_MENU1);
+}
+
+static void build_mem(int dv_only)
+{
+    pg.root = frame(0, dv_only ? "DV MEMORY" : "MEMORY");
+    mem_ui_build(pg.root, BAR_H, dv_only, dv_only ? gps_exit : menu1_exit, close_all);
+}
+
+static void build_scan(void)
+{
+    pg.root = frame(0, "SCAN");
+    scan_ui_build(pg.root, BAR_H, menu1_exit);
+}
+
+static void build_meter(void)
+{
+    pg.root = frame(0, "METER");
+    meter_ui_build(pg.root, BAR_H, menu1_exit);
 }
 
 static void build_menu(int second)
@@ -665,12 +713,308 @@ static void key_move(int i, int steps)
     radio_ui_keyer_save();
 }
 
+/* ------------------------------------------------------------ AUDIO / DISPLAY / DV SET / BT / MPAD / SD */
+
+enum { AU_OUT, AU_WFM, AU_BT_VOL, AU_MIC, AU_COMP_ON, AU_COMP_LVL, AU_N };
+static const char *const au_names[AU_N] = {
+    "Sortie Audio", "WFM Stereo/Mono", "Volume BT", "Gain Micro", "COMP (SSB)", "Niveau COMP",
+};
+static const char *const au_outs[4] = { "Auto", "HP", "Bluetooth", "Les deux" };
+
+static void audio_value(char *t, int size, int i)
+{
+    switch (i) {
+    case AU_OUT:     lv_snprintf(t, size, "%s", au_outs[radio_audio_out & 3]); break;
+    case AU_WFM:     lv_snprintf(t, size, "%s", radio_wfm_mono ? "Mono" : "Stereo"); break;
+    case AU_BT_VOL:  lv_snprintf(t, size, "%d%%", radio.bt_volume * 100 / 255); break;
+    case AU_MIC:     lv_snprintf(t, size, "%d%%", radio_mic_gain); break;
+    case AU_COMP_ON: lv_snprintf(t, size, "%s", radio_comp_on ? "ON" : "OFF"); break;
+    default:         lv_snprintf(t, size, "%d", radio_comp_level); break;
+    }
+}
+
+static void audio_move(int i, int steps)
+{
+    struct settings s;
+
+    settings_get(&s);
+    switch (i) {
+    case AU_OUT:
+        radio_audio_out = (radio_audio_out + (steps > 0 ? 1 : 3)) & 3;
+        s.audio_out = (uint8_t)radio_audio_out;
+        break;
+    case AU_WFM:
+        radio_wfm_mono = steps > 0 ? 1 : 0;
+        s.wfm_mono = (uint8_t)radio_wfm_mono;
+        break;
+    case AU_BT_VOL: {
+        int pct = keep(radio.bt_volume * 100 / 255 + steps * 5, 0, 100);
+        int raw = pct * 255 / 100;
+        radio_want_bt_volume = raw;
+        s.bt_af = (uint8_t)raw;
+        break;
+    }
+    case AU_MIC:
+        radio_mic_gain = keep(radio_mic_gain + steps * 5, 0, 100);
+        s.mic_gain = (uint8_t)radio_mic_gain;
+        s.multi_saved = 1;
+        break;
+    case AU_COMP_ON:
+        radio_comp_on = steps > 0 ? 1 : 0;
+        s.comp_on = (uint8_t)radio_comp_on;
+        break;
+    default:
+        radio_comp_level = keep(radio_comp_level + steps, 0, 10);
+        s.comp = (uint8_t)radio_comp_level;
+        s.multi_saved = 1;
+        break;
+    }
+    settings_set(&s);
+}
+
+enum { DP_BL_MODE, DP_BL_LVL, DP_CALL, DP_SCOPE_VIEW, DP_SCOPE_EXPD, DP_N };
+static const char *const disp_names[DP_N] = {
+    "Retro-eclairage", "Luminosite", "Affichage Appel", "Vue Spectre", "Spectre EXPD",
+};
+
+static void disp_value(char *t, int size, int i)
+{
+    static const char *const views[3] = { "SP+WF", "SPEC", "WF" };
+    struct settings s;
+
+    settings_get(&s);
+    switch (i) {
+    case DP_BL_MODE:    lv_snprintf(t, size, "%s", s.bl_manual ? "Manuel" : "Auto"); break;
+    case DP_BL_LVL:     lv_snprintf(t, size, "%d%%", s.bl_level ? s.bl_level : 60); break;
+    case DP_CALL:       lv_snprintf(t, size, "%s", call_ui_show_name(call_ui_show())); break;
+    case DP_SCOPE_VIEW: lv_snprintf(t, size, "%s", views[s.scope_view % 3]); break;
+    default:            lv_snprintf(t, size, "%s", s.scope_expd ? "Agrandir" : "Normal"); break;
+    }
+}
+
+static void disp_move(int i, int steps)
+{
+    struct settings s;
+
+    settings_get(&s);
+    switch (i) {
+    case DP_BL_MODE:
+        s.bl_manual = steps > 0 ? 1 : 0;
+        if (s.bl_manual && !s.bl_level)
+            s.bl_level = 60;
+        break;
+    case DP_BL_LVL: {
+        int cur = s.bl_level ? s.bl_level : 60;
+        s.bl_manual = 1;
+        s.bl_level = (uint8_t)keep(cur + steps * 5, 10, 100);
+        break;
+    }
+    case DP_CALL:
+        call_ui_set_show((call_ui_show() + (steps > 0 ? 1 : CALL_SHOW_N - 1)) % CALL_SHOW_N);
+        return;
+    case DP_SCOPE_VIEW:
+        s.scope_view = (uint8_t)((s.scope_view + (steps > 0 ? 1 : 2)) % 3);
+        break;
+    default:
+        s.scope_expd = steps > 0 ? 1 : 0;
+        break;
+    }
+    settings_set(&s);
+}
+
+enum { DV_FOLLOW, DV_DMO, DV_CALL, DV_MYST, DV_N };
+static const char *const dv_names[DV_N] = {
+    "TETRA Call-Follow", "TETRA Mode", "Affichage Appel", "Mon Indicatif (CS)",
+};
+
+static void dv_value(char *t, int size, int i)
+{
+    struct tetra_status st;
+
+    tetra_mode_get_status(&st);
+    switch (i) {
+    case DV_FOLLOW: lv_snprintf(t, size, "%s", st.follow_en ? "ON" : "OFF"); break;
+    case DV_DMO:    lv_snprintf(t, size, "%s", st.dmo_only ? "DMO seul" : "TMO+DMO"); break;
+    case DV_CALL:   lv_snprintf(t, size, "%s", call_ui_show_name(call_ui_show())); break;
+    default:        lv_snprintf(t, size, ">"); break;
+    }
+}
+
+enum { BT_PWR, BT_OUT, BT_VOL, BT_ST, BT_N };
+static const char *const bt_names[BT_N] = {
+    "Bluetooth", "Sortie Audio", "Volume BT", "Etat",
+};
+
+static void bt_value(char *t, int size, int i)
+{
+    switch (i) {
+    case BT_PWR: lv_snprintf(t, size, "%s", bt.on ? "ON" : "OFF"); break;
+    case BT_OUT: lv_snprintf(t, size, "%s", au_outs[radio_audio_out & 3]); break;
+    case BT_VOL: lv_snprintf(t, size, "%d%%", radio.bt_volume * 100 / 255); break;
+    default:     lv_snprintf(t, size, "%s", !bt.on ? "Eteint" : bt.connected ? "Connecte" : "En attente"); break;
+    }
+}
+
+static void bt_move(int i, int steps)
+{
+    if (i == BT_PWR) {
+        if (steps > 0 && !bt.on)
+            bt_start();
+        else if (steps < 0 && bt.on)
+            bt_stop();
+    } else if (i == BT_OUT) {
+        audio_move(AU_OUT, steps);
+    } else if (i == BT_VOL) {
+        audio_move(AU_BT_VOL, steps);
+    }
+}
+
+enum { SD_INFO, SD_MEMS, SD_HIST, SD_RELOAD, SD_SAVE, SD_N };
+static const char *const sd_names[SD_N] = {
+    "Carte SD", "Memoires", "Historique RX", "Recharger MEMORY.BIN", "Sauvegarder MEMORY.BIN",
+};
+
+static void sd_value(char *t, int size, int i)
+{
+    switch (i) {
+    case SD_INFO:   lv_snprintf(t, size, "%s", card_info[0] ? card_info : "-"); break;
+    case SD_MEMS:   lv_snprintf(t, size, "%d ch / %d z", mem_count(), mem_zone_count()); break;
+    case SD_HIST:   lv_snprintf(t, size, "%d appels", call_log_count()); break;
+    case SD_RELOAD: lv_snprintf(t, size, "EXEC"); break;
+    default:        lv_snprintf(t, size, "EXEC"); break;
+    }
+}
+
+#define MPAD_N 6                        /* row 0: Save current VFO; rows 1..5: M1..M5 */
+
+static void mpad_row(int i, char *name, int nsz, char *val, int vsz)
+{
+    struct settings s;
+
+    settings_get(&s);
+    if (i == 0) {
+        lv_snprintf(name, nsz, "+ Memoriser VFO (M%d)", (s.mpad_next % 5) + 1);
+        val[0] = 0;
+        return;
+    }
+    int slot = i - 1;
+    uint32_t hz = s.mpad_hz[slot];
+    int mode = s.mpad_mode[slot] ? s.mpad_mode[slot] - 1 : 0;
+
+    if (hz) {
+        lv_snprintf(name, nsz, "M%d  %lu.%03lu.%02lu MHz", slot + 1,
+                    (unsigned long)(hz / 1000000u), (unsigned long)(hz / 1000u % 1000u),
+                    (unsigned long)(hz % 1000u / 10u));
+        lv_snprintf(val, vsz, "%s", mem_mode_name(mode));
+    } else {
+        lv_snprintf(name, nsz, "M%d  (vide)", slot + 1);
+        val[0] = 0;
+    }
+}
+
 static void list_open(int i)
 {
     char t[48];
 
+    if (pg.at == P_AUDIO && (i == AU_OUT || i == AU_WFM || i == AU_COMP_ON)) {
+        if (i == AU_OUT)
+            audio_move(AU_OUT, 1);
+        else if (i == AU_WFM)
+            audio_move(AU_WFM, radio_wfm_mono ? -1 : 1);
+        else
+            audio_move(AU_COMP_ON, radio_comp_on ? -1 : 1);
+        return;
+    }
+    if (pg.at == P_DISP && i != DP_BL_LVL) {
+        struct settings s;
+
+        settings_get(&s);
+        if (i == DP_BL_MODE)
+            disp_move(DP_BL_MODE, s.bl_manual ? -1 : 1);
+        else if (i == DP_CALL)
+            disp_move(DP_CALL, 1);
+        else if (i == DP_SCOPE_VIEW)
+            disp_move(DP_SCOPE_VIEW, 1);
+        else
+            disp_move(DP_SCOPE_EXPD, s.scope_expd ? -1 : 1);
+        return;
+    }
+    if (pg.at == P_BT && i != BT_VOL) {
+        if (i == BT_PWR) {
+            if (bt.on)
+                bt_stop();
+            else
+                bt_start();
+        } else if (i == BT_OUT) {
+            audio_move(AU_OUT, 1);
+        }
+        return;
+    }
     if (IS_EDIT(pg.at)) {               /* the MAIN dial changes the value, or stops */
         pg.edit = !pg.edit;
+        return;
+    }
+    if (pg.at == P_DVSET) {
+        struct settings s;
+        struct tetra_status st;
+
+        settings_get(&s);
+        tetra_mode_get_status(&st);
+        if (i == DV_FOLLOW) {
+            int on = !st.follow_en;
+            tetra_mode_set_follow(on);
+            s.tetra_nofollow = !on;
+            settings_set(&s);
+        } else if (i == DV_DMO) {
+            int dmo = !st.dmo_only;
+            tetra_mode_set_dmo_only(dmo);
+            s.tetra_dmo = (uint8_t)dmo;
+            settings_set(&s);
+        } else if (i == DV_CALL) {
+            call_ui_set_show((call_ui_show() + 1) % CALL_SHOW_N);
+        } else {
+            pg.sel = pg.top = 0;
+            want(P_MYST);
+        }
+        return;
+    }
+    if (pg.at == P_SDCARD) {
+        if (i == SD_RELOAD) {
+            mem_request_reload();
+            menu_ui_note("Rechargement MEMORY.BIN...");
+        } else if (i == SD_SAVE) {
+            mem_request_save();
+            menu_ui_note("Sauvegarde MEMORY.BIN...");
+        }
+        return;
+    }
+    if (pg.at == P_MPAD) {
+        struct settings s;
+
+        settings_get(&s);
+        if (i == 0) {
+            int slot = s.mpad_next % 5;
+
+            s.mpad_hz[slot] = radio.hz;
+            s.mpad_mode[slot] = (uint8_t)(radio.mode + 1);
+            s.mpad_next = (uint8_t)((slot + 1) % 5);
+            settings_set(&s);
+            lv_snprintf(t, sizeof t, "VFO memorise dans M%d", slot + 1);
+            menu_ui_note(t);
+        } else {
+            int slot = i - 1;
+            uint32_t hz = s.mpad_hz[slot];
+            int mode = s.mpad_mode[slot] ? s.mpad_mode[slot] - 1 : RADIO_FM;
+
+            if (hz && radio_can_tune(hz)) {
+                scan_stop();
+                mem_clear_active();
+                radio_request(hz, mode);
+                close_all();
+            } else {
+                menu_ui_note("Emplacement vide");
+            }
+        }
         return;
     }
     if (pg.at == P_FUNC) {              /* REF Adjust; RDS ON/OFF, in place */
@@ -694,9 +1038,17 @@ static void list_open(int i)
             want(i == SET_WLAN ? P_WLAN : P_BATT);
             return;
         }
-        if (i == SET_TIME || i == SET_FUNC || i == SET_MYST) {
+        if (i == SET_LOG) {
+            close_all();
+            call_ui_history_open();
+            return;
+        }
+        if (i == SET_TONE || i == SET_TIME || i == SET_FUNC || i == SET_MYST ||
+            i == SET_DV || i == SET_DISP || i == SET_BT || i == SET_SD) {
             pg.sel = pg.top = 0;
-            want(i == SET_TIME ? P_TIME : i == SET_FUNC ? P_FUNC : P_MYST);
+            want(i == SET_TONE ? P_AUDIO : i == SET_TIME ? P_TIME : i == SET_FUNC ? P_FUNC
+                 : i == SET_MYST ? P_MYST : i == SET_DV ? P_DVSET : i == SET_DISP ? P_DISP
+                 : i == SET_BT ? P_BT : P_SDCARD);
             return;
         }
         lv_snprintf(t, sizeof t, "%s: not yet", set_groups[i]);
@@ -743,9 +1095,14 @@ static void build_list(enum page p)
     pg.list_x = x;
     pg.root = frame(x, p == P_QUICK ? "QUICK MENU" : p == P_TIME ? "TIME SET"
                        : p == P_FUNC ? "FUNCTION" : p == P_MYST ? "MY STATION"
-                       : p == P_KEYER ? "KEYER SET" : "SET");
+                       : p == P_KEYER ? "KEYER SET" : p == P_AUDIO ? "AUDIO"
+                       : p == P_MPAD ? "MEMO PAD" : p == P_DISP ? "DISPLAY"
+                       : p == P_DVSET ? "DV SET" : p == P_BT ? "BLUETOOTH SET"
+                       : p == P_SDCARD ? "SD CARD" : "SET");
     pg.n = p == P_QUICK ? (pg.dv ? Q_N : 0) : p == P_TIME ? 1 : p == P_FUNC ? 2
-         : p == P_MYST ? MY_N : p == P_KEYER ? K_N : N_SET;
+         : p == P_MYST ? MY_N : p == P_KEYER ? K_N : p == P_AUDIO ? AU_N
+         : p == P_MPAD ? MPAD_N : p == P_DISP ? DP_N : p == P_DVSET ? DV_N
+         : p == P_BT ? BT_N : p == P_SDCARD ? SD_N : N_SET;
     for (int r = 0; r < ROWS; r++) {
         lv_obj_t *b = ui_box(pg.root, 0, BAR_H + r * rh, w, rh);
 
@@ -801,7 +1158,7 @@ static void offset_move(int steps)
 
 static void list_update(void)
 {
-    char t[16];
+    char t[32], nb[36];
     int pages = (pg.n + ROWS - 1) / ROWS, h = LV_VER_RES - TOP - BAR_H;
 
     for (int r = 0; r < ROWS; r++) {
@@ -826,6 +1183,30 @@ static void list_update(void)
             } else if (pg.at == P_KEYER) {
                 name = key_names[i];
                 key_value(t, sizeof t, i);
+                value = t;
+            } else if (pg.at == P_AUDIO) {
+                name = au_names[i];
+                audio_value(t, sizeof t, i);
+                value = t;
+            } else if (pg.at == P_DISP) {
+                name = disp_names[i];
+                disp_value(t, sizeof t, i);
+                value = t;
+            } else if (pg.at == P_DVSET) {
+                name = dv_names[i];
+                dv_value(t, sizeof t, i);
+                value = t;
+            } else if (pg.at == P_BT) {
+                name = bt_names[i];
+                bt_value(t, sizeof t, i);
+                value = t;
+            } else if (pg.at == P_SDCARD) {
+                name = sd_names[i];
+                sd_value(t, sizeof t, i);
+                value = t;
+            } else if (pg.at == P_MPAD) {
+                mpad_row(i, nb, sizeof nb, t, sizeof t);
+                name = nb;
                 value = t;
             } else if (pg.at == P_MYST) {
                 name = my_names[i];
@@ -874,6 +1255,22 @@ void menu_ui_quick(void)
     }
 }
 
+void menu_ui_open_mem(void)
+{
+    want(P_MEM);
+}
+
+void menu_ui_open_scan(void)
+{
+    want(P_SCAN);
+}
+
+void menu_ui_open_mpad(void)
+{
+    pg.sel = pg.top = 0;
+    want(P_MPAD);
+}
+
 int menu_ui_is_open(void)
 {
     return pg.at != P_NONE;
@@ -899,9 +1296,17 @@ int menu_ui_input(const struct input_event *e)
                 offset_move(counts / 4);
             else if (pg.at == P_KEYER && pg.edit)
                 key_move(pg.sel, counts / 4);
+            else if (pg.at == P_AUDIO && pg.edit)
+                audio_move(pg.sel, counts / 4);
+            else if (pg.at == P_DISP && pg.edit)
+                disp_move(pg.sel, counts / 4);
+            else if (pg.at == P_BT && pg.edit)
+                bt_move(pg.sel, counts / 4);
+            else if (pg.at == P_MEM || pg.at == P_DVMEM)
+                mem_ui_dial(counts / 4);
             else if (pg.at == P_REF)
                 refcal_ui_dial(counts / 4);
-            else if (pg.at != P_GPS && pg.at != P_WLAN && pg.at != P_BATT)
+            else if (IS_LIST(pg.at))
                 list_move(counts / 4);
         }
         counts %= 4;
@@ -917,18 +1322,20 @@ int menu_ui_input(const struct input_event *e)
     case KEY_EXIT:
         if (IS_EDIT(pg.at) && pg.edit)
             pg.edit = 0;
-        else if (pg.at == P_KEYER)
+        else if (pg.at == P_KEYER || pg.at == P_AUDIO || pg.at == P_MPAD ||
+                 pg.at == P_MEM || pg.at == P_SCAN || pg.at == P_METER)
             want(P_MENU1);
-        else if (pg.at == P_TIME || pg.at == P_FUNC || pg.at == P_BATT || pg.at == P_MYST)
+        else if (pg.at == P_DVMEM || pg.at == P_GPS)
+            want(P_MENU2);
+        else if (pg.at == P_TIME || pg.at == P_FUNC || pg.at == P_BATT || pg.at == P_MYST ||
+                 pg.at == P_DISP || pg.at == P_DVSET || pg.at == P_BT || pg.at == P_SDCARD)
             want(P_SET);
         else if (pg.at == P_REF)
             want(P_FUNC);
         else if (pg.at == P_WLAN) {
             if (!wifi_ui_back())        /* the list or the keyboard first */
                 want(P_SET);
-        } else if (pg.at == P_GPS)
-            want(P_MENU2);
-        else if (pg.at == P_SET)
+        } else if (pg.at == P_SET)
             want(P_MENU1);
         else
             close_all();
@@ -943,7 +1350,9 @@ int menu_ui_input(const struct input_event *e)
         menu_ui_quick();
         return 1;
     case KEY_MULTI_PUSH:                /* MULTI pushed: the choice opens, as a second touch */
-        if (IS_LIST(pg.at) && pg.sel < pg.n)
+        if (pg.at == P_MEM || pg.at == P_DVMEM)
+            mem_ui_push();
+        else if (IS_LIST(pg.at) && pg.sel < pg.n)
             list_open(pg.sel);
         return 1;
     default:
@@ -969,6 +1378,12 @@ void menu_ui_update(int dv)
             wifi_ui_closed();
         if (pg.at == P_BATT)
             battery_ui_closed();
+        if (pg.at == P_MEM || pg.at == P_DVMEM)
+            mem_ui_closed();
+        if (pg.at == P_SCAN)
+            scan_ui_closed();
+        if (pg.at == P_METER)
+            meter_ui_closed();
         pg.root = 0;
         pg.at = P_NONE;
         pg.edit = 0;
@@ -986,6 +1401,12 @@ void menu_ui_update(int dv)
                 build_wlan();
             else if (pg.at == P_BATT)
                 build_batt();
+            else if (pg.at == P_MEM || pg.at == P_DVMEM)
+                build_mem(pg.at == P_DVMEM);
+            else if (pg.at == P_SCAN)
+                build_scan();
+            else if (pg.at == P_METER)
+                build_meter();
             else
                 build_list(pg.at);
         }
@@ -1002,4 +1423,10 @@ void menu_ui_update(int dv)
         wifi_ui_update();
     if (pg.at == P_BATT)
         battery_ui_update();
+    if (pg.at == P_MEM || pg.at == P_DVMEM)
+        mem_ui_update();
+    if (pg.at == P_SCAN)
+        scan_ui_update();
+    if (pg.at == P_METER)
+        meter_ui_update();
 }

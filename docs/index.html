@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
   <meta name="description" content="Open705 by F4JGF — Flasher USB Web Serial, Gestionnaire SD \IC-705\, Moniteur TETRA TMO/DMO & Capture LCD pour Icom IC-705.">
-  <title>Open705 by F4JGF — Flasher USB, Carte SD &amp; Moniteur TETRA</title>
+  <title>Open705 by F4JGF — Flasher USB, Mémoires &amp; Zones, Moniteur TETRA</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0e14'/%3E%3Crect x='3' y='3' width='58' height='58' rx='11' fill='none' stroke='%23fab413' stroke-width='3'/%3E%3Ctext x='32' y='40' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='800' font-size='21' fill='%23fab413'%3E705%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=2">
+  <link rel="stylesheet" href="./styles.css?v=3">
 </head>
 <body>
   <div class="page">
@@ -31,8 +31,8 @@
 
       <ul class="pill-strip" aria-label="Modes et fonctions pris en charge">
         <li class="pill-hi">TETRA TMO / DMO</li>
-        <li class="pill-hi">OpenACELP Voix Claire</li>
-        <li class="pill-hi">Suivi TCH &amp; SDS / GPS LIP</li>
+        <li class="pill-hi">Mémoires &amp; Zones USB</li>
+        <li class="pill-hi">Scan MEM / VFO</li>
         <li>DMR</li>
         <li>D-STAR</li>
         <li>P25</li>
@@ -64,10 +64,13 @@
       <strong>Navigateur non compatible Web Serial :</strong> ouvrez cette page dans <strong>Google Chrome</strong>, <strong>Microsoft Edge</strong>, <strong>Brave</strong> ou <strong>Opera</strong> (en HTTPS ou en local) pour utiliser l'injection USB directe.
     </div>
 
-    <!-- 3-Tab Navigation -->
+    <!-- 4-Tab Navigation -->
     <nav class="tab-nav" role="tablist" aria-label="Outils Open705">
       <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="flash">
         Flasher USB &amp; Carte SD
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="mem">
+        Mémoires &amp; Zones
       </button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tetra">
         Moniteur TETRA &amp; Écran
@@ -183,6 +186,296 @@
       <div class="alert alert-info">
         <strong>Rappel d'installation :</strong> la 1<sup>re</sup> installation du chargeur SD (<code>705SDB40.dat</code>) s'effectue une seule fois par le menu <em>Firmware Update</em> d'Icom (voir le <a href="https://github.com/Sebradio/Open705/blob/main/README.fr.md" target="_blank" rel="noopener noreferrer">Guide FR</a>). Ensuite, cette page suffit pour mettre à jour tous les fichiers dans <code>\IC-705\</code> par le simple câble USB, sans jamais retirer la carte SD.
       </div>
+    </section>
+
+    <!-- TAB 2: MEMORY & ZONE EDITOR -->
+    <section id="panel-mem" class="tab-panel" role="tabpanel">
+      <!-- USB Sync & File Toolbar -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>Programmation des Mémoires &amp; Zones (<code>\IC-705\MEMORY.BIN</code>)</h2>
+            <p class="muted">Jusqu'à 250 canaux et 20 zones avec paramètres complets par mode (FM/Relais/CTCSS, DMR, D-STAR, P25, NXDN, M17, YSF, TETRA). Chargement à chaud sans redémarrer le poste.</p>
+          </div>
+          <span id="mem-status" class="status-pill status-off">0 canal • 1 zone</span>
+        </div>
+
+        <div class="mem-toolbar">
+          <div class="row-inline">
+            <button type="button" id="btn-mem-read" class="btn btn-primary" disabled>Lire depuis IC-705 (USB)</button>
+            <button type="button" id="btn-mem-write" class="btn btn-warn" disabled>Envoyer vers IC-705 (USB)</button>
+            <button type="button" id="btn-mem-new" class="btn btn-ghost">+ Nouveau canal</button>
+          </div>
+          <div class="row-inline">
+            <input type="file" id="mem-import-input" accept=".json,.csv,.bin" hidden>
+            <button type="button" id="btn-mem-import" class="btn btn-ghost btn-sm">Importer (JSON/CSV/BIN)</button>
+            <button type="button" id="btn-mem-exp-json" class="btn btn-ghost btn-sm">Export JSON</button>
+            <button type="button" id="btn-mem-exp-csv" class="btn btn-ghost btn-sm">Export CSV</button>
+            <button type="button" id="btn-mem-exp-bin" class="btn btn-ghost btn-sm">Télécharger MEMORY.BIN</button>
+            <button type="button" id="btn-mem-preset" class="btn btn-ghost btn-sm" title="Ajouter quelques canaux exemples FR (VHF, UHF, PMR446, DMR, D-STAR, TETRA)">+ Exemples FR</button>
+          </div>
+        </div>
+      </article>
+
+      <!-- Zone Manager -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>Zones (max 20)</h2>
+            <p class="muted">Cliquez sur une zone pour filtrer les canaux. Sur le poste, <strong>MENU &rarr; MEMORY</strong> et <strong>SCAN</strong> utilisent ces mêmes zones.</p>
+          </div>
+          <div class="row-inline">
+            <button type="button" id="btn-zone-add" class="btn btn-ghost btn-sm">+ Zone</button>
+            <button type="button" id="btn-zone-rename" class="btn btn-ghost btn-sm" disabled>Renommer</button>
+            <button type="button" id="btn-zone-del" class="btn btn-danger btn-sm" disabled>Supprimer zone</button>
+          </div>
+        </div>
+        <div id="zone-bar" class="zone-bar"></div>
+      </article>
+
+      <!-- Dynamic Channel Editor Drawer -->
+      <article id="mem-editor-card" class="card mem-editor-card" hidden>
+        <div class="card-head">
+          <h2 id="mem-editor-title">Éditer le canal</h2>
+          <button type="button" id="btn-ed-close" class="btn btn-ghost btn-sm">Fermer</button>
+        </div>
+
+        <form id="mem-editor-form" class="ed-grid">
+          <div class="ed-field">
+            <label for="ed-name">Nom (15 car. max)</label>
+            <input type="text" id="ed-name" class="input-text" maxlength="15" required placeholder="Ex: R2 VHF, PMR1, TETRA">
+          </div>
+          <div class="ed-field">
+            <label for="ed-zone">Zone</label>
+            <select id="ed-zone" class="input-select"></select>
+          </div>
+          <div class="ed-field">
+            <label for="ed-rx">Fréquence RX (MHz)</label>
+            <input type="text" id="ed-rx" class="input-text mono" required placeholder="145.60000">
+          </div>
+          <div class="ed-field">
+            <label for="ed-mode">Mode</label>
+            <select id="ed-mode" class="input-select">
+              <option value="0">LSB</option>
+              <option value="1">USB</option>
+              <option value="2">CW</option>
+              <option value="3">CW-R</option>
+              <option value="4">RTTY</option>
+              <option value="5">AM</option>
+              <option value="6" selected>FM</option>
+              <option value="7">WFM</option>
+              <option value="8">DV (D-STAR)</option>
+              <option value="9">DMR</option>
+              <option value="10">YSF (C4FM)</option>
+              <option value="11">P25</option>
+              <option value="12">M17</option>
+              <option value="13">NXDN-N (4800)</option>
+              <option value="14">NXDN (9600)</option>
+              <option value="15">TETRA (TMO/DMO)</option>
+            </select>
+          </div>
+
+          <!-- Duplex / TX Frequency (shown for non-WFM/TETRA) -->
+          <div class="ed-field ed-grp-tx">
+            <label for="ed-dup">Duplex / Relais</label>
+            <select id="ed-dup" class="input-select">
+              <option value="0">Simplex</option>
+              <option value="1">DUP- (Shift -)</option>
+              <option value="2">DUP+ (Shift +)</option>
+              <option value="3">Split (Fréq TX libre)</option>
+            </select>
+          </div>
+          <div class="ed-field ed-grp-tx">
+            <label for="ed-tx" id="ed-tx-label">Décalage (MHz) / Fréq TX</label>
+            <input type="text" id="ed-tx" class="input-text mono" placeholder="0.600">
+          </div>
+
+          <!-- FM CTCSS -->
+          <div class="ed-field ed-grp-fm">
+            <label for="ed-ctcss-tx">CTCSS TX (Hz)</label>
+            <select id="ed-ctcss-tx" class="input-select"></select>
+          </div>
+          <div class="ed-field ed-grp-fm">
+            <label for="ed-ctcss-rx">CTCSS RX / TSQL (Hz)</label>
+            <select id="ed-ctcss-rx" class="input-select"></select>
+          </div>
+
+          <!-- DMR -->
+          <div class="ed-field ed-grp-dmr">
+            <label for="ed-dmr-cc">Color Code (0–15)</label>
+            <input type="number" id="ed-dmr-cc" class="input-text mono" min="0" max="15" value="1">
+          </div>
+          <div class="ed-field ed-grp-dmr">
+            <label for="ed-dmr-ts">Timeslot</label>
+            <select id="ed-dmr-ts" class="input-select">
+              <option value="0">Auto</option>
+              <option value="1">TS 1</option>
+              <option value="2">TS 2</option>
+            </select>
+          </div>
+          <div class="ed-field ed-grp-dmr">
+            <label for="ed-dmr-tg">Talkgroup / ID</label>
+            <input type="number" id="ed-dmr-tg" class="input-text mono" min="0" max="16777215" value="208">
+          </div>
+          <div class="ed-field ed-grp-dmr">
+            <label class="check-inline" style="margin-top: 22px;">
+              <input type="checkbox" id="ed-dmr-group" checked>
+              <span>Appel de groupe (TG)</span>
+            </label>
+          </div>
+
+          <!-- D-STAR -->
+          <div class="ed-field ed-grp-dstar">
+            <label for="ed-dstar-ur">UR Call (8 car.)</label>
+            <input type="text" id="ed-dstar-ur" class="input-text mono" maxlength="8" value="CQCQCQ">
+          </div>
+          <div class="ed-field ed-grp-dstar">
+            <label for="ed-dstar-r1">RPT1 (8 car.)</label>
+            <input type="text" id="ed-dstar-r1" class="input-text mono" maxlength="8" placeholder="F5ZXX  B">
+          </div>
+          <div class="ed-field ed-grp-dstar">
+            <label for="ed-dstar-r2">RPT2 (8 car.)</label>
+            <input type="text" id="ed-dstar-r2" class="input-text mono" maxlength="8" placeholder="F5ZXX  G">
+          </div>
+
+          <!-- P25 -->
+          <div class="ed-field ed-grp-p25">
+            <label for="ed-p25-nac">P25 NAC (hex, ex: 293)</label>
+            <input type="text" id="ed-p25-nac" class="input-text mono" maxlength="3" value="293">
+          </div>
+          <div class="ed-field ed-grp-p25">
+            <label for="ed-p25-tg">P25 Talkgroup</label>
+            <input type="number" id="ed-p25-tg" class="input-text mono" min="0" max="65535" value="0">
+          </div>
+
+          <!-- NXDN -->
+          <div class="ed-field ed-grp-nxdn">
+            <label for="ed-nxdn-ran">NXDN RAN (0–63)</label>
+            <input type="number" id="ed-nxdn-ran" class="input-text mono" min="0" max="63" value="0">
+          </div>
+          <div class="ed-field ed-grp-nxdn">
+            <label for="ed-nxdn-tg">NXDN Talkgroup</label>
+            <input type="number" id="ed-nxdn-tg" class="input-text mono" min="0" max="65535" value="0">
+          </div>
+
+          <!-- M17 -->
+          <div class="ed-field ed-grp-m17">
+            <label for="ed-m17-can">M17 CAN (0–15)</label>
+            <input type="number" id="ed-m17-can" class="input-text mono" min="0" max="15" value="0">
+          </div>
+          <div class="ed-field ed-grp-m17">
+            <label for="ed-m17-dst">M17 Destination</label>
+            <input type="text" id="ed-m17-dst" class="input-text mono" maxlength="8" value="ALL">
+          </div>
+
+          <!-- YSF -->
+          <div class="ed-field ed-grp-ysf">
+            <label for="ed-ysf-dgid">YSF DG-ID (0–99)</label>
+            <input type="number" id="ed-ysf-dgid" class="input-text mono" min="0" max="99" value="0">
+          </div>
+
+          <!-- TETRA -->
+          <div class="ed-field ed-grp-tetra">
+            <label for="ed-tetra-mode">Mode TETRA</label>
+            <select id="ed-tetra-mode" class="input-select">
+              <option value="0">TMO + DMO (auto)</option>
+              <option value="1">DMO seul (direct)</option>
+            </select>
+          </div>
+          <div class="ed-field ed-grp-tetra">
+            <label for="ed-tetra-tg">GSSI / SSI (repère)</label>
+            <input type="number" id="ed-tetra-tg" class="input-text mono" min="0" max="16777215" value="0">
+          </div>
+          <div class="ed-field ed-grp-tetra">
+            <label class="check-inline" style="margin-top: 22px;">
+              <input type="checkbox" id="ed-tetra-follow" checked>
+              <span>Suivi TCH automatique (Follow)</span>
+            </label>
+          </div>
+
+          <!-- Common Radio Parameters -->
+          <div class="ed-field">
+            <label for="ed-filt">Filtre IF (Hz, 0 = défaut)</label>
+            <input type="number" id="ed-filt" class="input-text mono" min="0" max="30000" step="100" value="0">
+          </div>
+          <div class="ed-field">
+            <label for="ed-preamp">Préampli / ATT</label>
+            <select id="ed-preamp" class="input-select">
+              <option value="0">Par défaut</option>
+              <option value="1">P.AMP 1</option>
+              <option value="2">P.AMP 2</option>
+              <option value="3">OFF</option>
+              <option value="4">ATT</option>
+            </select>
+          </div>
+          <div class="ed-field">
+            <label for="ed-pwr">Puissance TX (%, 0 = défaut)</label>
+            <input type="number" id="ed-pwr" class="input-text mono" min="0" max="100" value="0">
+          </div>
+          <div class="ed-field ed-flags-row">
+            <label class="check-inline"><input type="checkbox" id="ed-skip"><span>Ignorer au scan (SKIP)</span></label>
+            <label class="check-inline"><input type="checkbox" id="ed-rxonly"><span>RX uniquement</span></label>
+            <label class="check-inline ed-grp-analog"><input type="checkbox" id="ed-soft"><span>Filtre SOFT</span></label>
+          </div>
+
+          <div class="ed-actions">
+            <button type="submit" class="btn btn-primary">Enregistrer le canal</button>
+            <button type="button" id="btn-ed-cancel" class="btn btn-ghost">Annuler</button>
+          </div>
+        </form>
+      </article>
+
+      <!-- Channel List Table -->
+      <article class="card">
+        <div class="card-head">
+          <div class="row-inline">
+            <input type="text" id="mem-search" class="input-text" placeholder="Rechercher nom, fréquence…">
+            <select id="mem-filter-mode" class="input-select" style="min-width: 140px;">
+              <option value="-1">Tous les modes</option>
+              <option value="6">FM</option>
+              <option value="7">WFM</option>
+              <option value="5">AM</option>
+              <option value="0">LSB</option>
+              <option value="1">USB</option>
+              <option value="2">CW</option>
+              <option value="8">DV (D-STAR)</option>
+              <option value="9">DMR</option>
+              <option value="10">YSF</option>
+              <option value="11">P25</option>
+              <option value="12">M17</option>
+              <option value="13">NXDN-N</option>
+              <option value="14">NXDN</option>
+              <option value="15">TETRA</option>
+            </select>
+          </div>
+          <div class="row-inline">
+            <select id="bulk-zone-select" class="input-select" style="min-width: 140px;"></select>
+            <button type="button" id="btn-bulk-zone" class="btn btn-ghost btn-sm" disabled>Déplacer cochés</button>
+            <button type="button" id="btn-bulk-del" class="btn btn-danger btn-sm" disabled>Suppr. cochés</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="sd-table mem-table">
+            <thead>
+              <tr>
+                <th style="width: 30px;"><input type="checkbox" id="chk-mem-all" title="Tout cocher"></th>
+                <th style="width: 44px;">#</th>
+                <th>Nom</th>
+                <th>Zone</th>
+                <th class="num">RX (MHz)</th>
+                <th>Mode</th>
+                <th>Paramètres</th>
+                <th>Flags</th>
+                <th class="act" style="width: 168px;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="mem-tbody">
+              <tr><td colspan="9" class="muted">Aucun canal. Cliquez sur <strong>Lire depuis IC-705</strong>, <strong>+ Nouveau canal</strong> ou <strong>+ Exemples FR</strong>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
     </section>
 
     <!-- TAB 2: TETRA MONITOR & LCD -->
@@ -312,6 +605,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=2"></script>
+  <script src="./app.js?v=3"></script>
 </body>
 </html>

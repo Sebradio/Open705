@@ -79,6 +79,18 @@ struct settings {
     uint8_t key_bkin;                   /* 1: BK-IN (semi break-in) */
     uint8_t key_delay;                  /* BK-IN's delay, dots x 10: 20..130 */
     uint8_t batt_bars;                  /* the status bar's battery: 1 four bars, 0 the percentage */
+    /* Display, Audio, TETRA, Scan, MPAD (all 0-safe defaults for older SETTINGS.BIN) */
+    uint8_t bl_manual;                  /* 0 auto backlight, 1 manual */
+    uint8_t bl_level;                   /* manual backlight 0..100 % (0 -> 60% default) */
+    uint8_t audio_out;                  /* 0 auto, 1 speaker, 2 BT, 3 both */
+    uint8_t wfm_mono;                   /* 0 stereo, 1 mono */
+    uint8_t tetra_dmo;                  /* 0 TMO+DMO, 1 DMO-only */
+    uint8_t tetra_nofollow;             /* 0 call follow ON, 1 OFF */
+    uint8_t scan_resume;                /* 0: 2s, 1: 5s, 2: Hold */
+    int8_t  scan_sq_db;                 /* 0: default (-30 dB), else dB over S9 (-54..+20) */
+    uint32_t mpad_hz[5];                /* 5-slot Memo Pad frequencies (0 = empty) */
+    uint8_t mpad_mode[5];               /* RADIO_* + 1 (0 = empty) */
+    uint8_t mpad_next;                  /* next Memo Pad write index 0..4 */
 };
 
 /* the remote task, once the card is open: the newer good file, or the

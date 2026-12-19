@@ -283,6 +283,43 @@ int cmd_shot(int argc, char **argv)
     return CMD_OK;
 }
 
+/* \IC-705\NAME into STAGE and streamed back over the link:
+ *   "get NAME SIZE CRC\n", then SIZE raw bytes */
+int cmd_get(int argc, char **argv)
+{
+    uint32_t cluster, size, sum;
+    char name[13];
+    int r, i;
+
+    if (!good_name(argv[0]))
+        return CMD_USAGE;
+    if (!ic705_dir && card_open()) {
+        say("error: card: %s\n", card_info);
+        return CMD_OK;
+    }
+    for (i = 0; argv[0][i]; i++)
+        name[i] = argv[0][i] >= 'a' && argv[0][i] <= 'z' ? argv[0][i] - 32 : argv[0][i];
+    name[i] = 0;
+    if ((r = fat_find_in(ic705_dir, name, 0, &cluster, &size))) {
+        say("error: %s: %s\n", name, error_name(r));
+        return CMD_OK;
+    }
+    if (size > STAGE_MAX) {
+        say("error: %s: too big (%lu > %lu)\n", name, size, (unsigned long)STAGE_MAX);
+        return CMD_OK;
+    }
+    if (size && (r = fat_load(cluster, size, STAGE, STAGE_MAX))) {
+        say("error: %s: %s\n", name, error_name(r));
+        return CMD_OK;
+    }
+    sum = crc32(STAGE, size);
+    tx.p = STAGE;
+    tx.left = size;
+    tx.last = ticks();
+    say("get %s %lu %08lx\n", name, size, sum);
+    return CMD_OK;
+}
+
 static void send(void)
 {
     int k = remote_send(tx.p, tx.left > 4096 ? 4096 : tx.left);

@@ -115,6 +115,7 @@ int remote_may_leave(const char *what);
 
 /* the common commands, for programs that make their own table */
 int cmd_put(int argc, char **argv);
+int cmd_get(int argc, char **argv);
 int cmd_rm(int argc, char **argv);
 int cmd_load(int argc, char **argv);
 int cmd_shot(int argc, char **argv);

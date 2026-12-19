@@ -63,7 +63,9 @@
 #include "layout.h"
 #include "level_box.h"
 #include "meter.h"
+#include "mem.h"
 #include "menu_ui.h"
+#include "scan.h"
 #include "mode_popup.h"
 #include "filter_popup.h"
 #include "span_popup.h"
@@ -1552,7 +1554,21 @@ static void get(int bind, struct ui_value *v)
         }
         break;
     }
-    case B_VFO:      v->text = "VFO A"; break;
+    case B_VFO:
+        if (scan_active()) {
+            v->text = scan.paused ? "SCAN *" : "SCAN";
+        } else if (mem_active() >= 0) {
+            struct mem_chan mc;
+
+            if (mem_get(mem_active(), &mc) && mc.name[0])
+                lv_snprintf(text, sizeof text, "M%02d %s", mem_active() + 1, mc.name);
+            else
+                lv_snprintf(text, sizeof text, "MEM %02d", mem_active() + 1);
+            v->text = text;
+        } else {
+            v->text = "VFO A";
+        }
+        break;
     case B_BAND:     v->text = keys[radio_ui_band_key(tuned())].name; break;
     case B_RDS_PS: case B_RDS_RT:       /* WFM's RDS (modes/rds.c), unless SET > Function says OFF */
         v->text = rds_text(bind == B_RDS_PS, text, sizeof text);
@@ -1907,11 +1923,14 @@ static int key_quick(void)              /* the QUICK MENU */
     return 1;
 }
 
-static int key_exit(void)               /* a popup closed; none open: the scope goes, as stock */
+static int key_exit(void)               /* a popup closed; scan stopped; else scope off */
 {
     if (ui_popup_is_open())
         ui_popup_close();
-    else
+    else if (scan_active()) {
+        scan_stop();
+        menu_ui_note("Scan arrete");
+    } else
         scope_show(0);
     return 1;
 }
@@ -1922,8 +1941,8 @@ static int key_xfc(void) { return no_transmit(); }              /* listening on 
 static int key_vox(void) { return no_transmit(); }              /* VOX on / off */
 static int key_speech(void) { return not_yet(KEY_SPEECH); }     /* the frequency and mode spoken */
 static int key_call(void) { return not_yet(KEY_CALL); }         /* the call channel */
-static int key_mpad(void) { return not_yet(KEY_MPAD); }         /* a memo pad entry */
-static int key_scan(void) { return not_yet(KEY_SCAN); }         /* the SCAN screen */
+static int key_mpad(void) { menu_ui_open_mpad(); return 1; }    /* Memo Pad */
+static int key_scan(void) { menu_ui_open_scan(); return 1; }    /* SCAN screen */
 
 static int key_rit(void)                /* RIT on / off */
 {
@@ -1963,7 +1982,7 @@ static int key_mic_dn(void)
     return 1;
 }
 
-static int key_mic_vm(void) { return not_yet(KEY_MIC_VM); }     /* VFO / memory */
+static int key_mic_vm(void) { menu_ui_open_mem(); return 1; }   /* VFO / memory */
 static int key_mic_4(void) { return not_yet(KEY_MIC_4); }       /* the fourth level (HM-243: none) */
 
 static int (*const key_fn[KEY_COUNT])(void) = {
@@ -1994,6 +2013,10 @@ int radio_ui_input(const struct input_event *e)
     switch (e->type) {
     case INPUT_DIAL:
         if (e->id == DIAL_MAIN) {
+            if (scan_active())
+                scan_stop();
+            if (e->value)
+                mem_clear_active();
             counts += e->value;
             tune_by(counts / 4);
             counts %= 4;

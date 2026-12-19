@@ -1719,9 +1719,15 @@ void radio_sub_apply(void)
             sublink_write(12, &all, 1);
         }
     }
-    if (sub_resend) {                   /* 1 Hz up now, back on the next call */
+    if (!hz)
+        return;
+    if (sub_resend) {                   /* shift now, back on the next call so sub re-sends LO + FP_* */
         sub_resend = 0;
-        v = ++hz;
+        if (hz >= 25000000u)
+            hz = hz >= 26000000u ? hz - 1000001u : hz + 1000001u;
+        else
+            hz++;
+        v = hz;
     }
     if (hz == sub_sent)
         return;
