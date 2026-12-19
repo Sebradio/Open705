@@ -91,6 +91,9 @@ struct settings {
     uint32_t mpad_hz[5];                /* 5-slot Memo Pad frequencies (0 = empty) */
     uint8_t mpad_mode[5];               /* RADIO_* + 1 (0 = empty) */
     uint8_t mpad_next;                  /* next Memo Pad write index 0..4 */
+    uint8_t band_pre[29];               /* P.AMP/ATT per band record 0..28 (0=default, 1..4=pre+1) */
+    uint8_t smeter_style;               /* 0 Icom bar, 1 TS-990S Ivory, 2 Amber, 3 Night */
+    uint8_t smeter_needle;              /* 0 Black+Red, 1 Black, 2 Red */
 };
 
 /* the remote task, once the card is open: the newer good file, or the

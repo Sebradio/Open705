@@ -1,13 +1,13 @@
 {
-  "version": "v0.6.2-mem1",
-  "title": "Open705 by F4JGF v0.6.2-mem1",
-  "updated": "2026-12-19",
-  "notes": "Mémoires & Zones complètes (250 canaux / 20 zones dans MEMORY.BIN, lecture/écriture USB bidirectionnelle get/put avec chargement à chaud), Scan Mémoires/Zones & VFO (analogique + DV/TETRA), menus activés (MEMORY, DV MEMORY, SCAN, AUDIO, METER, MPAD, SET > Display / DV Set / Bluetooth / SD Card), éditeur Web USB Mémoires & Zones, plus garde de redémarrage à chaud sub-CPU et TETRA TMO/DMO.",
+  "version": "v0.6.3-ts990",
+  "title": "Open705 by Sebradio v0.6.3-ts990",
+  "updated": "2026-12-20",
+  "notes": "S-mètre analogique vintage style Kenwood TS-990S (3 cadrans Ivoire/Ambre/Nuit, 3 styles d'aiguille, ombre portée, inertie mécanique, vue compacte avec spectre + grand cadran avec M.SCOPE OFF, bascule par appui long ou SET > Display / QUICK sans perdre le bargraphe Icom) + Préamplificateur RX actif sur TOUTES les bandes (HF/50/70 MHz P.AMP1/2/OFF/ATT + VHF/UHF P.AMP ON/OFF extrait de 705E140, sauvegardé par bande) + Mémoires/Zones/Scan/TETRA.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1129288,
+      "size": 1144752,
       "default": true
     },
     {
@@ -19,7 +19,7 @@
     {
       "name": "BOOT.BIN",
       "url": "./firmware/BOOT.BIN",
-      "size": 84984,
+      "size": 85096,
       "default": false
     }
   ]

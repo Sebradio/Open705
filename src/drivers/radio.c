@@ -486,18 +486,51 @@ static void vuhf_tune_dacs(uint32_t khz, uint8_t *ch2, uint8_t *ch3)
     *ch3 = clamp_dac(0x36 + ((int)khz - 118500) * 62 / 26500);
 }
 
-/* P.AMP / ATT on HF, kept per band record (stock keeps it per band; its
- * records had it off below 11 MHz and P.AMP1 from there) [VM]. 0 in
- * hf_pre[] means "not chosen yet": the default. */
-static uint8_t hf_pre[HF_TOP_BAND + 1];
+/* P.AMP / ATT kept per band record (0..28):
+ *   - HF/50/70 MHz (0..24): P.AMP1, P.AMP2, OFF, ATT (40-bit frame)
+ *   - VHF/UHF (25..28):     P.AMP ON / OFF (24-bit frame byte 0: bit 4 VHF, bit 3 UHF;
+ *                           from stock 705E140 0x2011f708 / table 0x2030c088)
+ * 0 in band_pre[] means "not chosen yet": stock default. */
+static uint8_t band_pre[29];
+
+void radio_preamp_restore(const uint8_t pre[29])
+{
+    if (pre)
+        memcpy(band_pre, pre, sizeof band_pre);
+}
+
+void radio_preamp_snapshot(uint8_t out[29])
+{
+    if (out)
+        memcpy(out, band_pre, sizeof band_pre);
+}
+
+int radio_band_is_vuhf(void)
+{
+    return radio.band > HF_TOP_BAND;
+}
+
+static uint8_t vuhf_f24_b0(int band, int pre)
+{
+    uint8_t b0 = band == 25 ? 0x80 : band == 28 ? 0x20 : 0x40;
+
+    if (pre == RADIO_PAMP1 || pre == RADIO_PAMP2)
+        b0 |= (uint8_t)(band == 28 ? 0x08 : 0x10);
+    return b0;
+}
 
 static int preamp_of(int band)
 {
-    if (band < 0 || band > HF_TOP_BAND)
-        return RADIO_PAMP1;             /* V/UHF: fixed, see front_end() */
-    if (!hf_pre[band])
+    if (band < 0 || band >= 29)
+        return RADIO_PAMP_OFF;
+    if (band > HF_TOP_BAND) {
+        if (!band_pre[band])
+            return RADIO_PAMP1;         /* V/UHF default: P.AMP ON */
+        return band_pre[band] - 1 <= RADIO_PAMP2 ? RADIO_PAMP1 : RADIO_PAMP_OFF;
+    }
+    if (!band_pre[band])
         return band >= 9 ? RADIO_PAMP1 : RADIO_PAMP_OFF;
-    return hf_pre[band] - 1;
+    return band_pre[band] - 1;
 }
 
 /* The 40-bit frame's first three bytes on HF for @band with @pre (DSP.md
@@ -625,7 +658,7 @@ static void front_end(int band, uint32_t hz)
         f40[2] = 0x21;
         f40[3] = band == 28 ? 0x12 : 0x14;
         f40[4] = band == 28 ? 0x7A : 0x4A;
-        f24[0] = band == 25 ? 0x90 : band == 28 ? 0x28 : 0x50;
+        f24[0] = vuhf_f24_b0(band, pre);
         if (band == 25)
             ch2 = wfm_tune_dac(hz / 1000);
         else
@@ -979,7 +1012,7 @@ static int agc_of(int mode)
 int radio_func_ok(int func, int mode)
 {
     if (func == RADIO_FUNC_PREAMP)
-        return radio.band >= 0 && radio.band <= HF_TOP_BAND;   /* V/UHF: not known yet */
+        return radio.band >= 0 && radio.band < 29;      /* HF/50/70 + VHF/UHF */
     if (RADIO_MODE_DV(mode))
         return 0;                       /* none of the rest: the DSP's receiver does it all */
     switch (func) {
@@ -1207,19 +1240,27 @@ void radio_agc(int a)
     radio_rf_gain(radio.rf_gain);       /* 23: the RF gain and the AGC */
 }
 
-/* P.AMP1, P.AMP2, OFF or ATT on the HF band record the radio is on: the
- * 40-bit frame, 27, the mute pulse, as the stock P.AMP key (DSP.md
- * "Preamp") [VM] */
+/* P.AMP1, P.AMP2, OFF or ATT on HF/50/70 MHz (40-bit frame), and
+ * P.AMP ON / OFF on VHF/UHF (24-bit frame byte 0 bits 4..3, stock 0x2011f78c) */
 void radio_preamp(int p)
 {
     int band = radio.band;
-    uint8_t f40[5];
 
     if (!radio.rx || p < 0 || p >= RADIO_PREAMPS || !radio_func_ok(RADIO_FUNC_PREAMP, radio.mode))
         return;
-    hf_pre[band] = (uint8_t)(p + 1);
-    hf_frame(band, p, f40);
-    rf_frame(RF_FRAME40, f40);
+    if (band <= HF_TOP_BAND) {
+        uint8_t f40[5];
+
+        band_pre[band] = (uint8_t)(p + 1);
+        hf_frame(band, p, f40);
+        rf_frame(RF_FRAME40, f40);
+        memcpy(rx_f40, f40, sizeof rx_f40);
+    } else {
+        p = p <= RADIO_PAMP2 ? RADIO_PAMP1 : RADIO_PAMP_OFF;
+        band_pre[band] = (uint8_t)(p + 1);
+        rx_f24[0] = vuhf_f24_b0(band, p);
+        rf_frame(RF_FRAME24, rx_f24);
+    }
     if (preamp_word(band, p) != preamp_word(band, radio.preamp))
         cmd(preamp_word(band, p));
     mute_pulse();
@@ -1420,7 +1461,7 @@ int radio_smeter_scaled(int m)
     int i, s;
 
     if (band >= 0)
-        m += cal_shift[g][g >= 2 || pre <= RADIO_PAMP2];
+        m += cal_shift[g][pre <= RADIO_PAMP2];
     i = m < x[1] ? 0 : 1;
     s = y[i] + (m - x[i]) * (y[i + 1] - y[i]) / (x[i + 1] - x[i]);
     return s > 17293 ? 17293 : s;

@@ -78,6 +78,7 @@
 #include "scope.h"
 #include "scope_rx.h"
 #include "smeter.h"
+#include "ts990_meter.h"
 #include "status_bar.h"
 #include "theme.h"
 #include "bt.h"
@@ -825,8 +826,14 @@ static void func_item(int i, struct ui_func_item *it)
     }
     it->enabled = radio.rx && radio_func_ok(func[i], radio.mode);
     if (i == F_PREAMP) {
-        it->value = preamp_names[v];
-        it->on = v != RADIO_PAMP_OFF;
+        if (radio_band_is_vuhf()) {
+            it->name = "P.AMP";
+            it->value = v <= RADIO_PAMP2 ? "ON" : "OFF";
+            it->on = v <= RADIO_PAMP2;
+        } else {
+            it->value = preamp_names[v];
+            it->on = v != RADIO_PAMP_OFF;
+        }
     } else {
         it->value = v ? (i == F_NOTCH ? "AUTO" : "ON") : "OFF";
         it->on = v;
@@ -847,7 +854,10 @@ static void func_tapped(int tile)
         func_state[i] = (func_state[i] + 1) % CALL_SHOW_N;
         call_ui_set_show(func_state[i]);
     } else if (i == F_PREAMP) {
-        func_state[i] = (func_state[i] + 1) % RADIO_PREAMPS;
+        if (radio_band_is_vuhf())
+            func_state[i] = func_state[i] <= RADIO_PAMP2 ? RADIO_PAMP_OFF : RADIO_PAMP1;
+        else
+            func_state[i] = (func_state[i] + 1) % RADIO_PREAMPS;
         radio_want_preamp = func_state[i];
     } else {
         func_state[i] = !func_state[i];
@@ -1544,10 +1554,11 @@ static void get(int bind, struct ui_value *v)
 
         switch (bind) {
         case B_TAG_PAMP: v->text = !hf || radio.preamp > RADIO_PAMP2 ? ""
+                                   : radio_band_is_vuhf() ? "P.AMP"
                                    : radio.preamp == RADIO_PAMP2 ? "P.AMP2" : "P.AMP1"; break;
         case B_TAG_NB:   v->text = radio.nb && radio_func_ok(RADIO_FUNC_NB, radio.mode) ? "NB" : ""; break;
         case B_TAG_NR:   v->text = radio.nr && radio_func_ok(RADIO_FUNC_NR, radio.mode) ? "NR" : ""; break;
-        case B_TAG_ATT:  v->text = hf && radio.preamp == RADIO_ATT ? "ATT" : ""; break;
+        case B_TAG_ATT:  v->text = hf && !radio_band_is_vuhf() && radio.preamp == RADIO_ATT ? "ATT" : ""; break;
         case B_TAG_AGC:  v->text = radio.rx && radio_func_ok(RADIO_FUNC_AGC, radio.mode)
                                    ? agc_tags[agc_now()] : ""; break;
         default:         v->text = ""; break;   /* SPLIT: none yet */
@@ -1619,7 +1630,13 @@ static void get(int bind, struct ui_value *v)
             lv_snprintf(text, sizeof text, "S%d", db <= -48 ? 1 : 9 + (db - 3) / 6), v->text = text;
         break;
     }
-    case B_SCOPE_NORMAL: v->enabled = !(scope_on && scope_expd()); break;
+    case B_SCOPE_NORMAL: {
+        struct settings ss;
+
+        settings_get(&ss);
+        v->enabled = !(scope_on && scope_expd()) && !(scope_on && (ss.smeter_style & 3) != 0);
+        break;
+    }
     case B_SCOPE_EXPD:   v->enabled = scope_on && scope_expd(); break;
     case B_KEY_SCOPE_VIEW: {
         static const char *const views[UI_SCOPE_SHOWS] = { "SP+WF", "SPEC", "WF" };
@@ -1769,6 +1786,149 @@ static const struct ui_layout_app app = {
 };
 
 
+/* Vintage TS-990S analog S-meter overlay (coexists with stock Icom bargraph) */
+static lv_obj_t *main_meter, *normal_panel, *vfo_lbl, *step_lbl;
+static lv_obj_t *ts_compact_box, *ts_compact_meter, *ts_compact_freq, *ts_compact_sub, *ts_compact_sub2;
+static lv_obj_t *ts_large_meter;
+static uint8_t ts_last_style = 1;       /* remembered TS-990S theme (1..3) when toggling back from Icom */
+
+static void on_meter_toggle(lv_event_t *e)
+{
+    struct settings s;
+
+    (void)e;
+    settings_get(&s);
+    if (s.smeter_style == 0) {
+        s.smeter_style = ts_last_style >= 1 && ts_last_style <= 3 ? ts_last_style : 1;
+        menu_ui_note("S-Metre: TS-990S Vintage");
+    } else {
+        ts_last_style = s.smeter_style;
+        s.smeter_style = 0;
+        menu_ui_note("S-Metre: Bargraphe Icom");
+    }
+    settings_set(&s);
+    radio_ui_update();
+}
+
+static void on_ts_meter_tap(lv_event_t *e)
+{
+    static const char *const names[3] = { "TS-990S Ivoire", "TS-990S Ambre", "TS-990S Nuit" };
+    struct settings s;
+
+    (void)e;
+    settings_get(&s);
+    if (s.smeter_style == 0)
+        return;
+    s.smeter_style = (uint8_t)((s.smeter_style % 3) + 1);
+    ts_last_style = s.smeter_style;
+    settings_set(&s);
+    menu_ui_note(names[s.smeter_style - 1]);
+    radio_ui_update();
+}
+
+static void ts990_sync(void)
+{
+    struct settings s;
+    int style, needle, expd;
+
+    if (!ts_compact_box || !ts_large_meter)
+        return;
+    settings_get(&s);
+    style = s.smeter_style <= 3 ? s.smeter_style : 0;
+    needle = s.smeter_needle < TS990_NEEDLE_N ? s.smeter_needle : 0;
+    expd = scope_on && scope_expd();
+
+    if (style == 0 || expd) {
+        lv_obj_add_flag(ts_compact_box, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ts_large_meter, LV_OBJ_FLAG_HIDDEN);
+        if (main_meter)
+            lv_obj_remove_flag(main_meter, LV_OBJ_FLAG_HIDDEN);
+        if (vfo_lbl)
+            lv_obj_remove_flag(vfo_lbl, LV_OBJ_FLAG_HIDDEN);
+        if (step_lbl)
+            lv_obj_remove_flag(step_lbl, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+
+    struct ui_meter m = meter_now();
+    int theme = style - 1;              /* 0 Ivory, 1 Amber, 2 Night */
+
+    if (scope_on) {
+        /* Compact TS-990S on left + frequency/info on right, spectrum/waterfall below */
+        if (normal_panel)
+            lv_obj_add_flag(normal_panel, LV_OBJ_FLAG_HIDDEN);
+        if (vfo_lbl)
+            lv_obj_add_flag(vfo_lbl, LV_OBJ_FLAG_HIDDEN);
+        if (step_lbl)
+            lv_obj_add_flag(step_lbl, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ts_large_meter, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(ts_compact_box, LV_OBJ_FLAG_HIDDEN);
+
+        ui_ts990_meter_set_style(ts_compact_meter, theme, needle);
+        ui_ts990_meter_set(ts_compact_meter, &m);
+
+        uint32_t hz = tuned();
+        char t[48];
+        lv_snprintf(t, sizeof t, "%lu.%03lu.%02lu",
+                    (unsigned long)(hz / 1000000u), (unsigned long)(hz / 1000u % 1000u),
+                    (unsigned long)(hz % 1000u / 10u));
+        lv_label_set_text(ts_compact_freq, t);
+
+        if (radio_tx.on) {
+            int po = m.po_mw >= 0 ? m.po_mw : 0;
+            lv_snprintf(t, sizeof t, "TX %d.%02dW  SWR %d.%d",
+                        po / 1000, po % 1000 / 10,
+                        m.swr_x10 >= 0 ? m.swr_x10 / 10 : 1,
+                        m.swr_x10 >= 0 ? m.swr_x10 % 10 : 0);
+            lv_obj_set_style_text_color(ts_compact_sub, ui_c(UI_RED), 0);
+        } else if (scan_active()) {
+            lv_snprintf(t, sizeof t, "%s  %s", keys[radio_ui_band_key(hz)].name,
+                        scan.paused ? "SCAN [SIG]" : "SCAN...");
+            lv_obj_set_style_text_color(ts_compact_sub, ui_c(UI_CYAN), 0);
+        } else if (mem_active() >= 0) {
+            struct mem_chan mc;
+            if (mem_get(mem_active(), &mc) && mc.name[0])
+                lv_snprintf(t, sizeof t, "M%02d %s", mem_active() + 1, mc.name);
+            else
+                lv_snprintf(t, sizeof t, "MEM %02d  %s", mem_active() + 1, keys[radio_ui_band_key(hz)].name);
+            lv_obj_set_style_text_color(ts_compact_sub, ui_c(UI_GREEN), 0);
+        } else {
+            lv_snprintf(t, sizeof t, "%s  VFO A", keys[radio_ui_band_key(hz)].name);
+            lv_obj_set_style_text_color(ts_compact_sub, ui_c(UI_GREEN), 0);
+        }
+        lv_label_set_text(ts_compact_sub, t);
+
+        uint32_t st = step_of(tuned_mode());
+        char sstr[12];
+        if (!radio.rx || radio.smeter < 0)
+            lv_snprintf(sstr, sizeof sstr, "S--");
+        else if (m.s_db > 0)
+            lv_snprintf(sstr, sizeof sstr, "S9+%ddB", m.s_db);
+        else
+            lv_snprintf(sstr, sizeof sstr, "S%d", m.s_db <= -48 ? 1 : 9 + (m.s_db - 3) / 6);
+        if (st >= 1000)
+            lv_snprintf(t, sizeof t, "%s   TS %lukHz", sstr, (unsigned long)(st / 1000));
+        else
+            lv_snprintf(t, sizeof t, "%s   TS %luHz", sstr, (unsigned long)st);
+        lv_label_set_text(ts_compact_sub2, t);
+    } else {
+        /* Large full-width vintage TS-990S meter when scope is hidden (M.SCOPE OFF) */
+        if (normal_panel)
+            lv_obj_remove_flag(normal_panel, LV_OBJ_FLAG_HIDDEN);
+        if (vfo_lbl)
+            lv_obj_remove_flag(vfo_lbl, LV_OBJ_FLAG_HIDDEN);
+        if (step_lbl)
+            lv_obj_remove_flag(step_lbl, LV_OBJ_FLAG_HIDDEN);
+        if (main_meter)
+            lv_obj_add_flag(main_meter, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ts_compact_box, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(ts_large_meter, LV_OBJ_FLAG_HIDDEN);
+
+        ui_ts990_meter_set_style(ts_large_meter, theme, needle);
+        ui_ts990_meter_set(ts_large_meter, &m);
+    }
+}
+
 /* what the layout does not show by "bind": the scope's touch, the
  * frequency's */
 static void setup_scope(void)
@@ -1777,6 +1937,39 @@ static void setup_scope(void)
 
     ready_shown = -1;                   /* a new scope: its note again */
     freq_line = freq_zeros = freq_mark = 0;    /* the old screen's are gone */
+    main_meter = ui_layout_find("main_meter");
+    normal_panel = ui_layout_find("scope_normal_panel");
+    vfo_lbl = ui_layout_find("vfo_lbl");
+    step_lbl = ui_layout_find("step_lbl");
+    if (main_meter)
+        lv_obj_add_event_cb(main_meter, on_meter_toggle, LV_EVENT_LONG_PRESSED, 0);
+
+    /* Vintage TS-990S compact panel & large meter (children of screen, deleted on layout reload) */
+    ts_compact_box = ui_box(screen, 0, 52, LV_HOR_RES, 88);
+    lv_obj_add_flag(ts_compact_box, LV_OBJ_FLAG_HIDDEN);
+    ts_compact_meter = ui_ts990_meter_create(ts_compact_box, 4, 2, 0);
+    lv_obj_add_event_cb(ts_compact_meter, on_ts_meter_tap, LV_EVENT_SHORT_CLICKED, 0);
+    lv_obj_add_event_cb(ts_compact_meter, on_meter_toggle, LV_EVENT_LONG_PRESSED, 0);
+
+    ts_compact_freq = ui_text(ts_compact_box, &ui_font_freq_36, UI_FG, "0.000.00");
+    lv_obj_align(ts_compact_freq, LV_ALIGN_TOP_RIGHT, -6, 6);
+    lv_obj_add_flag(ts_compact_freq, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(ts_compact_freq, 6);
+    lv_obj_add_event_cb(ts_compact_freq, on_freq_line, LV_EVENT_SHORT_CLICKED, 0);
+    lv_obj_add_event_cb(ts_compact_freq, on_freq_line, LV_EVENT_LONG_PRESSED, 0);
+
+    ts_compact_sub = ui_text(ts_compact_box, &ui_font_bold_16, UI_GREEN, "");
+    lv_obj_set_pos(ts_compact_sub, 228, 48);
+    lv_obj_set_width(ts_compact_sub, 246);
+    lv_label_set_long_mode(ts_compact_sub, LV_LABEL_LONG_CLIP);
+
+    ts_compact_sub2 = ui_text(ts_compact_box, &ui_font_semi_14, UI_DIM, "");
+    lv_obj_set_pos(ts_compact_sub2, 228, 68);
+
+    ts_large_meter = ui_ts990_meter_create(screen, 12, 102, 1);
+    lv_obj_add_flag(ts_large_meter, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(ts_large_meter, on_ts_meter_tap, LV_EVENT_SHORT_CLICKED, 0);
+    lv_obj_add_event_cb(ts_large_meter, on_meter_toggle, LV_EVENT_LONG_PRESSED, 0);
     if ((f = ui_layout_find("filter_chip"))) {     /* a passband before the width */
         lv_obj_set_style_pad_left(f, 20, 0);
         lv_obj_add_event_cb(f, draw_filter_icon, LV_EVENT_DRAW_MAIN_END, 0);
@@ -2142,6 +2335,7 @@ void radio_ui_update(void)
         radio_want_rit = 0;
     }
     ui_layout_update();
+    ts990_sync();
     rds_place();
     /* until the receiver is set up, the scope says how the DSP's start-up
      * goes: the step under way, or the one that failed */

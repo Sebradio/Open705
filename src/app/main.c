@@ -409,6 +409,7 @@ static void dsp_task(void *arg)
 
                 radio_filter_put(m, &f);
             }
+        radio_preamp_restore(s.band_pre);
         radio_set(radio_ui_start_hz(), radio_ui_start_mode());
         radio_sub_resend();             /* force sub-CPU LO + FPGA NCO on warm restart */
         scope_start();
@@ -427,19 +428,27 @@ static void dsp_task(void *arg)
             /* what the dials did, into the settings: saved a few seconds
              * after the last change (settings_poll) */
             settings_get(&s);
-            if (radio.hz && (s.hz != radio.hz || s.mode != radio.mode + 1 || s.af != radio.volume ||
-                             s.bt_af != radio.bt_volume || s.rf != radio.rf_gain || s.sql != radio.sql ||
-                             s.scope_khz != radio.scope_khz || s.scope_fix != radio.scope_fix ||
-                             !s.rx_saved)) {
-                radio_ui_remember(&s);          /* the station, its mode, its band key */
-                s.af = radio.volume;
-                s.bt_af = (uint8_t)radio.bt_volume;
-                s.rf = radio.rf_gain;
-                s.sql = radio.sql;
-                s.scope_khz = (uint16_t)radio.scope_khz;
-                s.scope_fix = (uint8_t)radio.scope_fix;
-                s.rx_saved = 1;
-                settings_set(&s);
+            {
+                uint8_t cur_pre[29];
+                int pre_chg;
+
+                radio_preamp_snapshot(cur_pre);
+                pre_chg = memcmp(cur_pre, s.band_pre, sizeof cur_pre) != 0;
+                if (radio.hz && (s.hz != radio.hz || s.mode != radio.mode + 1 || s.af != radio.volume ||
+                                 s.bt_af != radio.bt_volume || s.rf != radio.rf_gain || s.sql != radio.sql ||
+                                 s.scope_khz != radio.scope_khz || s.scope_fix != radio.scope_fix ||
+                                 pre_chg || !s.rx_saved)) {
+                    radio_ui_remember(&s);      /* the station, its mode, its band key */
+                    s.af = radio.volume;
+                    s.bt_af = (uint8_t)radio.bt_volume;
+                    s.rf = radio.rf_gain;
+                    s.sql = radio.sql;
+                    s.scope_khz = (uint16_t)radio.scope_khz;
+                    s.scope_fix = (uint8_t)radio.scope_fix;
+                    memcpy(s.band_pre, cur_pre, sizeof s.band_pre);
+                    s.rx_saved = 1;
+                    settings_set(&s);
+                }
             }
         }
     }

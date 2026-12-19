@@ -98,7 +98,10 @@ void radio_filter_put(int mode, const struct radio_filter *f);
 /* the passband @f gives in @mode, audio Hz (AM, FM: about the carrier) */
 int radio_filter_edges(int mode, const struct radio_filter *f, int *lo, int *hi);
 void radio_agc(int a);                  /* RADIO_AGC_FAST .. SLOW, kept per mode */
-void radio_preamp(int p);               /* RADIO_PAMP1 .. RADIO_ATT, kept per band (HF) */
+void radio_preamp(int p);               /* HF: PAMP1..ATT; V/UHF: PAMP1 (ON) / OFF */
+void radio_preamp_restore(const uint8_t pre[29]);
+void radio_preamp_snapshot(uint8_t out[29]);
+int  radio_band_is_vuhf(void);          /* 1 on VHF/UHF (bands 25..28) */
 void radio_funcs(int nb, int nr, int notch);    /* 0 off, 1 on, -1 as it is */
 int radio_func_ok(int func, int mode);  /* RADIO_FUNC_* there, on the band it is on */
 void radio_sub_apply(void);             /* from the task that owns the sub-CPU link */

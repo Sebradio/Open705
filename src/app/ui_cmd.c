@@ -32,6 +32,7 @@
 #include "radio.h"
 #include "radio_ui.h"
 #include "refcal.h"
+#include "settings.h"
 #include "watchdog.h"
 #include "wifi.h"
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
@@ -392,11 +393,55 @@ static int cmd_keyer(int argc, char **argv)
     return CMD_OK;
 }
 
+static int cmd_pamp(int argc, char **argv)
+{
+    static const char *const names[RADIO_PREAMPS] = { "P.AMP1", "P.AMP2", "OFF", "ATT" };
+
+    if (argc == 1) {
+        int p = -1;
+
+        if (same_text(argv[0], "on") || same_text(argv[0], "1"))
+            p = RADIO_PAMP1;
+        else if (same_text(argv[0], "2"))
+            p = RADIO_PAMP2;
+        else if (same_text(argv[0], "off"))
+            p = RADIO_PAMP_OFF;
+        else if (same_text(argv[0], "att"))
+            p = RADIO_ATT;
+        else
+            return CMD_USAGE;
+        radio_want_preamp = p;
+        vTaskDelay(pdMS_TO_TICKS(60));
+    } else if (argc) {
+        return CMD_USAGE;
+    }
+    say("band %d (%s): %s\n", radio.band, radio_band_is_vuhf() ? "V/UHF" : "HF",
+        radio.preamp >= 0 && radio.preamp < RADIO_PREAMPS ? names[radio.preamp] : "?");
+    return CMD_OK;
+}
+
 static int cmd_smeter(int argc, char **argv)
 {
     int m = radio.smeter;
 
-    (void)argv;
+    if (argc == 2 && (same_text(argv[0], "style") || same_text(argv[0], "needle"))) {
+        int ok;
+        uint32_t v = parse_number(argv[1], 10, &ok);
+        struct settings s;
+
+        if (!ok)
+            return CMD_USAGE;
+        settings_get(&s);
+        if (same_text(argv[0], "style") && v <= 3)
+            s.smeter_style = (uint8_t)v;
+        else if (same_text(argv[0], "needle") && v <= 2)
+            s.smeter_needle = (uint8_t)v;
+        else
+            return CMD_USAGE;
+        settings_set(&s);
+        say("ok smeter style %u needle %u\n", s.smeter_style, s.smeter_needle);
+        return CMD_OK;
+    }
     if (argc)
         return CMD_USAGE;
     if (!radio.rx || m < 0) {
@@ -652,7 +697,8 @@ const struct remote_command ui_commands[] = {
     { "refcal", "[start|stop|meas]", 0, "the reference's calibration; meas: a carrier near here, measured (refcal.c)", cmd_refcal },
     { "key", "[S]", 0, "the KEY jack's dot and dash ladders (AN4, AN5) for S seconds", cmd_key },
     { "keyer", "[type elec|bug|straight|mode a|b|rev|bkin on|off|wpm|pitch|ratio|rise|side|delay N]", 0, "the CW keyer's settings, not saved (radio.c radio_key)", cmd_keyer },
-    { "smeter", "", 0, "the S-meter: the DSP's field, stock's S value, dB over S9 (radio.c)", cmd_smeter },
+    { "smeter", "[style 0..3|needle 0..2]", 0, "the S-meter: reading, or set style (0 Icom, 1..3 TS-990S Ivory/Amber/Night)", cmd_smeter },
+    { "pamp", "[on|off|1|2|att]", 0, "preamp / attenuator (HF: 1/2/off/att, V/UHF: on/off)", cmd_pamp },
     { "rds", "[clear]", 0, "WFM's RDS: the station's PI, PTY, PS name, radio text, time; the decoder's state (modes/rds.c)", cmd_rds },
     { "wifi", "[on|off|scan|join SSID [PW]|console on|off|pass [PW]|powersave on|off|tci on|off]", 0, "Wi-Fi: its state; on or off, a scan, a network to join; the command line on TCP port 7050, its password; 802.11 power save; receive-only TCI on port 40001 (wifi/wifi.c)", cmd_wifi },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },

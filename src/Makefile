@@ -146,6 +146,8 @@ $(patsubst %,$(OUT)/obj/%.o,app/main app/mem app/scan app/menu_ui): CFLAGS += -I
 $(OUT)/obj/rtos/start.o: CFLAGS += -mfloat-abi=softfp -mfpu=neon
 $(OUT)/obj/$(PORT)/portASM.o: CFLAGS += -mfloat-abi=softfp -mfpu=neon
 
+$(OUT)/obj/ui/layout_default.o: ui/layout/main.jsonc
+
 $(OUT)/obj/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@

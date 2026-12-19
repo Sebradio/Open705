@@ -60,12 +60,12 @@
 
         // the VFO and the tuning step, at the right: in one place whether
         // the scope is enlarged or not
-        { "type": "label", "font": "bold_16", "color": "fg", "align": "top_right",
+        { "type": "label", "id": "vfo_lbl", "font": "bold_16", "color": "fg", "align": "top_right",
           "x": -6, "y": 54, "bind": "vfo" },
-        { "type": "label", "style": "side", "align": "top_right", "x": -6, "y": 70, "bind": "step" },
+        { "type": "label", "id": "step_lbl", "style": "side", "align": "top_right", "x": -6, "y": 70, "bind": "step" },
 
         // the scope at its normal size: the frequency and the meter
-        { "type": "panel", "x": 0, "y": 41, "w": 480, "h": 103, "bg": "none", "bind": "scope_normal",
+        { "type": "panel", "id": "scope_normal_panel", "x": 0, "y": 41, "w": 480, "h": 103, "bg": "none", "bind": "scope_normal",
           "children": [
             { "type": "label", "style": "side", "x": 6, "y": 22, "bind": "band" },
             // 60 px digits, as on the stock screen; a small triangle over
@@ -75,7 +75,7 @@
 
             // the meter's scale from the frequency's left end to between its 10 and
             // 1 kHz digits (its tag before it)
-            { "type": "meter", "x": 38, "y": 67, "w": 249, "bind": "meter" },
+            { "type": "meter", "id": "main_meter", "x": 38, "y": 67, "w": 249, "bind": "meter" },
 
             // while transmitting: the meters in figures, beside the meter;
             // the figures right-aligned in two columns (their units in line,

@@ -298,8 +298,8 @@ static const char *const set_groups[] = {
 #define SET_SD   11                     /* "SD Card": its page (P_SDCARD) */
 #define SET_BATT 13                     /* "Battery": its page (P_BATT, battery_ui.c) */
 
-/* the QUICK MENU's items */
-enum { Q_HISTORY, Q_CALL, Q_N };
+/* the QUICK MENU's items: always available (S-Meter + P.AMP), plus DV items when in DV */
+enum { Q_SMETER, Q_PAMP, Q_HISTORY, Q_CALL, Q_N };
 
 /* ------------------------------------------------------------ the pages */
 
@@ -552,7 +552,9 @@ static void list_move(int by)
 
 static const char *quick_name(int i)
 {
-    return i == Q_HISTORY ? "RX History" : "Call Display";
+    static const char *const qn[Q_N] = { "Style S-Metre", "P.AMP / ATT", "RX History", "Call Display" };
+
+    return (unsigned)i < Q_N ? qn[i] : "";
 }
 
 /* ------------------------------------------------------------ My Station */
@@ -772,10 +774,13 @@ static void audio_move(int i, int steps)
     settings_set(&s);
 }
 
-enum { DP_BL_MODE, DP_BL_LVL, DP_CALL, DP_SCOPE_VIEW, DP_SCOPE_EXPD, DP_N };
+enum { DP_SMETER, DP_NEEDLE, DP_BL_MODE, DP_BL_LVL, DP_CALL, DP_SCOPE_VIEW, DP_SCOPE_EXPD, DP_N };
 static const char *const disp_names[DP_N] = {
-    "Retro-eclairage", "Luminosite", "Affichage Appel", "Vue Spectre", "Spectre EXPD",
+    "Style S-Metre", "Aiguille 990", "Retro-eclairage", "Luminosite",
+    "Affichage Appel", "Vue Spectre", "Spectre EXPD",
 };
+static const char *const smeter_names[4] = { "Icom", "TS-990S Ivoire", "TS-990S Ambre", "TS-990S Nuit" };
+static const char *const needle_names[3] = { "Noire+Rouge", "Noire", "Rouge" };
 
 static void disp_value(char *t, int size, int i)
 {
@@ -784,6 +789,8 @@ static void disp_value(char *t, int size, int i)
 
     settings_get(&s);
     switch (i) {
+    case DP_SMETER:     lv_snprintf(t, size, "%s", smeter_names[s.smeter_style & 3]); break;
+    case DP_NEEDLE:     lv_snprintf(t, size, "%s", needle_names[s.smeter_needle % 3]); break;
     case DP_BL_MODE:    lv_snprintf(t, size, "%s", s.bl_manual ? "Manuel" : "Auto"); break;
     case DP_BL_LVL:     lv_snprintf(t, size, "%d%%", s.bl_level ? s.bl_level : 60); break;
     case DP_CALL:       lv_snprintf(t, size, "%s", call_ui_show_name(call_ui_show())); break;
@@ -798,6 +805,12 @@ static void disp_move(int i, int steps)
 
     settings_get(&s);
     switch (i) {
+    case DP_SMETER:
+        s.smeter_style = (uint8_t)((s.smeter_style + (steps > 0 ? 1 : 3)) & 3);
+        break;
+    case DP_NEEDLE:
+        s.smeter_needle = (uint8_t)((s.smeter_needle + (steps > 0 ? 1 : 2)) % 3);
+        break;
     case DP_BL_MODE:
         s.bl_manual = steps > 0 ? 1 : 0;
         if (s.bl_manual && !s.bl_level)
@@ -929,7 +942,11 @@ static void list_open(int i)
         struct settings s;
 
         settings_get(&s);
-        if (i == DP_BL_MODE)
+        if (i == DP_SMETER)
+            disp_move(DP_SMETER, 1);
+        else if (i == DP_NEEDLE)
+            disp_move(DP_NEEDLE, 1);
+        else if (i == DP_BL_MODE)
             disp_move(DP_BL_MODE, s.bl_manual ? -1 : 1);
         else if (i == DP_CALL)
             disp_move(DP_CALL, 1);
@@ -1055,7 +1072,16 @@ static void list_open(int i)
         menu_ui_note(t);
         return;
     }
-    if (i == Q_HISTORY) {
+    if (i == Q_SMETER) {
+        disp_move(DP_SMETER, 1);
+    } else if (i == Q_PAMP) {
+        if (radio.rx && radio_func_ok(RADIO_FUNC_PREAMP, radio.mode)) {
+            if (radio_band_is_vuhf())
+                radio_want_preamp = radio.preamp <= RADIO_PAMP2 ? RADIO_PAMP_OFF : RADIO_PAMP1;
+            else
+                radio_want_preamp = (radio.preamp + 1) % RADIO_PREAMPS;
+        }
+    } else if (i == Q_HISTORY) {
         close_all();
         call_ui_history_open();
     } else if (i == Q_CALL) {           /* OFF -> LINE -> CARD, in place */
@@ -1099,7 +1125,7 @@ static void build_list(enum page p)
                        : p == P_MPAD ? "MEMO PAD" : p == P_DISP ? "DISPLAY"
                        : p == P_DVSET ? "DV SET" : p == P_BT ? "BLUETOOTH SET"
                        : p == P_SDCARD ? "SD CARD" : "SET");
-    pg.n = p == P_QUICK ? (pg.dv ? Q_N : 0) : p == P_TIME ? 1 : p == P_FUNC ? 2
+    pg.n = p == P_QUICK ? (pg.dv ? Q_N : 2) : p == P_TIME ? 1 : p == P_FUNC ? 2
          : p == P_MYST ? MY_N : p == P_KEYER ? K_N : p == P_AUDIO ? AU_N
          : p == P_MPAD ? MPAD_N : p == P_DISP ? DP_N : p == P_DVSET ? DV_N
          : p == P_BT ? BT_N : p == P_SDCARD ? SD_N : N_SET;
@@ -1216,7 +1242,16 @@ static void list_update(void)
                 name = set_groups[i];
             } else {
                 name = quick_name(i);
-                if (i == Q_CALL)
+                if (i == Q_SMETER) {
+                    struct settings s;
+                    settings_get(&s);
+                    value = smeter_names[s.smeter_style & 3];
+                } else if (i == Q_PAMP) {
+                    static const char *const pn[RADIO_PREAMPS] = { "P.AMP1", "P.AMP2", "OFF", "ATT" };
+                    value = !radio.rx ? "-" : radio_band_is_vuhf()
+                            ? (radio.preamp <= RADIO_PAMP2 ? "ON" : "OFF")
+                            : pn[radio.preamp % RADIO_PREAMPS];
+                } else if (i == Q_CALL)
                     value = call_ui_show_name(call_ui_show());
             }
         } else if (pg.at == P_QUICK && !pg.n && r == 0) {
