@@ -19,6 +19,7 @@
 #include "remote.h"
 #include "scan.h"
 #include "scan_ui.h"
+#include "dvgw_ui.h"
 #include "wifi_ui.h"
 #include "battery_ui.h"
 #include "keys.h"
@@ -248,7 +249,7 @@ static void on_icon_draw(lv_event_t *e)
 /* ------------------------------------------------------------ what the pages hold */
 
 enum act { A_NONE, A_SCOPE, A_SET, A_HISTORY, A_GPS, A_MYST, A_KEYER,
-           A_AUDIO, A_METER, A_MEMORY, A_SCAN, A_MPAD, A_DVMEM };
+           A_AUDIO, A_METER, A_MEMORY, A_SCAN, A_MPAD, A_DVMEM, A_GW };
 
 struct tile_def {
     const char *name;
@@ -262,7 +263,7 @@ static const struct tile_def menu_tiles[2][10] = {
       { "SCAN", I_SCAN, A_SCAN }, { "MPAD", I_MPAD, A_MPAD }, { "RECORD", I_RECORD, A_NONE },
       { "SET", I_SET, A_SET } },
     { { "DV MEMORY", I_DVMEM, A_DVMEM }, { "CS", I_CS, A_MYST }, { "CD", I_CD, A_HISTORY },
-      { "DV A-RPLY", I_REPLY, A_NONE }, { "DV GW", I_GW, A_NONE }, { "PICTURE", I_PICTURE, A_NONE },
+      { "DV A-RPLY", I_REPLY, A_NONE }, { "DV GW", I_GW, A_GW }, { "PICTURE", I_PICTURE, A_NONE },
       { "GPS", I_GPS, A_GPS }, { "DTMF", I_DTMF, A_NONE }, { "PRESET", I_PRESET, A_NONE },
       { "SET", I_SET, A_SET } },
 };
@@ -305,7 +306,7 @@ enum { Q_SMETER, Q_PAMP, Q_HISTORY, Q_CALL, Q_N };
 
 enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME, P_FUNC, P_REF, P_WLAN, P_BATT,
             P_MYST, P_KEYER, P_MEM, P_DVMEM, P_SCAN, P_METER, P_AUDIO, P_MPAD, P_DISP, P_DVSET,
-            P_BT, P_SDCARD };
+            P_BT, P_SDCARD, P_DVGW };
 /* the pages that are lists */
 #define IS_LIST(p) ((p) == P_SET || (p) == P_QUICK || (p) == P_TIME || (p) == P_FUNC || (p) == P_MYST || \
                     (p) == P_KEYER || (p) == P_AUDIO || (p) == P_MPAD || (p) == P_DISP || \
@@ -374,6 +375,7 @@ static void act(enum act a, const char *name)
     case A_DVMEM: want(P_DVMEM); break;
     case A_SCAN: want(P_SCAN); break;
     case A_MPAD: pg.sel = pg.top = 0; want(P_MPAD); break;
+    case A_GW: want(P_DVGW); break;
     default:
         lv_snprintf(t, sizeof t, "%s: not yet", name);
         menu_ui_note(t);
@@ -495,6 +497,17 @@ static void build_scan(void)
 {
     pg.root = frame(0, "SCAN");
     scan_ui_build(pg.root, BAR_H, menu1_exit);
+}
+
+static void open_wlan_page(void)
+{
+    want(P_WLAN);
+}
+
+static void build_dvgw(void)
+{
+    pg.root = frame(0, "DV GATEWAY (WI-FI)");
+    dvgw_ui_build(pg.root, BAR_H, gps_exit, open_wlan_page);
 }
 
 static void build_meter(void)
@@ -1339,6 +1352,8 @@ int menu_ui_input(const struct input_event *e)
                 bt_move(pg.sel, counts / 4);
             else if (pg.at == P_MEM || pg.at == P_DVMEM)
                 mem_ui_dial(counts / 4);
+            else if (pg.at == P_DVGW)
+                dvgw_ui_dial(counts / 4);
             else if (pg.at == P_REF)
                 refcal_ui_dial(counts / 4);
             else if (IS_LIST(pg.at))
@@ -1360,7 +1375,7 @@ int menu_ui_input(const struct input_event *e)
         else if (pg.at == P_KEYER || pg.at == P_AUDIO || pg.at == P_MPAD ||
                  pg.at == P_MEM || pg.at == P_SCAN || pg.at == P_METER)
             want(P_MENU1);
-        else if (pg.at == P_DVMEM || pg.at == P_GPS)
+        else if (pg.at == P_DVMEM || pg.at == P_GPS || pg.at == P_DVGW)
             want(P_MENU2);
         else if (pg.at == P_TIME || pg.at == P_FUNC || pg.at == P_BATT || pg.at == P_MYST ||
                  pg.at == P_DISP || pg.at == P_DVSET || pg.at == P_BT || pg.at == P_SDCARD)
@@ -1387,6 +1402,8 @@ int menu_ui_input(const struct input_event *e)
     case KEY_MULTI_PUSH:                /* MULTI pushed: the choice opens, as a second touch */
         if (pg.at == P_MEM || pg.at == P_DVMEM)
             mem_ui_push();
+        else if (pg.at == P_DVGW)
+            dvgw_ui_push();
         else if (IS_LIST(pg.at) && pg.sel < pg.n)
             list_open(pg.sel);
         return 1;
@@ -1419,6 +1436,8 @@ void menu_ui_update(int dv)
             scan_ui_closed();
         if (pg.at == P_METER)
             meter_ui_closed();
+        if (pg.at == P_DVGW)
+            dvgw_ui_closed();
         pg.root = 0;
         pg.at = P_NONE;
         pg.edit = 0;
@@ -1442,6 +1461,8 @@ void menu_ui_update(int dv)
                 build_scan();
             else if (pg.at == P_METER)
                 build_meter();
+            else if (pg.at == P_DVGW)
+                build_dvgw();
             else
                 build_list(pg.at);
         }
@@ -1464,4 +1485,6 @@ void menu_ui_update(int dv)
         scan_ui_update();
     if (pg.at == P_METER)
         meter_ui_update();
+    if (pg.at == P_DVGW)
+        dvgw_ui_update();
 }

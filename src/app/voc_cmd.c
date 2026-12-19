@@ -66,8 +66,10 @@
 #include "modes.h"
 #include "m17.h"
 #include "dmr.h"
+#include "dmr_l2.h"
 #include "p25.h"
 #include "ysf.h"
+#include "ysf_core.h"
 #include "nxdn.h"
 #include "dstar.h"
 #include "tetra.h"
@@ -77,15 +79,16 @@
 #define QUEUE_LEN   32                  /* jobs waiting: 0.6 s of frames */
 #define RX_KEEP     1500                /* frames kept: 30 s */
 
-enum { JOB_FRAME, JOB_BENCH, JOB_CLEAR, JOB_TEST };
+enum { JOB_FRAME, JOB_BENCH, JOB_CLEAR, JOB_TEST, JOB_DMR_BURST, JOB_YSF_FRAME };
 
 #define FRAME_MAX   18                  /* bytes: IMBE's */
+#define JOB_MAX     120                 /* largest queued payload: YSF air frame */
 #define PCM_N       160                 /* samples a frame, AMBE/IMBE/Codec2 */
 #define DV_PCM_MAX  240                 /* largest direct PCM frame (TETRA ACELP: 30 ms @ 8 kHz) */
 
 struct job {
     uint8_t what, codec, n;
-    uint8_t bits[FRAME_MAX];
+    uint8_t bits[JOB_MAX];
 };
 
 static TaskHandle_t voc_handle;         /* the task */
@@ -111,6 +114,9 @@ static imbe_decoder idec;
 static c2dec_t c2;
 static struct voc_up6 up;
 static volatile int play = 1;           /* "voc play on" */
+static volatile int rf_mute;            /* 1 while Wi-Fi DV GW owns audio */
+static ysf_rx gw_ysf;
+static int gw_ysf_ready;
 /* the vocoders' full scale to the DSP's audio, as the SHARC's vocoders
  * had it (DV_GAIN 0.7): 179 / 256 */
 #define PLAY_GAIN 179
@@ -190,7 +196,7 @@ static void link_run(void)
             link.mode = m->name;
         }
     }
-    if (!m) {
+    if (!m || rf_mute) {
         ring_rx.rd = ring_rx.wr;
         ring_mic.rd = ring_mic.wr;
         return;
@@ -379,6 +385,47 @@ static void voc_task(void *arg)
         case JOB_FRAME:
             rx_frame(&j);
             break;
+        case JOB_DMR_BURST: {
+            uint8_t vf[3][DMR_AMBE_BYTES];
+            struct job fj;
+
+            dmr_voice_frames(j.bits, vf);
+            fj.what = JOB_FRAME;
+            fj.codec = 1;
+            fj.n = DMR_AMBE_BYTES;
+            for (int k = 0; k < 3; k++) {
+                memcpy(fj.bits, vf[k], DMR_AMBE_BYTES);
+                rx_frame(&fj);
+            }
+            break;
+        }
+        case JOB_YSF_FRAME: {
+            struct job fj;
+
+            if (!gw_ysf_ready || j.codec) {
+                ysf_rx_init(&gw_ysf);
+                gw_ysf_ready = 1;
+            }
+            fj.what = JOB_FRAME;
+            fj.codec = 1;
+            fj.n = 9;
+            for (int bi = 0; bi < 120; bi++) {
+                uint8_t byte = j.bits[bi];
+
+                for (int sh = 6; sh >= 0; sh -= 2) {
+                    ysf_rx_event_t ev = ysf_rx_dibit(&gw_ysf, (byte >> sh) & 3);
+
+                    if (ev == YSF_RX_VOICE) {
+                        memcpy(fj.bits, gw_ysf.voice[gw_ysf.voice_j], 9);
+                        rx_frame(&fj);
+                    } else if (ev == YSF_RX_FRAME && gw_ysf.vd && gw_ysf.voices >= 5) {
+                        memcpy(fj.bits, gw_ysf.voice[4], 9);
+                        rx_frame(&fj);
+                    }
+                }
+            }
+            break;
+        }
         case JOB_CLEAR:
             memset(&rx, 0, sizeof rx);
             break;
@@ -428,12 +475,52 @@ static void frame_in(int codec, const uint8_t *b, int n)
 {
     struct job j = { JOB_FRAME, (uint8_t)codec, 0, { 0 } };
 
+    if (!voc_queue)
+        return;
     if (n > FRAME_MAX)
         n = FRAME_MAX;
     j.n = (uint8_t)n;
     memcpy(j.bits, b, (size_t)n);
     if (xQueueSend(voc_queue, &j, 0) != pdTRUE)
         rx.dropped++;
+}
+
+void voc_feed_frame(int codec, const uint8_t *b, int n)
+{
+    frame_in(codec, b, n);
+}
+
+void voc_feed_dmr_burst(const uint8_t burst[33])
+{
+    struct job j;
+
+    if (!voc_queue || !burst)
+        return;
+    j.what = JOB_DMR_BURST;
+    j.codec = 1;
+    j.n = DMR_BURST_BYTES;
+    memcpy(j.bits, burst, DMR_BURST_BYTES);
+    if (xQueueSend(voc_queue, &j, 0) != pdTRUE)
+        rx.dropped++;
+}
+
+void voc_feed_ysf_frame(const uint8_t frame[120], int reset)
+{
+    struct job j;
+
+    if (!voc_queue || !frame)
+        return;
+    j.what = JOB_YSF_FRAME;
+    j.codec = (uint8_t)(reset ? 1 : 0);
+    j.n = 120;
+    memcpy(j.bits, frame, 120);
+    if (xQueueSend(voc_queue, &j, 0) != pdTRUE)
+        rx.dropped++;
+}
+
+void voc_set_rf_mute(int on)
+{
+    rf_mute = on ? 1 : 0;
 }
 
 void voc_start(void)

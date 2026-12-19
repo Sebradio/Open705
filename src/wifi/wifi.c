@@ -25,6 +25,7 @@
 #include "web.h"
 #include "tci.h"
 #include "tci_server.h"
+#include "dvgw.h"
 #include "nwp.h"
 #include "wifi.h"
 #include <ti/drivers/net/wifi/simplelink.h>
@@ -196,6 +197,7 @@ static void stop(int keep_power)
         running = 0;
     }
     netcon_lost();
+    dvgw_lost();
     if (!keep_power)
         nwp_power(0);
     rx_stat_on = 0;
@@ -500,6 +502,8 @@ static void wifi_task(void *arg)
             set_power_save(cfg.power_save);
         /* serving the network console: its sl_Select is the wait */
         busy = netcon_poll(st.state == WIFI_CONNECTED);
+        if (dvgw_poll(st.state == WIFI_CONNECTED))
+            busy = 1;
         if (netcon_listening() != con_listening || netcon_client() != con_client) {
             con_listening = netcon_listening();     /* for the WLAN page */
             con_client = netcon_client();

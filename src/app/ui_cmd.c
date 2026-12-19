@@ -35,6 +35,7 @@
 #include "settings.h"
 #include "watchdog.h"
 #include "wifi.h"
+#include "dvgw.h"
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
 
 #define LAYOUT_FILE "LAYOUT.JSN"
@@ -686,6 +687,76 @@ static int cmd_scan(int argc, char **argv)
     return CMD_USAGE;
 }
 
+static int cmd_dvgw(int argc, char **argv)
+{
+    if (argc == 0 || same_text(argv[0], "status")) {
+        struct dvgw_status s;
+
+        dvgw_status_get(&s);
+        say("dvgw: %s", dvgw_state_name(s.state));
+        if (s.active_idx >= 0) {
+            say(" #%d [%s] %s (%s:%u)", s.active_idx + 1, dvgw_proto_name(s.proto),
+                s.name, s.host, (unsigned)s.port);
+            if (s.proto == DVGW_DMR && s.tg)
+                say(" TG %lu", (unsigned long)s.tg);
+            else if (s.proto == DVGW_M17 || s.proto == DVGW_DCS)
+                say(" mod %c", s.module ? s.module : 'C');
+        }
+        say("\n");
+        if (s.msg[0])
+            say("  msg: %s\n", s.msg);
+        if (s.talker[0] || s.rx_pkts)
+            say("  rx: %s  talker=%s  target=%s  pkts=%lu  frames=%lu\n",
+                s.talking ? "ACTIVE" : "idle", s.talker[0] ? s.talker : "-",
+                s.target[0] ? s.target : "-", (unsigned long)s.rx_pkts, (unsigned long)s.rx_frames);
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "list")) {
+        int n = dvgw_count();
+
+        for (int i = 0; i < n; i++) {
+            struct dvgw_entry e;
+
+            if (!dvgw_get(i, &e))
+                continue;
+            say("  %d: [%s] %s  %s:%u", i + 1, dvgw_proto_name(e.proto), e.name,
+                e.host, (unsigned)e.port);
+            if (e.proto == DVGW_DMR && e.tg)
+                say("  TG %lu", (unsigned long)e.tg);
+            else if (e.proto == DVGW_M17 || e.proto == DVGW_DCS)
+                say("  mod %c", e.module ? e.module : 'C');
+            say("\n");
+        }
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "connect") && argc >= 2) {
+        int ok = 1;
+        int n = (int)parse_number(argv[1], 10, &ok);
+
+        if (!ok || n < 1 || n > dvgw_count())
+            return CMD_USAGE;
+        dvgw_connect(n - 1);
+        say("ok connecting preset #%d\n", n);
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "stop") || same_text(argv[0], "off")) {
+        dvgw_disconnect();
+        say("ok disconnected\n");
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "reload")) {
+        dvgw_request_reload();
+        say("ok reloading %s\n", DVGW_FILE);
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "save")) {
+        dvgw_request_save();
+        say("ok saving %s\n", DVGW_FILE);
+        return CMD_OK;
+    }
+    return CMD_USAGE;
+}
+
 const struct remote_command ui_commands[] = {
     { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|warn|touch X Y [MS]|key NAME|dial NAME N", 1,
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
@@ -701,6 +772,7 @@ const struct remote_command ui_commands[] = {
     { "pamp", "[on|off|1|2|att]", 0, "preamp / attenuator (HF: 1/2/off/att, V/UHF: on/off)", cmd_pamp },
     { "rds", "[clear]", 0, "WFM's RDS: the station's PI, PTY, PS name, radio text, time; the decoder's state (modes/rds.c)", cmd_rds },
     { "wifi", "[on|off|scan|join SSID [PW]|console on|off|pass [PW]|powersave on|off|tci on|off]", 0, "Wi-Fi: its state; on or off, a scan, a network to join; the command line on TCP port 7050, its password; 802.11 power save; receive-only TCI on port 40001 (wifi/wifi.c)", cmd_wifi },
+    { "dvgw", "[list|connect N|stop|status|reload|save]", 0, "Wi-Fi DV Gateway RX monitor: M17, YSF, D-STAR DCS/XLX, DMR MMDVM (\\IC-705\\DVGW.TXT)", cmd_dvgw },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };

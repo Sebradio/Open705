@@ -52,6 +52,7 @@
 #include "usb.h"
 #include "watchdog.h"
 #include "wifi.h"
+#include "dvgw.h"
 #include "netcon.h"
 #include "web.h"
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
@@ -279,7 +280,8 @@ void app_switch_off(void)
     if (!remote_busy()) {               /* not with the card mid-write */
         settings_save();
         mem_save();
-        wifi_file_poll();               /* a Wi-Fi change not yet on the card */
+        wifi_file_poll();
+    dvgw_file_poll();               /* a Wi-Fi change not yet on the card */
     }
     for (int i = 0; i < LCD_W * LCD_H; i++)
         FB[i] = 0;
@@ -295,6 +297,7 @@ void app_leaving(void)
     wifi_leave_wait(3000);
     mem_poll();
     wifi_file_poll();
+    dvgw_file_poll();
 }
 
 static void power_task(void *arg)
@@ -466,6 +469,7 @@ static void card_ready(void)
     call_log_load();
     mem_load();
     wifi_file_load();
+    dvgw_file_load();
 }
 
 /* the remote task's turn, as the card's owner: ID lookups, the RX HISTORY */
@@ -475,6 +479,7 @@ static void card_poll(void)
     call_log_poll();
     mem_poll();
     wifi_file_poll();
+    dvgw_file_poll();
 }
 
 

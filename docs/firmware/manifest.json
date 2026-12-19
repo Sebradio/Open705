@@ -1,13 +1,13 @@
 {
-  "version": "v0.6.3-ts990",
-  "title": "Open705 by Sebradio v0.6.3-ts990",
+  "version": "v0.6.4-dvgw",
+  "title": "Open705 by Sebradio v0.6.4-dvgw",
   "updated": "2026-12-20",
-  "notes": "S-mètre analogique vintage style Kenwood TS-990S (3 cadrans Ivoire/Ambre/Nuit, 3 styles d'aiguille, ombre portée, inertie mécanique, vue compacte avec spectre + grand cadran avec M.SCOPE OFF, bascule par appui long ou SET > Display / QUICK sans perdre le bargraphe Icom) + Préamplificateur RX actif sur TOUTES les bandes (HF/50/70 MHz P.AMP1/2/OFF/ATT + VHF/UHF P.AMP ON/OFF extrait de 705E140, sauvegardé par bande) + Mémoires/Zones/Scan/TETRA.",
+  "notes": "Moniteur Wi-Fi DV Gateway (MENU 2 > DV GW) style QSO-One : écoute directe sans antenne des réseaux M17, YSF (C4FM), D-STAR (DCS/XLX) et DMR (BrandMeister / FreeDMR / TGIF Homebrew MMDVM) décodés par les vocodeurs ARM vers le HP/Bluetooth, fichier éditable \\IC-705\\DVGW.TXT (8 présélections France/Monde par défaut), fiche d'appel & historique CD automatiques + commande console dvgw. Inclut S-mètre vintage TS-990S, P.AMP toutes bandes, Mémoires/Zones, Scan et TETRA.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1144752,
+      "size": 1166676,
       "default": true
     },
     {
