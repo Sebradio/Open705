@@ -23,7 +23,7 @@
 #include "lvgl.h"
 
 #define UI_MODE_PAGE  8                 /* modes a page */
-#define UI_MODE_MAX   16
+#define UI_MODE_MAX   24
 
 struct ui_mode_item {
     const char *name;                   /* "USB" */

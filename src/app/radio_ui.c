@@ -645,12 +645,14 @@ static void open_multi_popup(void)
 
 /* ------------------------------------------------- mode and filter popups */
 
-static struct ui_mode_item modes[RADIO_MODES] = {
+static struct ui_mode_item modes[RADIO_MODES + 1] = {
     { "LSB", "SSB", false }, { "USB", "SSB", false }, { "CW", 0, false }, { "CW-R", 0, false },
     { "RTTY", "FSK", false }, { "AM", 0, false }, { "FM", 0, false }, { "WFM", "BC", false },
     /* page 2: the digital voice modes (our DSP program's) */
     { "DV", "D-STAR", false }, { "DMR", 0, false }, { "YSF", "C4FM", false }, { "P25", 0, false },
     { "M17", 0, false }, { "NXDN-N", "4800", false }, { "NXDN", "9600", false }, { "TETRA", "TMO/DMO", false },
+    /* page 3: Wi-Fi MMDVM / DV Gateway dedicated mode */
+    { "MMDVM", "Wi-Fi", true },
 };
 /* "2.4k", "2.65k", "500": a filter's width */
 static const char *bw_text(int hz)
@@ -685,6 +687,11 @@ static const char *where_text(void)
 
 static void mode_chosen(int mode)
 {
+    if (mode == RADIO_MODES) {
+        ui_popup_close();
+        menu_ui_open_dvgw();
+        return;
+    }
     radio_request(tuned(), mode);
 }
 
@@ -693,7 +700,8 @@ static void open_mode_popup(void)
 {
     for (int i = 0; i < RADIO_MODES; i++)
         modes[i].enabled = radio_mode_ok(i, tuned());
-    ui_mode_popup_open(modes, RADIO_MODES, tuned_mode(), where_text(), mode_chosen);
+    modes[RADIO_MODES].enabled = true;
+    ui_mode_popup_open(modes, RADIO_MODES + 1, tuned_mode(), where_text(), mode_chosen);
 }
 
 /* The filter popup (ui/filter_popup.h): the filter of the mode the radio

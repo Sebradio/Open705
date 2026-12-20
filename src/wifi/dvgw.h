@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #define DVGW_MAX       20
+#define DVGW_LH_MAX    4
 #define DVGW_NAME_LEN  20
 #define DVGW_HOST_LEN  48
 #define DVGW_PASS_LEN  32
@@ -40,6 +41,17 @@ struct dvgw_entry {
     char pass[DVGW_PASS_LEN];           /* DMR Homebrew password */
 };
 
+struct dvgw_lh {
+    uint8_t valid;
+    uint8_t active;
+    uint8_t proto;
+    uint32_t src_id;                    /* DMR numeric ID (0 for callsign-only modes) */
+    char call[16];                      /* callsign or numeric ID */
+    char target[16];                    /* "TG 20899", "DCS033 C", "ALL"... */
+    uint32_t start_ms;
+    uint16_t dur_s;
+};
+
 struct dvgw_status {
     enum dvgw_state state;
     int active_idx;                     /* -1 if disconnected */
@@ -49,7 +61,12 @@ struct dvgw_status {
     uint16_t port;
     char module;
     uint32_t tg;
+    uint32_t hs_id;                     /* DMR hotspot ID (e.g. 208123301) */
+    char my_call[12];
     int talking;                        /* 1 while receiving voice stream */
+    uint32_t src_id;                    /* active or last DMR src ID */
+    uint32_t call_start_ms;
+    int ts;                             /* DMR timeslot (1 or 2) */
     char talker[24];                    /* active or last caller */
     char target[24];                    /* active or last target/TG/module */
     char msg[48];                       /* human status / last error */
@@ -67,7 +84,10 @@ const char *dvgw_state_name(enum dvgw_state s);
 /* Control (callable from GUI or console) */
 int dvgw_connect(int idx);
 void dvgw_disconnect(void);
+int dvgw_set_tg(uint32_t tg);           /* tune a DMR TG on the fly (no reconnect needed if on DMR) */
+int dvgw_set_module(char mod);          /* tune 'A'..'Z' module on active M17/DCS reflector */
 int dvgw_status_get(struct dvgw_status *out);
+int dvgw_lh_get(struct dvgw_lh *out, int max);
 
 /* Wi-Fi task hooks (only called from wifi_task) */
 int dvgw_poll(int wifi_connected);

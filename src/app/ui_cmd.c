@@ -36,6 +36,7 @@
 #include "watchdog.h"
 #include "wifi.h"
 #include "dvgw.h"
+#include "menu_ui.h"
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
 
 #define LAYOUT_FILE "LAYOUT.JSN"
@@ -739,6 +740,24 @@ static int cmd_dvgw(int argc, char **argv)
         say("ok connecting preset #%d\n", n);
         return CMD_OK;
     }
+    if (same_text(argv[0], "tg") && argc >= 2) {
+        int ok = 1;
+        uint32_t tg = parse_number(argv[1], 10, &ok);
+
+        if (!ok || !tg || tg > 16777215u)
+            return CMD_USAGE;
+        if (dvgw_set_tg(tg) < 0)
+            say("error: no DMR preset configured\n");
+        else
+            say("ok tuning DMR TG %lu\n", (unsigned long)tg);
+        return CMD_OK;
+    }
+    if (same_text(argv[0], "mod") && argc >= 2 && argv[1][0]) {
+        if (dvgw_set_module(argv[1][0]) < 0)
+            return CMD_USAGE;
+        say("ok module %c\n", argv[1][0]);
+        return CMD_OK;
+    }
     if (same_text(argv[0], "stop") || same_text(argv[0], "off")) {
         dvgw_disconnect();
         say("ok disconnected\n");
@@ -772,7 +791,7 @@ const struct remote_command ui_commands[] = {
     { "pamp", "[on|off|1|2|att]", 0, "preamp / attenuator (HF: 1/2/off/att, V/UHF: on/off)", cmd_pamp },
     { "rds", "[clear]", 0, "WFM's RDS: the station's PI, PTY, PS name, radio text, time; the decoder's state (modes/rds.c)", cmd_rds },
     { "wifi", "[on|off|scan|join SSID [PW]|console on|off|pass [PW]|powersave on|off|tci on|off]", 0, "Wi-Fi: its state; on or off, a scan, a network to join; the command line on TCP port 7050, its password; 802.11 power save; receive-only TCI on port 40001 (wifi/wifi.c)", cmd_wifi },
-    { "dvgw", "[list|connect N|stop|status|reload|save]", 0, "Wi-Fi DV Gateway RX monitor: M17, YSF, D-STAR DCS/XLX, DMR MMDVM (\\IC-705\\DVGW.TXT)", cmd_dvgw },
+    { "dvgw", "[list|connect N|tg NUM|mod A..Z|stop|status|reload|save]", 0, "Wi-Fi DV Gateway RX monitor: M17, YSF, D-STAR DCS/XLX, DMR MMDVM (\\IC-705\\DVGW.TXT)", cmd_dvgw },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };

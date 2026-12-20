@@ -49,10 +49,18 @@ static int loaded;
 static volatile int req_idx = -1;       /* >= 0: connect to this preset */
 static volatile int req_connect;        /* 1: connect/reconnect to req_idx */
 static volatile int req_stop;           /* 1: disconnect */
+static volatile uint32_t req_tg;        /* > 0: live DMR TG retune request */
+static volatile int req_tg_flag;
+static volatile char req_mod;           /* 'A'..'Z': live M17/DCS module retune */
+static volatile int req_mod_flag;
 
 /* SD flags (GUI / console -> remote_task) */
 static volatile int file_reload_req;
 static volatile int file_save_req;
+
+/* Last Heard ring (newest at index 0, guarded by critical section) */
+static struct dvgw_lh lh[DVGW_LH_MAX];
+static int lh_n;
 
 /* Snapshot shared with GUI / console (under critical section) */
 static struct dvgw_status st = { .active_idx = -1 };
@@ -206,9 +214,10 @@ static void call_post_ids(int mode, int flags, uint32_t src, uint32_t dst, int x
     call_rx_post(CI_IDS, p, 10);
 }
 
-static void call_begin(int mode, const char *talker, const char *target)
+static void call_begin(int mode, const char *talker, const char *target, uint32_t src_id, int ts)
 {
     uint8_t m = (uint8_t)mode;
+    uint32_t t = now_ms();
 
     if (call_active && call_mode != mode) {
         uint8_t om = (uint8_t)call_mode;
@@ -219,27 +228,51 @@ static void call_begin(int mode, const char *talker, const char *target)
         call_mode = mode;
         call_active = 1;
         call_rx_post(CI_ALIVE, &m, 1);
-        alive_post_ms = now_ms();
+        alive_post_ms = t;
     }
-    call_last_ms = now_ms();
+    call_last_ms = t;
     taskENTER_CRITICAL();
     st.talking = 1;
+    st.src_id = src_id;
+    st.ts = ts;
+    st.call_start_ms = t;
     if (talker && talker[0])
         format(st.talker, sizeof st.talker, "%s", talker);
     if (target && target[0])
         format(st.target, sizeof st.target, "%s", target);
+    for (int i = 0; i < lh_n; i++)
+        lh[i].active = 0;
+    if (lh_n < DVGW_LH_MAX)
+        lh_n++;
+    for (int i = lh_n - 1; i > 0; i--)
+        lh[i] = lh[i - 1];
+    memset(&lh[0], 0, sizeof lh[0]);
+    lh[0].valid = 1;
+    lh[0].active = 1;
+    lh[0].proto = cur.proto;
+    lh[0].src_id = src_id;
+    format(lh[0].call, sizeof lh[0].call, "%s", (talker && talker[0]) ? talker : "-");
+    format(lh[0].target, sizeof lh[0].target, "%s", (target && target[0]) ? target : cur.name);
+    lh[0].start_ms = t;
+    lh[0].dur_s = 0;
     st.seq++;
     taskEXIT_CRITICAL();
 }
 
 static void call_end(void)
 {
+    uint32_t t = now_ms();
+
     if (call_active) {
         uint8_t m = (uint8_t)call_mode;
         call_rx_post(CI_END, &m, 1);
         call_active = 0;
     }
     taskENTER_CRITICAL();
+    if (lh_n > 0 && lh[0].active) {
+        lh[0].dur_s = (uint16_t)((t - lh[0].start_ms) / 1000u);
+        lh[0].active = 0;
+    }
     if (st.talking) {
         st.talking = 0;
         st.seq++;
@@ -365,6 +398,10 @@ static void load_station_id(void)
     my_dmr_id = s.dmr_id ? s.dmr_id : 2080001u;
     /* Homebrew MMDVM hotspot ID is 9 digits (DMR_ID * 100 + 1) when 7-digit ID */
     dmr_hs_id = my_dmr_id < 10000000u ? my_dmr_id * 100u + 1u : my_dmr_id;
+    taskENTER_CRITICAL();
+    st.hs_id = dmr_hs_id;
+    format(st.my_call, sizeof st.my_call, "%s", my_call);
+    taskEXIT_CRITICAL();
 }
 
 static int radio_mode_for_proto(int proto)
@@ -646,7 +683,7 @@ static void handle_m17(const uint8_t *p, int n)
         m17_decode_call(p + 12, src);
         if (!call_active || sid != m17_stream) {
             m17_stream = sid;
-            call_begin(CALL_M17, src[0] ? src : "M17", dst[0] ? dst : cur.name);
+            call_begin(CALL_M17, src[0] ? src : "M17", dst[0] ? dst : cur.name, 0, 0);
             call_post_text(CALL_M17, CALL_T_SRC, src);
             call_post_text(CALL_M17, CALL_T_DST, dst);
         } else {
@@ -703,7 +740,7 @@ static void handle_dcs(const uint8_t *p, int n)
         trim_copy(my1, sizeof my1, p + 31, 8);
         if (!call_active || sid != dcs_stream) {
             dcs_stream = sid;
-            call_begin(CALL_DSTAR, my1[0] ? my1 : "D-STAR", ur[0] ? ur : cur.name);
+            call_begin(CALL_DSTAR, my1[0] ? my1 : "D-STAR", ur[0] ? ur : cur.name, 0, 0);
             call_post_text(CALL_DSTAR, CALL_T_SRC, my1);
             call_post_text(CALL_DSTAR, CALL_T_DST, ur);
             call_post_text(CALL_DSTAR, CALL_T_RPT1, rpt1);
@@ -737,7 +774,7 @@ static void handle_ysf(const uint8_t *p, int n)
         trim_copy(src, sizeof src, p + 14, 10);
         trim_copy(dst, sizeof dst, p + 24, 10);
         if (is_new || (src[0] && strcmp(st.talker, src) != 0)) {
-            call_begin(CALL_YSF, src[0] ? src : "YSF", dst[0] ? dst : cur.name);
+            call_begin(CALL_YSF, src[0] ? src : "YSF", dst[0] ? dst : cur.name, 0, 0);
             call_post_text(CALL_YSF, CALL_T_SRC, src);
             call_post_text(CALL_YSF, CALL_T_DST, dst);
         } else {
@@ -807,7 +844,7 @@ static void handle_dmr(const uint8_t *p, int n)
             format(t_dst, sizeof t_dst, "%s %lu", priv ? "PC" : "TG", (unsigned long)dst);
             if (!call_active || sid != dmr_stream) {
                 dmr_stream = sid;
-                call_begin(CALL_DMR, t_src, t_dst);
+                call_begin(CALL_DMR, t_src, t_dst, src, ts);
                 call_post_ids(CALL_DMR, priv ? 0 : CALL_GROUP, src, dst, ts, 1);
             } else {
                 call_last_ms = now_ms();
@@ -953,6 +990,47 @@ int dvgw_poll(int wifi_connected)
 
     if (cur_idx < 0)
         return 0;
+
+    /* Live DMR TG retune without reconnecting */
+    if (req_tg_flag) {
+        uint32_t new_tg = req_tg;
+        req_tg_flag = 0;
+        if (cur.proto == DVGW_DMR && new_tg) {
+            cur.tg = new_tg;
+            call_end();
+            taskENTER_CRITICAL();
+            st.tg = new_tg;
+            st.talker[0] = 0;
+            st.target[0] = 0;
+            st.src_id = 0;
+            format(st.msg, sizeof st.msg, "TG %lu ouvert", (unsigned long)new_tg);
+            st.seq++;
+            taskEXIT_CRITICAL();
+            if (sock >= 0 && dmr_stage == 3) {
+                dmr_send_rpto();
+                dmr_send_tg_open(new_tg);
+                busy = 1;
+            }
+        }
+    }
+
+    /* Live M17/DCS module retune */
+    if (req_mod_flag) {
+        char m = req_mod;
+        req_mod_flag = 0;
+        if ((cur.proto == DVGW_M17 || cur.proto == DVGW_DCS) && m >= 'A' && m <= 'Z' && m != cur.module) {
+            close_socket(wifi_connected);
+            cur.module = m;
+            taskENTER_CRITICAL();
+            st.module = m;
+            st.seq++;
+            taskEXIT_CRITICAL();
+            if (wifi_connected) {
+                start_connection();
+                return 1;
+            }
+        }
+    }
 
     if (!wifi_connected) {
         if (sock >= 0)
@@ -1116,8 +1194,47 @@ int dvgw_connect(int idx)
 void dvgw_disconnect(void)
 {
     req_connect = 0;
+    req_tg_flag = 0;
+    req_mod_flag = 0;
     req_stop = 1;
     nwp_wake();
+}
+
+int dvgw_set_tg(uint32_t tg)
+{
+    ensure_defaults();
+    if (!tg || tg > 16777215u)
+        return -1;
+    taskENTER_CRITICAL();
+    int on_dmr = (st.active_idx >= 0 && st.proto == DVGW_DMR);
+    taskEXIT_CRITICAL();
+    if (on_dmr) {
+        req_tg = tg;
+        req_tg_flag = 1;
+        nwp_wake();
+        return 0;
+    }
+    for (int i = 0; i < n_entries; i++) {
+        if (entries[i].proto == DVGW_DMR) {
+            taskENTER_CRITICAL();
+            entries[i].tg = tg;
+            taskEXIT_CRITICAL();
+            return dvgw_connect(i);
+        }
+    }
+    return -1;
+}
+
+int dvgw_set_module(char mod)
+{
+    if (mod >= 'a' && mod <= 'z')
+        mod -= 32;
+    if (mod < 'A' || mod > 'Z')
+        return -1;
+    req_mod = mod;
+    req_mod_flag = 1;
+    nwp_wake();
+    return 0;
 }
 
 int dvgw_status_get(struct dvgw_status *out)
@@ -1128,6 +1245,24 @@ int dvgw_status_get(struct dvgw_status *out)
     *out = st;
     taskEXIT_CRITICAL();
     return 1;
+}
+
+int dvgw_lh_get(struct dvgw_lh *out, int max)
+{
+    int n;
+    uint32_t t = now_ms();
+
+    if (!out || max <= 0)
+        return 0;
+    taskENTER_CRITICAL();
+    n = lh_n < max ? lh_n : max;
+    for (int i = 0; i < n; i++) {
+        out[i] = lh[i];
+        if (out[i].active)
+            out[i].dur_s = (uint16_t)((t - out[i].start_ms) / 1000u);
+    }
+    taskEXIT_CRITICAL();
+    return n;
 }
 
 /* ------------------------------------------------------------ \IC-705\DVGW.TXT (remote_task) */

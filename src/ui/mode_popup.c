@@ -32,7 +32,9 @@ static void closed(void)
 {
     nmd = 0;                            /* the objects went with the card */
     md_cur = -1;
-    md_card = tab[0] = tab[1] = 0;
+    md_card = 0;
+    for (int i = 0; i < UI_MODE_MAX / UI_MODE_PAGE; i++)
+        tab[i] = 0;
 }
 
 static void enable_tile(lv_obj_t *t, bool enabled)
@@ -154,7 +156,8 @@ void ui_mode_popup_open(const struct ui_mode_item *modes, int n, int current,
         lv_obj_set_ext_click_area(t, 4);
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(t, on_tab, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        l = ui_text(t, &ui_font_bold_16, UI_FG, i ? "2" : "1");
+        static const char *const tab_lbl[3] = { "1", "2", "3" };
+        l = ui_text(t, &ui_font_bold_16, UI_FG, i < 3 ? tab_lbl[i] : "+");
         lv_obj_center(l);
         tab[i] = t;
     }

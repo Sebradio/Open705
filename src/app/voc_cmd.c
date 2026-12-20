@@ -115,6 +115,8 @@ static c2dec_t c2;
 static struct voc_up6 up;
 static volatile int play = 1;           /* "voc play on" */
 static volatile int rf_mute;            /* 1 while Wi-Fi DV GW owns audio */
+static volatile int voc_vu_lvl;         /* 0..18 smoothed audio VU level */
+static volatile uint32_t voc_vu_ms;
 static ysf_rx gw_ysf;
 static int gw_ysf_ready;
 /* the vocoders' full scale to the DSP's audio, as the SHARC's vocoders
@@ -321,6 +323,20 @@ static void rx_frame(const struct job *j)
         rx.kinds[i]++;                  /* 5: none of them */
     }
     rx.crc = crc32_more(rx.crc, pcm, sizeof pcm);
+    {
+        int peak = 0;
+
+        for (int i = 0; i < PCM_N; i++) {
+            int v = pcm[i] < 0 ? -pcm[i] : pcm[i];
+            if (v > peak)
+                peak = v;
+        }
+        int lvl = (peak * 18) / 14000;
+        if (lvl > 18)
+            lvl = 18;
+        voc_vu_lvl = (voc_vu_lvl + lvl * 2) / 3;
+        voc_vu_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    }
     if (play) {
         static int16_t s48[PCM_N * UP6];
 
@@ -521,6 +537,15 @@ void voc_feed_ysf_frame(const uint8_t frame[120], int reset)
 void voc_set_rf_mute(int on)
 {
     rf_mute = on ? 1 : 0;
+}
+
+int voc_audio_level(void)
+{
+    uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
+
+    if (now - voc_vu_ms > 250u)
+        return 0;
+    return voc_vu_lvl;
 }
 
 void voc_start(void)

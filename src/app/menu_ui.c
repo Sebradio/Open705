@@ -506,8 +506,11 @@ static void open_wlan_page(void)
 
 static void build_dvgw(void)
 {
-    pg.root = frame(0, "DV GATEWAY (WI-FI)");
-    dvgw_ui_build(pg.root, BAR_H, gps_exit, open_wlan_page);
+    pg.root = ui_box(lv_layer_top(), 0, TOP, LV_HOR_RES, LV_VER_RES - TOP);
+    lv_obj_set_style_bg_opa(pg.root, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(pg.root, ui_c(UI_BG0), 0);
+    lv_obj_add_flag(pg.root, LV_OBJ_FLAG_CLICKABLE);
+    dvgw_ui_build(pg.root, close_all, open_wlan_page);
 }
 
 static void build_meter(void)
@@ -1319,6 +1322,11 @@ void menu_ui_open_mpad(void)
     want(P_MPAD);
 }
 
+void menu_ui_open_dvgw(void)
+{
+    want(P_DVGW);
+}
+
 int menu_ui_is_open(void)
 {
     return pg.at != P_NONE;
@@ -1362,8 +1370,11 @@ int menu_ui_input(const struct input_event *e)
         counts %= 4;
         return 1;
     }
-    if (e->type == INPUT_DIAL)
+    if (e->type == INPUT_DIAL) {
+        if (pg.at == P_DVGW && e->id == DIAL_AF)
+            return 0;                   /* let the physical AF volume knob work live in MMDVM mode */
         return 1;                       /* the other knobs: nothing under a page */
+    }
     if (e->type != INPUT_KEY)
         return 0;
     if (!e->value)
@@ -1375,8 +1386,12 @@ int menu_ui_input(const struct input_event *e)
         else if (pg.at == P_KEYER || pg.at == P_AUDIO || pg.at == P_MPAD ||
                  pg.at == P_MEM || pg.at == P_SCAN || pg.at == P_METER)
             want(P_MENU1);
-        else if (pg.at == P_DVMEM || pg.at == P_GPS || pg.at == P_DVGW)
+        else if (pg.at == P_DVMEM || pg.at == P_GPS)
             want(P_MENU2);
+        else if (pg.at == P_DVGW) {
+            if (!dvgw_ui_back())
+                close_all();
+        }
         else if (pg.at == P_TIME || pg.at == P_FUNC || pg.at == P_BATT || pg.at == P_MYST ||
                  pg.at == P_DISP || pg.at == P_DVSET || pg.at == P_BT || pg.at == P_SDCARD)
             want(P_SET);
