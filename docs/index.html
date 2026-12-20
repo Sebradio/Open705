@@ -72,6 +72,9 @@
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="mem">
         Mémoires &amp; Zones
       </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="mmdvm">
+        MMDVM / Pi-Star
+      </button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tetra">
         Moniteur TETRA &amp; Écran
       </button>
@@ -571,6 +574,100 @@
       </div>
     </section>
 
+    <!-- TAB MMDVM / PI-STAR USB ADMIN -->
+    <section id="panel-mmdvm" class="tab-panel" role="tabpanel">
+      <div class="grid-2">
+        <!-- Station & Wi-Fi Card -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>1. Station, IDs numériques &amp; Wi-Fi</h2>
+              <p class="muted">Configurez votre indicatif, ID DMR/P25/NXDN (<code>SETTINGS.BIN</code>) et votre connexion Wi-Fi directement par USB.</p>
+            </div>
+            <button type="button" id="btn-gw-read-st" class="btn btn-ghost btn-sm gw-usb" disabled>Lire poste</button>
+          </div>
+          <div class="row-inline" style="flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <label class="field-label">Indicatif : <input type="text" id="gw-call" class="input-text mono" style="width:100px" maxlength="8" placeholder="F4JGF"></label>
+            <label class="field-label">ID DMR : <input type="number" id="gw-dmr-id" class="input-text mono" style="width:110px" placeholder="2081233"></label>
+            <label class="field-label">P25 : <input type="number" id="gw-p25-id" class="input-text mono" style="width:95px" placeholder="0"></label>
+            <label class="field-label">NXDN : <input type="number" id="gw-nxdn-id" class="input-text mono" style="width:85px" placeholder="0"></label>
+            <button type="button" id="btn-gw-save-st" class="btn btn-primary btn-sm gw-usb" disabled>Enregistrer Station</button>
+          </div>
+          <div class="row-inline" style="flex-wrap:wrap;gap:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08)">
+            <label class="field-label">SSID Wi-Fi : <input type="text" id="gw-ssid" class="input-text" style="width:150px" placeholder="Bbox-..."></label>
+            <label class="field-label">Mot de passe : <input type="password" id="gw-wpass" class="input-text" style="width:150px" placeholder="••••••••"></label>
+            <button type="button" id="btn-gw-wifi" class="btn btn-primary btn-sm gw-usb" disabled>Connecter Wi-Fi</button>
+          </div>
+          <div id="gw-st-msg" class="muted small mono" style="margin-top:8px"></div>
+        </article>
+
+        <!-- Live MMDVM Control & IDS.BIN Card -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>2. Contrôle live MMDVM &amp; <code>IDS.BIN</code></h2>
+              <p class="muted">Changez de TG en direct, vérifiez la connexion ou envoyez la base d'indicatifs <code>IDS.BIN</code>.</p>
+            </div>
+            <button type="button" id="btn-gw-status" class="btn btn-ghost btn-sm gw-usb" disabled>Statut live</button>
+          </div>
+          <pre id="gw-live-out" class="terminal mono" style="min-height:74px;max-height:110px;margin-bottom:8px">Connectez l'IC-705 en USB pour lire le statut MMDVM.</pre>
+          <div class="row-inline" style="flex-wrap:wrap;gap:8px">
+            <input type="number" id="gw-quick-tg" class="input-text mono" style="width:110px" value="20899" placeholder="TG (ex. 20899)">
+            <button type="button" id="btn-gw-tg" class="btn btn-primary btn-sm gw-usb" disabled>Ouvrir TG</button>
+            <button type="button" id="btn-gw-parrot" class="btn btn-ghost btn-sm gw-usb" disabled>Parrot 9990</button>
+            <button type="button" id="btn-gw-stop" class="btn btn-warn btn-sm gw-usb" disabled>Déconnecter</button>
+            <input type="file" id="gw-ids-file" accept=".bin" hidden>
+            <button type="button" id="btn-gw-ids" class="btn btn-ghost btn-sm gw-usb" disabled>Injecter IDS.BIN…</button>
+          </div>
+        </article>
+      </div>
+
+      <!-- DVGW.TXT Multi-Mode Pi-Star Manager -->
+      <article class="card" style="margin-top:16px">
+        <div class="card-head">
+          <div>
+            <h2>3. Passerelles &amp; Réflecteurs Pi-Star (<code>\IC-705\DVGW.TXT</code> — max 128)</h2>
+            <p class="muted">Dissociés par mode : éditez vos serveurs, mots de passe DMR, TG et modules puis injectez directement sans redémarrer le poste.</p>
+          </div>
+          <div class="row-inline" style="flex-wrap:wrap;gap:6px">
+            <button type="button" id="btn-gw-load" class="btn btn-ghost btn-sm gw-usb" disabled>Lire depuis IC-705</button>
+            <button type="button" id="btn-gw-pistar" class="btn btn-ghost btn-sm">Charger pack Pi-Star FR/Monde</button>
+            <button type="button" id="btn-gw-add" class="btn btn-ghost btn-sm">+ Ajouter</button>
+            <button type="button" id="btn-gw-push" class="btn btn-primary btn-sm gw-usb" disabled>Envoyer vers IC-705 (USB)</button>
+          </div>
+        </div>
+
+        <div id="gw-mode-tabs" class="row-inline" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">
+          <button type="button" class="btn btn-primary btn-sm gw-filter" data-grp="ALL">Tous</button>
+          <button type="button" class="btn btn-ghost btn-sm gw-filter" data-grp="DMR">DMR</button>
+          <button type="button" class="btn btn-ghost btn-sm gw-filter" data-grp="YSF">YSF</button>
+          <button type="button" class="btn btn-ghost btn-sm gw-filter" data-grp="DSTAR">D-STAR (DCS/XLX/REF)</button>
+          <button type="button" class="btn btn-ghost btn-sm gw-filter" data-grp="M17">M17</button>
+          <button type="button" class="btn btn-ghost btn-sm gw-filter" data-grp="P25">P25</button>
+          <button type="button" class="btn btn-ghost btn-sm gw-filter" data-grp="NXDN">NXDN</button>
+          <span id="gw-count" class="muted small mono" style="margin-left:auto">0 / 128</span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="sd-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Mode</th>
+                <th>Nom (max 19)</th>
+                <th>Hôte / IP</th>
+                <th>Port</th>
+                <th>TG / Mod</th>
+                <th>Mot de passe DMR</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="gw-tbody"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
     <!-- TAB 3: USB CONSOLE -->
     <section id="panel-console" class="tab-panel" role="tabpanel">
       <article class="card">
@@ -605,6 +702,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=3"></script>
+  <script src="./app.js?v=4"></script>
 </body>
 </html>

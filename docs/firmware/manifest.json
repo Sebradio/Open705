@@ -1,19 +1,19 @@
 {
-  "version": "v0.6.5-mmdvm",
-  "title": "Open705 by Sebradio v0.6.5-mmdvm",
+  "version": "v0.6.6-mmdvm-tx",
+  "title": "Open705 by Sebradio v0.6.6-mmdvm-tx",
   "updated": "2026-12-20",
-  "notes": "Mode dédié MMDVM / DV Gateway (accessible via MODE > onglet 3 MMDVM ou MENU 2 > DV GW) : remplace l'écran RF par un tableau de bord complet 480x272 avec grand afficheur TG/Réflecteur, changement de TG DMR à la volée par pavé numérique tactile + 5 favoris rapides (ouverture dynamique ETSI BrandMeister instantanée), changement de module A-H (D-STAR/M17), QSO en direct avec résolution IDS.BIN, VU-mètre vocal AF 18 segments, tableau Last Heard (3 lignes), bouton MODE RF et contrôle volume physique AF actif. Inclut S-mètre vintage TS-990S, P.AMP toutes bandes, Mémoires/Zones, Scan et TETRA.",
+  "notes": "Mode MMDVM / Pi-Star complet RX + ÉMISSION TX réseau (0 W RF, sécurité totale sans antenne) : 6 modes Pi-Star dissociés par onglet (DMR, YSF, D-STAR DCS/XLX/REF, M17, P25, NXDN), 128 passerelles dans DVGW.TXT, correctif multi-TG BrandMeister (unlink TG 4000 + filtre TG strict + Parrot 9990 en appel privé), liste scrollable de 16 TG France/Monde, PTT micro physique + bouton tactile PTT TX, VU-mètre micro/AF temps réel, et nouvel onglet d'administration USB « MMDVM / Pi-Star » sur https://sebradio.github.io/Open705/ (Station, Wi-Fi, éditeur DVGW.TXT, pack Pi-Star FR/Monde, IDS.BIN). Note : mettez à jour APP.BIN ET DSPPROG.BIN pour activer l'émission 0 W RF.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1177404,
+      "size": 1192756,
       "default": true
     },
     {
       "name": "DSPPROG.BIN",
       "url": "./firmware/DSPPROG.BIN",
-      "size": 58532,
+      "size": 58856,
       "default": true
     },
     {

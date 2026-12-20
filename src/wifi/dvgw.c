@@ -1,8 +1,9 @@
-/* Wi-Fi Digital Voice Gateway Monitor (dvgw.h).
+/* Wi-Fi Digital Voice Gateway (dvgw.h): RX + 0W RF Network TX for all Pi-Star modes.
  *
- * Pure integer C (no VFP/NEON in wifi_task). All sockets are non-blocking UDP
+ * Pure integer C (zero VFP/NEON in wifi_task). All sockets are non-blocking UDP
  * on TI SimpleLink, polled alongside netcon_poll() in wifi_task.
- * Voice frames go to voc_task (voc_cmd.h) and call metadata to call_rx_post(). */
+ * RX voice frames -> voc_task (voc_cmd.h) + call_rx_post().
+ * TX voice frames <- voc_task (ambe_enc / c2enc / imbe_enc) via lock-free ring txq. */
 #define LOG_TAG "dvgw"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -18,6 +19,7 @@
 #include "settings.h"
 #include "../app/voc_cmd.h"
 #include "../modes/dmr_l2.h"
+#include "../modes/ysf_core.h"
 #include <ti/drivers/net/wifi/simplelink.h>
 
 #define CI_ALIVE 1
@@ -29,15 +31,34 @@
 #define CALL_IDLE_MS  1200u
 #define RETRY_MS      4000u
 #define ALIVE_POST_MS 450u
+#define TX_TOT_MS     180000u           /* 180 s network TX safety timeout */
 
-/* Default French / international starter presets (used if \IC-705\DVGW.TXT absent) */
+/* Verified starter catalog from official Pi-Star host lists (pistar.uk/downloads) */
 static const struct dvgw_entry defaults[] = {
-    { DVGW_YSF, "YSF France",        "ysf-france.fr",                    42000, ' ', 0,   "" },
-    { DVGW_DCS, "DCS033 C (FR)",     "dcs033.xreflector.net",            30051, 'C', 0,   "" },
-    { DVGW_M17, "M17-M17 C World",   "204.48.20.149",                    17000, 'C', 0,   "" },
-    { DVGW_DMR, "BM France 208",     "2081.master.brandmeister.network", 62031, ' ', 208, "passw0rd" },
-    { DVGW_DMR, "BM RI49 20899",     "2081.master.brandmeister.network", 62031, ' ', 20899, "passw0rd" },
-    { DVGW_DMR, "FreeDMR France",    "fr.freedmr.uk",                    62031, ' ', 208, "PASSWORD" },
+    /* DMR */
+    { DVGW_DMR,  "BM 2081 France",   "2081.master.brandmeister.network", 62031, ' ', 208,   "passw0rd" },
+    { DVGW_DMR,  "BM 2081 RI49",     "2081.master.brandmeister.network", 62031, ' ', 20899, "passw0rd" },
+    { DVGW_DMR,  "BM 2082 France",   "2082.master.brandmeister.network", 62031, ' ', 208,   "passw0rd" },
+    { DVGW_DMR,  "FreeDMR France",   "alpes-grenoble.ovh",               62031, ' ', 208,   "passw0rd" },
+    { DVGW_DMR,  "ADN 2081 Franco",  "2081.adn.systems",                 62031, ' ', 208,   "passw0rd" },
+    { DVGW_DMR,  "TGIF Network",     "tgif.network",                     62031, ' ', 31665, "passw0rd" },
+    /* YSF */
+    { DVGW_YSF,  "FR-YSF-France",    "5.196.88.239",                     42000, ' ', 0,     "" },
+    { DVGW_YSF,  "FR-YSF-LinuxFr",   "82.65.127.86",                     42000, ' ', 0,     "" },
+    { DVGW_YSF,  "US-North America", "44.15.64.11",                      42000, ' ', 0,     "" },
+    /* D-STAR (DCS / XLX / DPlus REF) */
+    { DVGW_DCS,  "DCS033 C (FR)",    "164.132.230.151",                  30051, 'C', 0,     "" },
+    { DVGW_DCS,  "XLX208 C (FR)",    "51.68.235.95",                     30051, 'C', 0,     "" },
+    { DVGW_DCS,  "XLX933 C (FR)",    "51.254.33.194",                    30051, 'C', 0,     "" },
+    { DVGW_REF,  "REF014 C (FR)",    "192.155.87.220",                   20001, 'C', 0,     "" },
+    { DVGW_REF,  "REF001 C (World)", "104.237.157.7",                    20001, 'C', 0,     "" },
+    /* M17 */
+    { DVGW_M17,  "M17-FRA C",        "m17-fra.f5dan.fr",                 17100, 'C', 0,     "" },
+    { DVGW_M17,  "M17-M17 C World",  "107.191.121.105",                  17000, 'C', 0,     "" },
+    /* P25 */
+    { DVGW_P25,  "P25 10200 World",  "44.15.64.11",                      41000, ' ', 10200, "" },
+    /* NXDN */
+    { DVGW_NXDN, "NXDN 65000 World", "176.9.1.168",                      41400, ' ', 65000, "" },
 };
 #define N_DEFAULTS ((int)(sizeof defaults / sizeof defaults[0]))
 
@@ -45,47 +66,67 @@ static struct dvgw_entry entries[DVGW_MAX];
 static int n_entries;
 static int loaded;
 
-/* Control flags (GUI / console -> wifi_task) */
-static volatile int req_idx = -1;       /* >= 0: connect to this preset */
-static volatile int req_connect;        /* 1: connect/reconnect to req_idx */
-static volatile int req_stop;           /* 1: disconnect */
-static volatile uint32_t req_tg;        /* > 0: live DMR TG retune request */
+/* Control flags (GUI / PTT / console -> wifi_task) */
+static volatile int req_idx = -1;
+static volatile int req_connect;
+static volatile int req_stop;
+static volatile uint32_t req_tg;
 static volatile int req_tg_flag;
-static volatile char req_mod;           /* 'A'..'Z': live M17/DCS module retune */
+static volatile char req_mod;
 static volatile int req_mod_flag;
+static volatile int tx_want;            /* 1 = PTT pressed, 0 = released */
+
+/* Lock-free TX frame queue (voc_task -> wifi_task) */
+#define TXQ_N 32
+struct tx_item {
+    uint8_t proto, n, eot;
+    uint8_t b[18];
+};
+static struct tx_item txq[TXQ_N];
+static volatile uint32_t txq_wr, txq_rd;
 
 /* SD flags (GUI / console -> remote_task) */
 static volatile int file_reload_req;
 static volatile int file_save_req;
 
-/* Last Heard ring (newest at index 0, guarded by critical section) */
+/* Last Heard ring */
 static struct dvgw_lh lh[DVGW_LH_MAX];
 static int lh_n;
 
-/* Snapshot shared with GUI / console (under critical section) */
+/* Snapshot shared with GUI / console */
 static struct dvgw_status st = { .active_idx = -1 };
 
 /* wifi_task private state */
 static int sock = -1;
 static struct dvgw_entry cur;
 static int cur_idx = -1;
-static uint32_t srv_ip;                 /* host byte order */
+static uint32_t srv_ip;
 static SlSockAddrIn_t srv_addr;
-static uint32_t ka_at;
-static uint32_t retry_at;
-static uint32_t call_last_ms;
-static uint32_t alive_post_ms;
-static int call_active;
-static int call_mode;
+static uint32_t ka_at, retry_at, call_last_ms, alive_post_ms;
+static int call_active, call_mode;
 static int saved_mode = -1;
-static uint16_t m17_stream;
-static uint16_t dcs_stream;
+static uint16_t m17_stream, dcs_stream, ref_stream;
 static uint32_t dmr_stream;
 static int dmr_stage;                   /* 0=RPTL, 1=RPTK, 2=RPTC, 3=READY */
+static int ref_stage;                   /* 0=connect, 1=login, 2=READY */
 static uint32_t dmr_hs_id;
 static char my_call[12];
 static uint32_t my_dmr_id;
 static uint8_t pkt[600];
+
+/* TX packet assembler state (wifi_task only) */
+static int tx_active;
+static uint32_t tx_t0;
+static uint32_t tx_sid;
+static uint16_t tx_seq;
+static uint8_t tx_batch[5][18];
+static int tx_batch_n;
+static int tx_dmr_pos;                  /* 0..5 within DMR superframe A..F */
+static uint8_t tx_dmr_lc[9];
+static uint8_t tx_dmr_emb[4][4];
+static uint8_t tx_ysf_fn;
+static uint8_t tx_p25_rec;              /* 0..17 within LDU1+LDU2 */
+static uint8_t tx_ysf_dib[YSF_FRAME_DIBITS];
 
 static uint32_t now_ms(void)
 {
@@ -307,7 +348,6 @@ static void pad_space(uint8_t *dst, const char *src, int len)
         dst[i++] = ' ';
 }
 
-/* M17 Base-40 alphabet */
 static const char m17_b40[41] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.";
 
 static void m17_encode_call(const char *call, uint8_t out[6])
@@ -318,8 +358,7 @@ static void m17_encode_call(const char *call, uint8_t out[6])
     if (len > 9)
         len = 9;
     for (int i = len - 1; i >= 0; i--) {
-        int c = call[i];
-        int idx = 0;
+        int c = call[i], idx = 0;
         if (c >= 'a' && c <= 'z')
             c -= 32;
         for (int k = 0; k < 40; k++) {
@@ -356,7 +395,6 @@ static void m17_decode_call(const uint8_t in[6], char out[12])
     out[n] = 0;
 }
 
-/* Parse IPv4 literal a.b.c.d into host byte order; 1 if literal, 0 otherwise */
 static int parse_ipv4(const char *s, uint32_t *out)
 {
     uint32_t ip = 0;
@@ -390,13 +428,11 @@ static void load_station_id(void)
     struct settings s;
 
     settings_get(&s);
-    if (s.my_call[0]) {
+    if (s.my_call[0])
         format(my_call, sizeof my_call, "%s", s.my_call);
-    } else {
+    else
         format(my_call, sizeof my_call, "N0CALL");
-    }
     my_dmr_id = s.dmr_id ? s.dmr_id : 2080001u;
-    /* Homebrew MMDVM hotspot ID is 9 digits (DMR_ID * 100 + 1) when 7-digit ID */
     dmr_hs_id = my_dmr_id < 10000000u ? my_dmr_id * 100u + 1u : my_dmr_id;
     taskENTER_CRITICAL();
     st.hs_id = dmr_hs_id;
@@ -407,11 +443,13 @@ static void load_station_id(void)
 static int radio_mode_for_proto(int proto)
 {
     switch (proto) {
-    case DVGW_M17: return RADIO_M17;
-    case DVGW_YSF: return RADIO_YSF;
-    case DVGW_DCS: return RADIO_DV;
-    case DVGW_DMR: return RADIO_DMR;
-    default:       return RADIO_DMR;
+    case DVGW_M17:  return RADIO_M17;
+    case DVGW_YSF:  return RADIO_YSF;
+    case DVGW_DCS:
+    case DVGW_REF:  return RADIO_DV;
+    case DVGW_P25:  return RADIO_P25;
+    case DVGW_NXDN: return RADIO_NXDN48;
+    default:        return RADIO_DMR;
     }
 }
 
@@ -421,6 +459,14 @@ static int send_udp(const void *buf, int len)
         return -1;
     return sl_SendTo((_i16)sock, buf, (_i16)len, 0,
                      (const SlSockAddr_t *)&srv_addr, sizeof srv_addr);
+}
+
+static void put_be32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
 }
 
 /* ------------------------------------------------------------ protocol packets */
@@ -453,8 +499,7 @@ static void m17_send_pong(void)
     send_udp(b, 10);
 }
 
-/* Extract DCS/XLX reflector 6-char base (e.g. "DCS033" or "XLX933") from entry name/host */
-static void dcs_refl_name(char out[9])
+static void refl_base6(char out[9])
 {
     const char *src = cur.name;
     int i = 0;
@@ -480,7 +525,7 @@ static void dcs_send_conn(void)
     b[8] = 'C';
     b[9] = (uint8_t)(cur.module >= 'A' && cur.module <= 'Z' ? cur.module : 'C');
     b[10] = 11;
-    dcs_refl_name(rname);
+    refl_base6(rname);
     memcpy(b + 11, rname, 8);
     send_udp(b, sizeof b);
 }
@@ -492,7 +537,7 @@ static void dcs_send_keepalive(void)
 
     pad_space(b, my_call, 8);
     b[8] = ' ';
-    dcs_refl_name(rname);
+    refl_base6(rname);
     memcpy(b + 9, rname, 8);
     send_udp(b, 17);
 }
@@ -507,11 +552,42 @@ static void dcs_send_disc(void)
     b[8] = 'C';
     b[9] = ' ';
     b[10] = 0;
-    dcs_refl_name(rname);
+    refl_base6(rname);
     memcpy(b + 11, rname, 8);
     send_udp(b, 19);
 }
 
+/* D-STAR DPlus REF (UDP 20001) */
+static void ref_send_conn(void)
+{
+    static const uint8_t b[5] = { 0x05, 0x00, 0x18, 0x00, 0x01 };
+    send_udp(b, 5);
+}
+
+static void ref_send_login(void)
+{
+    uint8_t b[28];
+
+    memset(b, 0, sizeof b);
+    b[0] = 0x1C; b[1] = 0xC0; b[2] = 0x04; b[3] = 0x00;
+    pad_space(b + 4, my_call, 16);
+    memcpy(b + 20, "DV019999", 8);
+    send_udp(b, 28);
+}
+
+static void ref_send_ka(void)
+{
+    static const uint8_t b[3] = { 0x03, 0x60, 0x00 };
+    send_udp(b, 3);
+}
+
+static void ref_send_disc(void)
+{
+    static const uint8_t b[5] = { 0x05, 0x00, 0x18, 0x00, 0x00 };
+    send_udp(b, 5);
+}
+
+/* YSF */
 static void ysf_send_poll(void)
 {
     uint8_t b[14];
@@ -530,14 +606,51 @@ static void ysf_send_unlink(void)
     send_udp(b, 14);
 }
 
-static void put_be32(uint8_t *p, uint32_t v)
+/* P25 Reflector (UDP 41000) */
+static void p25_send_poll(void)
 {
-    p[0] = (uint8_t)(v >> 24);
-    p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8);
-    p[3] = (uint8_t)v;
+    uint8_t b[11];
+
+    b[0] = 0xF0;
+    pad_space(b + 1, my_call, 10);
+    send_udp(b, 11);
 }
 
+static void p25_send_unlink(void)
+{
+    uint8_t b[11];
+
+    b[0] = 0xF1;
+    pad_space(b + 1, my_call, 10);
+    send_udp(b, 11);
+}
+
+/* NXDN Reflector (UDP 41400) */
+static void nxdn_send_poll(void)
+{
+    uint8_t b[17];
+    uint16_t tg = (uint16_t)(cur.tg ? cur.tg : 65000u);
+
+    memcpy(b, "NXDNP", 5);
+    pad_space(b + 5, my_call, 10);
+    b[15] = (uint8_t)(tg >> 8);
+    b[16] = (uint8_t)tg;
+    send_udp(b, 17);
+}
+
+static void nxdn_send_unlink(void)
+{
+    uint8_t b[17];
+    uint16_t tg = (uint16_t)(cur.tg ? cur.tg : 65000u);
+
+    memcpy(b, "NXDNU", 5);
+    pad_space(b + 5, my_call, 10);
+    b[15] = (uint8_t)(tg >> 8);
+    b[16] = (uint8_t)tg;
+    send_udp(b, 17);
+}
+
+/* DMR Homebrew MMDVM */
 static void dmr_send_rptl(void)
 {
     uint8_t b[8];
@@ -570,35 +683,33 @@ static void dmr_send_rptc(void)
     memcpy(b, "RPTC", 4);
     put_be32(b + 4, dmr_hs_id);
     pad_space(b + 8, my_call, 8);
-    memcpy(b + 16, "433450000", 9);     /* RX freq */
-    memcpy(b + 25, "433450000", 9);     /* TX freq */
-    memcpy(b + 34, "01", 2);            /* power */
-    memcpy(b + 36, "01", 2);            /* CC */
-    memcpy(b + 38, "47.4700 ", 8);      /* lat */
-    memcpy(b + 46, "-0.5500  ", 9);     /* lon */
-    memcpy(b + 55, "000", 3);           /* height */
+    memcpy(b + 16, "433450000", 9);
+    memcpy(b + 25, "433450000", 9);
+    memcpy(b + 34, "01", 2);
+    memcpy(b + 36, "01", 2);
+    memcpy(b + 38, "47.4700 ", 8);
+    memcpy(b + 46, "-0.5500  ", 9);
+    memcpy(b + 55, "000", 3);
     pad_space(b + 58, "France", 20);
-    pad_space(b + 78, "Open705 DVGW", 19);
-    b[97] = '4';                        /* simplex hotspot (required by BrandMeister) */
+    pad_space(b + 78, "Open705 MMDVM", 19);
+    b[97] = '4';
     pad_space(b + 98, "https://github.com/Sebradio/Open705", 124);
     pad_space(b + 222, "20240101_Open705", 40);
     pad_space(b + 262, "MMDVM_HS_Hat", 40);
     send_udp(b, sizeof b);
 }
 
-static void dmr_send_tg_open(uint32_t tg)
+static void dmr_send_lc_pair(uint32_t tg, int priv)
 {
     uint8_t b[55], lc[9], full[12];
-    uint32_t sid = now_ms() ^ 0x5A3C1971u;
+    uint32_t sid = now_ms() ^ (tg * 2654435761u);
 
     if (!tg)
         return;
-    dmr_lc_make(lc, DMR_FLCO_GROUP, 0, tg, my_dmr_id);
-
-    /* ETSI TS 102 361-1 Voice LC Header burst (activates dynamic TG on BrandMeister) */
+    dmr_lc_make(lc, priv ? DMR_FLCO_UNIT : DMR_FLCO_GROUP, 0, tg, my_dmr_id);
     memset(b, 0, sizeof b);
     memcpy(b, "DMRD", 4);
-    b[4] = 0;                           /* seq 0 */
+    b[4] = 0;
     b[5] = (uint8_t)(my_dmr_id >> 16);
     b[6] = (uint8_t)(my_dmr_id >> 8);
     b[7] = (uint8_t)my_dmr_id;
@@ -606,15 +717,14 @@ static void dmr_send_tg_open(uint32_t tg)
     b[9] = (uint8_t)(tg >> 8);
     b[10] = (uint8_t)tg;
     put_be32(b + 11, dmr_hs_id);
-    b[15] = 0xA1;                       /* TS2, Group, Data Sync, Voice LC Header */
+    b[15] = priv ? 0xE1 : 0xA1;
     put_be32(b + 16, sid);
     dmr_full_lc_make(lc, DMR_MASK_VOICE_LC_HEADER, full);
     dmr_burst_data(b + 20, full, 1, DMR_DT_VOICE_LC_HEADER, DMR_SYNC_MS_DATA);
     send_udp(b, sizeof b);
 
-    /* ETSI Terminator LC burst */
-    b[4] = 1;                           /* seq 1 */
-    b[15] = 0xA2;                       /* TS2, Group, Data Sync, Terminator LC */
+    b[4] = 1;
+    b[15] = priv ? 0xE2 : 0xA2;
     dmr_full_lc_make(lc, DMR_MASK_TERMINATOR_LC, full);
     dmr_burst_data(b + 20, full, 1, DMR_DT_TERMINATOR_LC, DMR_SYNC_MS_DATA);
     send_udp(b, sizeof b);
@@ -626,13 +736,25 @@ static void dmr_send_rpto(void)
     char opt[48];
     int n;
 
-    if (!cur.tg)
+    if (!cur.tg || cur.tg == 9990u)
         return;
     n = format(opt, sizeof opt, "TS2_1=%lu;", (unsigned long)cur.tg);
     memcpy(b, "RPTO", 4);
     put_be32(b + 4, dmr_hs_id);
     memcpy(b + 8, opt, (size_t)n);
     send_udp(b, 8 + n);
+}
+
+static void dmr_tune_tg(uint32_t tg, int unlink_first)
+{
+    if (unlink_first) {
+        dmr_send_lc_pair(4000u, 0);     /* BrandMeister dynamic TG unlink (prevents multi-TG!) */
+        vTaskDelay(pdMS_TO_TICKS(60));
+    }
+    if (tg && tg != 4000u && tg != 9990u) {
+        dmr_send_rpto();
+        dmr_send_lc_pair(tg, 0);
+    }
 }
 
 static void dmr_send_ping(void)
@@ -653,6 +775,377 @@ static void dmr_send_close(void)
     send_udp(b, 9);
 }
 
+/* ------------------------------------------------------------ Network TX packetizers (0W RF) */
+
+static void tx_push_cb(int proto, const uint8_t *b, int n, int eot)
+{
+    if (txq_wr - txq_rd >= TXQ_N)
+        return;
+    struct tx_item *it = &txq[txq_wr & (TXQ_N - 1)];
+    it->proto = (uint8_t)proto;
+    it->n = (uint8_t)(n > 18 ? 18 : n);
+    it->eot = (uint8_t)eot;
+    if (b && it->n)
+        memcpy(it->b, b, it->n);
+    __asm__ volatile("" ::: "memory");
+    txq_wr++;
+    nwp_wake();
+}
+
+static void tx_dmr_header(int is_term)
+{
+    uint8_t b[55], full[12];
+    int priv = (cur.tg == 9990u);
+    uint32_t dst = cur.tg ? cur.tg : 208u;
+
+    memset(b, 0, sizeof b);
+    memcpy(b, "DMRD", 4);
+    b[4] = (uint8_t)(tx_seq++ & 0xFFu);
+    b[5] = (uint8_t)(my_dmr_id >> 16);
+    b[6] = (uint8_t)(my_dmr_id >> 8);
+    b[7] = (uint8_t)my_dmr_id;
+    b[8] = (uint8_t)(dst >> 16);
+    b[9] = (uint8_t)(dst >> 8);
+    b[10] = (uint8_t)dst;
+    put_be32(b + 11, dmr_hs_id);
+    b[15] = (uint8_t)((priv ? 0xE0u : 0xA0u) | (is_term ? 2u : 1u));
+    put_be32(b + 16, tx_sid);
+    dmr_full_lc_make(tx_dmr_lc, is_term ? DMR_MASK_TERMINATOR_LC : DMR_MASK_VOICE_LC_HEADER, full);
+    dmr_burst_data(b + 20, full, 1, is_term ? DMR_DT_TERMINATOR_LC : DMR_DT_VOICE_LC_HEADER,
+                   DMR_SYNC_MS_DATA);
+    send_udp(b, sizeof b);
+    taskENTER_CRITICAL();
+    st.tx_pkts++;
+    taskEXIT_CRITICAL();
+}
+
+static void tx_dmr_voice_burst(void)
+{
+    uint8_t b[55], ambe[3][DMR_AMBE_BYTES];
+    int priv = (cur.tg == 9990u);
+    uint32_t dst = cur.tg ? cur.tg : 208u;
+
+    for (int k = 0; k < 3; k++)
+        memcpy(ambe[k], tx_batch[k], DMR_AMBE_BYTES);
+    memset(b, 0, sizeof b);
+    memcpy(b, "DMRD", 4);
+    b[4] = (uint8_t)(tx_seq++ & 0xFFu);
+    b[5] = (uint8_t)(my_dmr_id >> 16);
+    b[6] = (uint8_t)(my_dmr_id >> 8);
+    b[7] = (uint8_t)my_dmr_id;
+    b[8] = (uint8_t)(dst >> 16);
+    b[9] = (uint8_t)(dst >> 8);
+    b[10] = (uint8_t)dst;
+    put_be32(b + 11, dmr_hs_id);
+    /* Slot 2 (0x80) | priv (0x40) | Voice Sync (0x10 on burst A) | seq 0..5 */
+    b[15] = (uint8_t)(0x80u | (priv ? 0x40u : 0u) | (tx_dmr_pos == 0 ? 0x10u : 0u) | (uint8_t)tx_dmr_pos);
+    put_be32(b + 16, tx_sid);
+    if (tx_dmr_pos == 0) {
+        dmr_burst_voice_sync(b + 20, ambe, DMR_SYNC_MS_VOICE);
+    } else if (tx_dmr_pos <= 4) {
+        static const uint8_t lcss[4] = { DMR_LCSS_FIRST, DMR_LCSS_CONT, DMR_LCSS_CONT, DMR_LCSS_LAST };
+        dmr_burst_voice_emb(b + 20, ambe, 1, 0, lcss[tx_dmr_pos - 1], tx_dmr_emb[tx_dmr_pos - 1]);
+    } else {
+        static const uint8_t z4[4] = { 0, 0, 0, 0 };
+        dmr_burst_voice_emb(b + 20, ambe, 1, 0, DMR_LCSS_SINGLE, z4);
+    }
+    tx_dmr_pos = (tx_dmr_pos + 1) % 6;
+    send_udp(b, sizeof b);
+    taskENTER_CRITICAL();
+    st.tx_pkts++;
+    taskEXIT_CRITICAL();
+}
+
+static void pack_dibits120(const uint8_t dib[YSF_FRAME_DIBITS], uint8_t out[120])
+{
+    for (int i = 0; i < 120; i++)
+        out[i] = (uint8_t)((dib[i * 4] << 6) | (dib[i * 4 + 1] << 4) |
+                           (dib[i * 4 + 2] << 2) | dib[i * 4 + 3]);
+}
+
+static void tx_ysf_send(int fi, int eot)
+{
+    uint8_t b[155], dch[10], voice[5][9];
+    ysf_fich_t f;
+
+    memset(&f, 0, sizeof f);
+    f.fi = (uint8_t)fi;
+    f.cs = 2; f.cm = 0; f.ft = 6; f.fn = tx_ysf_fn; f.dt = YSF_DT_VD2;
+    if (fi == YSF_FI_CC) {
+        for (int k = 0; k < 5; k++)
+            memcpy(voice[k], tx_batch[k], 9);
+        ysf_vd2_dch(tx_ysf_fn, "ALL", my_call, YSF_RADIO_ID, dch);
+        ysf_tx_vd2(&f, dch, voice, tx_ysf_dib);
+        tx_ysf_fn = (uint8_t)((tx_ysf_fn + 1) % 7);
+    } else {
+        f.fn = 0;
+        ysf_tx_hc_tc(&f, fi, "ALL", my_call, tx_ysf_dib);
+    }
+    memcpy(b, "YSFD", 4);
+    pad_space(b + 4, my_call, 10);
+    pad_space(b + 14, my_call, 10);
+    pad_space(b + 24, "ALL", 10);
+    b[34] = (uint8_t)(((tx_seq++ & 0x7Fu) << 1) | (eot ? 1u : 0u));
+    pack_dibits120(tx_ysf_dib, b + 35);
+    send_udp(b, sizeof b);
+    taskENTER_CRITICAL();
+    st.tx_pkts++;
+    taskEXIT_CRITICAL();
+}
+
+static void tx_m17_send(int eot)
+{
+    uint8_t b[54];
+    char dst[12];
+    uint16_t fn = (uint16_t)((tx_seq++ & 0x7FFFu) | (eot ? 0x8000u : 0u));
+
+    memset(b, 0, sizeof b);
+    memcpy(b, "M17 ", 4);
+    b[4] = (uint8_t)(tx_sid >> 8);
+    b[5] = (uint8_t)tx_sid;
+    format(dst, sizeof dst, "%s", "@ALL");
+    m17_encode_call(dst, b + 6);
+    m17_encode_call(my_call, b + 12);
+    b[18] = 0x00; b[19] = 0x05;         /* stream, Codec 2 3200 voice */
+    b[34] = (uint8_t)(fn >> 8);
+    b[35] = (uint8_t)fn;
+    memcpy(b + 36, tx_batch[0], 8);
+    memcpy(b + 44, tx_batch[1], 8);
+    send_udp(b, sizeof b);
+    taskENTER_CRITICAL();
+    st.tx_pkts++;
+    taskEXIT_CRITICAL();
+}
+
+static void tx_dcs_send(const uint8_t ambe[9], int eot)
+{
+    uint8_t b[100];
+    char rname[9];
+    uint8_t s = (uint8_t)(tx_seq % 21u);
+
+    memset(b, 0, sizeof b);
+    memcpy(b, "0001", 4);
+    refl_base6(rname);
+    rname[7] = (char)(cur.module ? cur.module : 'C');
+    memcpy(b + 7, rname, 8);            /* RPT2 */
+    rname[7] = 'G';
+    memcpy(b + 15, rname, 8);           /* RPT1 */
+    pad_space(b + 23, "CQCQCQ", 8);
+    pad_space(b + 31, my_call, 8);
+    pad_space(b + 39, "O705", 4);
+    b[43] = (uint8_t)(tx_sid & 0xFFu);
+    b[44] = (uint8_t)(tx_sid >> 8);
+    b[45] = (uint8_t)(s | (eot ? 0x40u : 0u));
+    if (ambe)
+        memcpy(b + 46, ambe, 9);
+    b[55] = 0x55; b[56] = 0x2D; b[57] = 0x16;
+    b[58] = (uint8_t)(tx_seq & 0xFFu);
+    b[59] = (uint8_t)(tx_seq >> 8);
+    tx_seq++;
+    send_udp(b, sizeof b);
+    taskENTER_CRITICAL();
+    st.tx_pkts++;
+    taskEXIT_CRITICAL();
+}
+
+static void tx_ref_header(void)
+{
+    uint8_t b[58];
+    char rname[9];
+
+    memset(b, 0, sizeof b);
+    b[0] = 0x3A; b[1] = 0x80;
+    memcpy(b + 2, "DSVT", 4);
+    b[6] = 0x10; b[10] = 0x20;
+    b[14] = (uint8_t)(tx_sid >> 8);
+    b[15] = (uint8_t)tx_sid;
+    b[16] = 0x80;
+    refl_base6(rname);
+    rname[7] = (char)(cur.module ? cur.module : 'C');
+    memcpy(b + 20, rname, 8);
+    rname[7] = 'G';
+    memcpy(b + 28, rname, 8);
+    pad_space(b + 36, "CQCQCQ", 8);
+    pad_space(b + 44, my_call, 8);
+    pad_space(b + 52, "O705", 4);
+    send_udp(b, sizeof b);
+}
+
+static void tx_ref_send(const uint8_t ambe[9], int eot)
+{
+    uint8_t b[29];
+    uint8_t s = (uint8_t)(tx_seq++ % 21u);
+
+    memset(b, 0, sizeof b);
+    b[0] = 0x1D; b[1] = 0x80;
+    memcpy(b + 2, "DSVT", 4);
+    b[6] = 0x20; b[10] = 0x20;
+    b[14] = (uint8_t)(tx_sid >> 8);
+    b[15] = (uint8_t)tx_sid;
+    b[16] = (uint8_t)(s | (eot ? 0x40u : 0u));
+    if (ambe)
+        memcpy(b + 17, ambe, 9);
+    b[26] = 0x55; b[27] = 0x2D; b[28] = 0x16;
+    send_udp(b, sizeof b);
+    taskENTER_CRITICAL();
+    st.tx_pkts++;
+    taskEXIT_CRITICAL();
+}
+
+static void tx_p25_send(const uint8_t f18[18], int eot)
+{
+    if (eot) {
+        uint8_t tdu[17];
+        memset(tdu, 0, sizeof tdu);
+        tdu[0] = 0x80;
+        send_udp(tdu, sizeof tdu);
+        return;
+    }
+    /* Pack first 11 bytes (simplified IMBE record for P25Gateway) */
+    static const uint8_t rec_id[18] = {
+        0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A,
+        0x6B, 0x6C, 0x6D, 0x6E, 0x6F, 0x70, 0x71, 0x72, 0x73
+    };
+    uint8_t b[22];
+    uint8_t rid = rec_id[tx_p25_rec];
+    int off = (rid == 0x62 || rid == 0x6B) ? 10 : (rid == 0x63 || rid == 0x6C) ? 1 :
+              (rid == 0x6A || rid == 0x73) ? 4 : 5;
+    int len = (rid == 0x62 || rid == 0x6B) ? 22 : (rid == 0x63 || rid == 0x6C) ? 14 :
+              (rid == 0x6A || rid == 0x73) ? 16 : 17;
+
+    memset(b, 0, sizeof b);
+    b[0] = rid;
+    if (rid == 0x64) {
+        uint32_t tg = cur.tg ? cur.tg : 10200u;
+        b[1] = 0x00;
+        b[2] = (uint8_t)(tg >> 16); b[3] = (uint8_t)(tg >> 8); b[4] = (uint8_t)tg;
+    } else if (rid == 0x65) {
+        b[1] = (uint8_t)(my_dmr_id >> 16); b[2] = (uint8_t)(my_dmr_id >> 8); b[3] = (uint8_t)my_dmr_id;
+    }
+    if (f18)
+        memcpy(b + off, f18, 11);
+    tx_p25_rec = (uint8_t)((tx_p25_rec + 1) % 18);
+    send_udp(b, len);
+    taskENTER_CRITICAL();
+    st.tx_pkts++;
+    taskEXIT_CRITICAL();
+}
+
+static void tx_begin_proto(void)
+{
+    tx_active = 1;
+    tx_t0 = now_ms();
+    tx_sid = tx_t0 ^ 0xA55A1357u;
+    tx_seq = 0;
+    tx_batch_n = 0;
+    tx_dmr_pos = 0;
+    tx_ysf_fn = 0;
+    tx_p25_rec = 0;
+    txq_rd = txq_wr;
+    call_end();
+
+    if (cur.proto == DVGW_DMR) {
+        uint32_t dst = cur.tg ? cur.tg : 208u;
+        dmr_lc_make(tx_dmr_lc, cur.tg == 9990u ? DMR_FLCO_UNIT : DMR_FLCO_GROUP, 0, dst, my_dmr_id);
+        dmr_emb_lc_make(tx_dmr_lc, tx_dmr_emb);
+        tx_dmr_header(0);
+    } else if (cur.proto == DVGW_YSF) {
+        tx_ysf_send(YSF_FI_HC, 0);
+    } else if (cur.proto == DVGW_REF) {
+        tx_ref_header();
+    }
+
+    int dstar_codec = (cur.proto == DVGW_DCS || cur.proto == DVGW_REF);
+    voc_net_tx_set_cb(tx_push_cb);
+    voc_net_tx_start(cur.proto, dstar_codec);
+
+    taskENTER_CRITICAL();
+    st.tx_on = 1;
+    st.tx_start_ms = tx_t0;
+    format(st.msg, sizeof st.msg, "TX NET (0W RF)");
+    st.seq++;
+    taskEXIT_CRITICAL();
+}
+
+static void tx_finish_proto(void)
+{
+    if (!tx_active)
+        return;
+    voc_net_tx_stop();
+    if (sock >= 0) {
+        switch (cur.proto) {
+        case DVGW_DMR: tx_dmr_header(1); break;
+        case DVGW_YSF: tx_ysf_send(YSF_FI_TC, 1); break;
+        case DVGW_M17:
+            if (tx_batch_n == 1)
+                memset(tx_batch[1], 0, 8);
+            tx_m17_send(1);
+            break;
+        case DVGW_DCS: tx_dcs_send(0, 1); break;
+        case DVGW_REF: tx_ref_send(0, 1); break;
+        case DVGW_P25: tx_p25_send(0, 1); break;
+        }
+    }
+    tx_active = 0;
+    tx_want = 0;
+    taskENTER_CRITICAL();
+    st.tx_on = 0;
+    format(st.msg, sizeof st.msg, "Connecte (%s)", dvgw_proto_name(cur.proto));
+    st.seq++;
+    taskEXIT_CRITICAL();
+}
+
+static int tx_drain_queue(void)
+{
+    int sent = 0;
+
+    while (txq_rd != txq_wr) {
+        struct tx_item it = txq[txq_rd & (TXQ_N - 1)];
+        __asm__ volatile("" ::: "memory");
+        txq_rd++;
+        if (!tx_active || sock < 0)
+            continue;
+        if (it.eot) {
+            tx_finish_proto();
+            return 1;
+        }
+        sent = 1;
+        switch (cur.proto) {
+        case DVGW_DMR:
+            memcpy(tx_batch[tx_batch_n++], it.b, 9);
+            if (tx_batch_n >= 3) {
+                tx_dmr_voice_burst();
+                tx_batch_n = 0;
+            }
+            break;
+        case DVGW_YSF:
+            memcpy(tx_batch[tx_batch_n++], it.b, 9);
+            if (tx_batch_n >= 5) {
+                tx_ysf_send(YSF_FI_CC, 0);
+                tx_batch_n = 0;
+            }
+            break;
+        case DVGW_M17:
+            memcpy(tx_batch[tx_batch_n++], it.b, 8);
+            if (tx_batch_n >= 2) {
+                tx_m17_send(0);
+                tx_batch_n = 0;
+            }
+            break;
+        case DVGW_DCS:
+            tx_dcs_send(it.b, 0);
+            break;
+        case DVGW_REF:
+            tx_ref_send(it.b, 0);
+            break;
+        case DVGW_P25:
+            tx_p25_send(it.b, 0);
+            break;
+        }
+    }
+    return sent;
+}
+
 /* ------------------------------------------------------------ RX packet handlers */
 
 static void handle_m17(const uint8_t *p, int n)
@@ -671,7 +1164,7 @@ static void handle_m17(const uint8_t *p, int n)
             set_state(DVGW_CONNECTED, "Connecte (M17)");
         return;
     }
-    if (n >= 54 && !memcmp(p, "M17 ", 4)) {
+    if (n >= 54 && !memcmp(p, "M17 ", 4) && !tx_active) {
         uint16_t sid = (uint16_t)((p[4] << 8) | p[5]);
         uint16_t fn = (uint16_t)((p[34] << 8) | p[35]);
         uint8_t f[9];
@@ -689,15 +1182,9 @@ static void handle_m17(const uint8_t *p, int n)
         } else {
             call_last_ms = now_ms();
         }
-        memcpy(f, p + 36, 8);
-        f[8] = 1;
-        voc_feed_frame(4, f, 9);
-        memcpy(f, p + 44, 8);
-        f[8] = 1;
-        voc_feed_frame(4, f, 9);
-        taskENTER_CRITICAL();
-        st.rx_frames += 2;
-        taskEXIT_CRITICAL();
+        memcpy(f, p + 36, 8); f[8] = 1; voc_feed_frame(4, f, 9);
+        memcpy(f, p + 44, 8); f[8] = 1; voc_feed_frame(4, f, 9);
+        taskENTER_CRITICAL(); st.rx_frames += 2; taskEXIT_CRITICAL();
         if (fn & 0x8000u)
             call_end();
     }
@@ -713,25 +1200,17 @@ static void handle_dcs(const uint8_t *p, int n)
         set_state(DVGW_ERROR, "DCS/XLX refuse (NAK)");
         return;
     }
-    if (n == 22) {                      /* server ping */
+    if (n == 22) {
         dcs_send_keepalive();
         if (st.state != DVGW_CONNECTED)
             set_state(DVGW_CONNECTED, "Connecte (D-STAR)");
         return;
     }
-    if (n >= 54 && !memcmp(p, "0001", 4)) {
+    if (n >= 55 && !memcmp(p, "0001", 4) && !tx_active) {
         uint16_t sid = (uint16_t)(p[43] | ((uint16_t)p[44] << 8));
-        uint8_t seq = p[45];            /* Wait: DCS packet: 0..3 "0001", 7..14 RPT2, 15..22 RPT1,
-                                         * 23..30 UR, 31..38 MY1, 39..42 MY2, 43..44 streamID, 45 seq, 46..54 AMBE */
+        uint8_t seq = p[45];
         char my1[12], ur[12], rpt1[12], rpt2[12];
-        int ambe_off = 46;
 
-        /* Standard DCS 100-byte packet (MMDVM/xlxd):
-         * 0..3 "0001", 4..6 flags, 7..14 RPT2, 15..22 RPT1, 23..30 UR,
-         * 31..38 MY1, 39..42 MY2, 43..44 StreamID (LE), 45 packet seq (bit 6 = last),
-         * 46..54 AMBE (9 bytes), 55..57 slow data (3 bytes) */
-        if (n < 55)
-            return;
         if (st.state != DVGW_CONNECTED)
             set_state(DVGW_CONNECTED, "Connecte (D-STAR)");
         trim_copy(rpt2, sizeof rpt2, p + 7, 8);
@@ -748,10 +1227,60 @@ static void handle_dcs(const uint8_t *p, int n)
         } else {
             call_last_ms = now_ms();
         }
-        voc_feed_frame(2, p + ambe_off, 9);
-        taskENTER_CRITICAL();
-        st.rx_frames++;
-        taskEXIT_CRITICAL();
+        voc_feed_frame(2, p + 46, 9);
+        taskENTER_CRITICAL(); st.rx_frames++; taskEXIT_CRITICAL();
+        if (seq & 0x40u)
+            call_end();
+    }
+}
+
+static void handle_ref(const uint8_t *p, int n)
+{
+    if (n == 5 && p[0] == 0x05 && p[2] == 0x18) {
+        if (ref_stage == 0) {
+            ref_send_login();
+            ref_stage = 1;
+            set_msg("Login REF DPlus...");
+        }
+        return;
+    }
+    if (n == 8 && p[0] == 0x08 && p[1] == 0xC0) {
+        ref_stage = 2;
+        set_state(DVGW_CONNECTED, "Connecte (REF)");
+        return;
+    }
+    if (n == 3 && p[0] == 0x03 && p[1] == 0x60) {
+        ref_send_ka();
+        if (st.state != DVGW_CONNECTED)
+            set_state(DVGW_CONNECTED, "Connecte (REF)");
+        return;
+    }
+    if (tx_active)
+        return;
+    if (n == 58 && p[0] == 0x3A && p[1] == 0x80) {
+        uint16_t sid = (uint16_t)((p[14] << 8) | p[15]);
+        char my1[12], ur[12], rpt1[12], rpt2[12];
+        trim_copy(rpt2, sizeof rpt2, p + 20, 8);
+        trim_copy(rpt1, sizeof rpt1, p + 28, 8);
+        trim_copy(ur, sizeof ur, p + 36, 8);
+        trim_copy(my1, sizeof my1, p + 44, 8);
+        ref_stream = sid;
+        call_begin(CALL_DSTAR, my1[0] ? my1 : "REF", ur[0] ? ur : cur.name, 0, 0);
+        call_post_text(CALL_DSTAR, CALL_T_SRC, my1);
+        call_post_text(CALL_DSTAR, CALL_T_DST, ur);
+        return;
+    }
+    if (n >= 26 && p[0] == 0x1D && p[1] == 0x80) {
+        uint16_t sid = (uint16_t)((p[14] << 8) | p[15]);
+        uint8_t seq = p[16];
+        if (!call_active || sid != ref_stream) {
+            ref_stream = sid;
+            call_begin(CALL_DSTAR, "REF", cur.name, 0, 0);
+        } else {
+            call_last_ms = now_ms();
+        }
+        voc_feed_frame(2, p + 17, 9);
+        taskENTER_CRITICAL(); st.rx_frames++; taskEXIT_CRITICAL();
         if (seq & 0x40u)
             call_end();
     }
@@ -764,7 +1293,7 @@ static void handle_ysf(const uint8_t *p, int n)
             set_state(DVGW_CONNECTED, "Connecte (YSF)");
         return;
     }
-    if (n >= 155 && !memcmp(p, "YSFD", 4)) {
+    if (n >= 155 && !memcmp(p, "YSFD", 4) && !tx_active) {
         char src[12], dst[12];
         int eot = p[34] & 1;
         int is_new = !call_active;
@@ -781,11 +1310,80 @@ static void handle_ysf(const uint8_t *p, int n)
             call_last_ms = now_ms();
         }
         voc_feed_ysf_frame(p + 35, is_new);
-        taskENTER_CRITICAL();
-        st.rx_frames += 5;
-        taskEXIT_CRITICAL();
+        taskENTER_CRITICAL(); st.rx_frames += 5; taskEXIT_CRITICAL();
         if (eot)
             call_end();
+    }
+}
+
+static void handle_p25(const uint8_t *p, int n)
+{
+    if (n >= 1 && p[0] == 0xF0) {
+        if (st.state != DVGW_CONNECTED)
+            set_state(DVGW_CONNECTED, "Connecte (P25)");
+        return;
+    }
+    if (tx_active || n < 1)
+        return;
+    uint8_t rid = p[0];
+    if (rid == 0x80) {
+        call_end();
+        return;
+    }
+    if (rid >= 0x62 && rid <= 0x73) {
+        int off = (rid == 0x62 || rid == 0x6B) ? 10 : (rid == 0x63 || rid == 0x6C) ? 1 :
+                  (rid == 0x6A || rid == 0x73) ? 4 : 5;
+        if (n < off + 11)
+            return;
+        if (st.state != DVGW_CONNECTED)
+            set_state(DVGW_CONNECTED, "Connecte (P25)");
+        if (rid == 0x65) {
+            uint32_t src = ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+            char ts[24], td[24];
+            format(ts, sizeof ts, "%lu", (unsigned long)src);
+            format(td, sizeof td, "TG %lu", (unsigned long)(cur.tg ? cur.tg : 10200u));
+            if (!call_active || src != st.src_id) {
+                call_begin(CALL_P25, ts, td, src, 0);
+                call_post_ids(CALL_P25, CALL_GROUP, src, cur.tg, 0, 0);
+            }
+        } else if (!call_active) {
+            call_begin(CALL_P25, "P25", cur.name, 0, 0);
+        } else {
+            call_last_ms = now_ms();
+        }
+        voc_feed_p25_u88(p + off);
+        taskENTER_CRITICAL(); st.rx_frames++; taskEXIT_CRITICAL();
+    }
+}
+
+static void handle_nxdn(const uint8_t *p, int n)
+{
+    if (n >= 5 && !memcmp(p, "NXDNP", 5)) {
+        if (st.state != DVGW_CONNECTED)
+            set_state(DVGW_CONNECTED, "Connecte (NXDN)");
+        return;
+    }
+    if (n >= 43 && !memcmp(p, "NXDND", 5) && !tx_active) {
+        uint16_t src = (uint16_t)((p[5] << 8) | p[6]);
+        uint16_t dst = (uint16_t)((p[7] << 8) | p[8]);
+        uint8_t fl = p[9];
+        if (fl & 0x08u) {               /* trailer */
+            call_end();
+            return;
+        }
+        if (!(fl & 0x04u)) {            /* voice */
+            char ts[24], td[24];
+            format(ts, sizeof ts, "%u", (unsigned)src);
+            format(td, sizeof td, "TG %u", (unsigned)dst);
+            if (!call_active || (uint32_t)src != st.src_id) {
+                call_begin(CALL_NXDN48, ts, td, src, 0);
+                call_post_ids(CALL_NXDN48, CALL_GROUP, src, dst, 0, 0);
+            } else {
+                call_last_ms = now_ms();
+            }
+            voc_feed_nxdn_frame(p + 10);
+            taskENTER_CRITICAL(); st.rx_frames += 4; taskEXIT_CRITICAL();
+        }
     }
 }
 
@@ -802,10 +1400,7 @@ static void handle_dmr(const uint8_t *p, int n)
             set_msg("Config DMR (RPTC)...");
         } else if (dmr_stage == 2) {
             dmr_stage = 3;
-            if (cur.tg) {
-                dmr_send_rpto();
-                dmr_send_tg_open(cur.tg);
-            }
+            dmr_tune_tg(cur.tg, 1);     /* unlink stale dynamic TGs (4000) then open cur.tg */
             set_state(DVGW_CONNECTED, "Connecte (DMR)");
             ka_at = now_ms();
         }
@@ -822,22 +1417,27 @@ static void handle_dmr(const uint8_t *p, int n)
             set_state(DVGW_CONNECTED, "Connecte (DMR)");
         return;
     }
-    if (n >= 55 && !memcmp(p, "DMRD", 4)) {
+    if (n >= 55 && !memcmp(p, "DMRD", 4) && !tx_active) {
         uint32_t src = ((uint32_t)p[5] << 16) | ((uint32_t)p[6] << 8) | p[7];
         uint32_t dst = ((uint32_t)p[8] << 16) | ((uint32_t)p[9] << 8) | p[10];
         uint8_t fl = p[15];
         int ts = (fl & 0x80u) ? 2 : 1;
         int priv = (fl & 0x40u) ? 1 : 0;
-        int ftype = (fl >> 4) & 3;      /* 0=voice sync, 1=voice, 2=data sync */
+        int ftype = (fl >> 4) & 3;
         int dtype = fl & 0x0Fu;
         uint32_t sid = ((uint32_t)p[16] << 24) | ((uint32_t)p[17] << 16) |
                        ((uint32_t)p[18] << 8) | p[19];
 
-        if (ftype == 2 && dtype == 2) { /* terminator LC */
-            call_end();
+        /* Strict TG filter: when a TG is selected, ignore other group TGs (allow private/Parrot) */
+        if (cur.tg > 0 && !priv && dst != cur.tg)
+            return;
+
+        if (ftype == 2 && dtype == 2) {
+            if (call_active && sid == dmr_stream)
+                call_end();
             return;
         }
-        if (ftype != 2) {               /* voice burst */
+        if (ftype != 2) {
             char t_src[24], t_dst[24];
 
             format(t_src, sizeof t_src, "%lu", (unsigned long)src);
@@ -850,9 +1450,7 @@ static void handle_dmr(const uint8_t *p, int n)
                 call_last_ms = now_ms();
             }
             voc_feed_dmr_burst(p + 20);
-            taskENTER_CRITICAL();
-            st.rx_frames += 3;
-            taskEXIT_CRITICAL();
+            taskENTER_CRITICAL(); st.rx_frames += 3; taskEXIT_CRITICAL();
         }
     }
 }
@@ -861,13 +1459,18 @@ static void handle_dmr(const uint8_t *p, int n)
 
 static void close_socket(int send_bye)
 {
+    if (tx_active)
+        tx_finish_proto();
     if (sock >= 0) {
         if (send_bye) {
             switch (cur.proto) {
-            case DVGW_M17: m17_send_disc(); break;
-            case DVGW_DCS: dcs_send_disc(); break;
-            case DVGW_YSF: ysf_send_unlink(); break;
-            case DVGW_DMR: dmr_send_close(); break;
+            case DVGW_M17:  m17_send_disc(); break;
+            case DVGW_DCS:  dcs_send_disc(); break;
+            case DVGW_REF:  ref_send_disc(); break;
+            case DVGW_YSF:  ysf_send_unlink(); break;
+            case DVGW_DMR:  dmr_send_close(); break;
+            case DVGW_P25:  p25_send_unlink(); break;
+            case DVGW_NXDN: nxdn_send_unlink(); break;
             }
         }
         sl_Close((_i16)sock);
@@ -915,7 +1518,6 @@ static void start_connection(void)
     srv_addr.sin_port = sl_Htons(cur.port);
     srv_addr.sin_addr.s_addr = sl_Htonl(srv_ip);
 
-    /* Switch radio to matching DV mode so SHARC plays ARM vocoder silently without FM hiss */
     int want_mode = radio_mode_for_proto(cur.proto);
     if (saved_mode < 0 && !RADIO_MODE_DV(radio.mode))
         saved_mode = radio.mode;
@@ -924,17 +1526,21 @@ static void start_connection(void)
         radio_request(radio.hz ? radio.hz : 433450000u, want_mode);
 
     dmr_stage = 0;
-    m17_stream = dcs_stream = 0;
+    ref_stage = 0;
+    m17_stream = dcs_stream = ref_stream = 0;
     dmr_stream = 0;
     ka_at = now_ms();
     retry_at = 0;
     set_state(DVGW_CONNECTING, "Connexion...");
 
     switch (cur.proto) {
-    case DVGW_M17: m17_send_conn(); break;
-    case DVGW_DCS: dcs_send_conn(); break;
-    case DVGW_YSF: ysf_send_poll(); break;
-    case DVGW_DMR: dmr_send_rptl(); break;
+    case DVGW_M17:  m17_send_conn(); break;
+    case DVGW_DCS:  dcs_send_conn(); break;
+    case DVGW_REF:  ref_send_conn(); break;
+    case DVGW_YSF:  ysf_send_poll(); break;
+    case DVGW_DMR:  dmr_send_rptl(); break;
+    case DVGW_P25:  p25_send_poll(); break;
+    case DVGW_NXDN: nxdn_send_poll(); break;
     }
 }
 
@@ -951,6 +1557,7 @@ int dvgw_poll(int wifi_connected)
         st.active_idx = -1;
         st.state = DVGW_OFF;
         st.talking = 0;
+        st.tx_on = 0;
         format(st.msg, sizeof st.msg, "Deconnecte");
         st.seq++;
         taskEXIT_CRITICAL();
@@ -973,10 +1580,12 @@ int dvgw_poll(int wifi_connected)
             st.module = cur.module;
             st.tg = cur.tg;
             st.talking = 0;
+            st.tx_on = 0;
             st.talker[0] = 0;
             st.target[0] = 0;
             st.rx_pkts = 0;
             st.rx_frames = 0;
+            st.tx_pkts = 0;
             st.seq++;
             taskEXIT_CRITICAL();
             if (!wifi_connected) {
@@ -991,11 +1600,13 @@ int dvgw_poll(int wifi_connected)
     if (cur_idx < 0)
         return 0;
 
-    /* Live DMR TG retune without reconnecting */
+    /* Live DMR TG retune (unlink TG 4000 first to avoid multi-TG overlap!) */
     if (req_tg_flag) {
         uint32_t new_tg = req_tg;
         req_tg_flag = 0;
-        if (cur.proto == DVGW_DMR && new_tg) {
+        if (cur.proto == DVGW_DMR) {
+            if (tx_active)
+                tx_finish_proto();
             cur.tg = new_tg;
             call_end();
             taskENTER_CRITICAL();
@@ -1003,22 +1614,27 @@ int dvgw_poll(int wifi_connected)
             st.talker[0] = 0;
             st.target[0] = 0;
             st.src_id = 0;
-            format(st.msg, sizeof st.msg, "TG %lu ouvert", (unsigned long)new_tg);
+            if (new_tg == 9990u)
+                format(st.msg, sizeof st.msg, "Parrot 9990 (PTT = test)");
+            else if (new_tg)
+                format(st.msg, sizeof st.msg, "TG %lu ouvert", (unsigned long)new_tg);
+            else
+                format(st.msg, sizeof st.msg, "Tous TG actifs");
             st.seq++;
             taskEXIT_CRITICAL();
             if (sock >= 0 && dmr_stage == 3) {
-                dmr_send_rpto();
-                dmr_send_tg_open(new_tg);
+                dmr_tune_tg(new_tg, 1);
                 busy = 1;
             }
         }
     }
 
-    /* Live M17/DCS module retune */
+    /* Live module retune for M17 / DCS / REF */
     if (req_mod_flag) {
         char m = req_mod;
         req_mod_flag = 0;
-        if ((cur.proto == DVGW_M17 || cur.proto == DVGW_DCS) && m >= 'A' && m <= 'Z' && m != cur.module) {
+        if ((cur.proto == DVGW_M17 || cur.proto == DVGW_DCS || cur.proto == DVGW_REF) &&
+            m >= 'A' && m <= 'Z' && m != cur.module) {
             close_socket(wifi_connected);
             cur.module = m;
             taskENTER_CRITICAL();
@@ -1048,6 +1664,18 @@ int dvgw_poll(int wifi_connected)
         return 0;
     }
 
+    /* Network TX start / TOT / stop */
+    if (tx_want && !tx_active && st.state == DVGW_CONNECTED && cur.proto != DVGW_NXDN) {
+        tx_begin_proto();
+        busy = 1;
+    } else if (tx_active && (!tx_want || now_ms() - tx_t0 >= TX_TOT_MS)) {
+        voc_net_tx_stop();              /* voc_task sends EOT item -> tx_finish_proto */
+        if (now_ms() - tx_t0 >= TX_TOT_MS)
+            tx_finish_proto();
+    }
+    if (tx_drain_queue())
+        busy = 1;
+
     /* Keepalive */
     uint32_t t = now_ms();
     if (t - ka_at >= KEEPALIVE_MS) {
@@ -1063,8 +1691,22 @@ int dvgw_poll(int wifi_connected)
             else
                 dcs_send_keepalive();
             break;
+        case DVGW_REF:
+            if (ref_stage == 0)
+                ref_send_conn();
+            else if (ref_stage == 1)
+                ref_send_login();
+            else
+                ref_send_ka();
+            break;
         case DVGW_YSF:
             ysf_send_poll();
+            break;
+        case DVGW_P25:
+            p25_send_poll();
+            break;
+        case DVGW_NXDN:
+            nxdn_send_poll();
             break;
         case DVGW_DMR:
             if (dmr_stage < 3) {
@@ -1077,7 +1719,7 @@ int dvgw_poll(int wifi_connected)
         }
     }
 
-    /* Drain incoming UDP packets (up to 16 per poll) */
+    /* Drain incoming UDP packets */
     for (int k = 0; k < 16; k++) {
         SlSockAddrIn_t from;
         SlSocklen_t flen = sizeof from;
@@ -1090,14 +1732,16 @@ int dvgw_poll(int wifi_connected)
         st.rx_pkts++;
         taskEXIT_CRITICAL();
         switch (cur.proto) {
-        case DVGW_M17: handle_m17(pkt, r); break;
-        case DVGW_DCS: handle_dcs(pkt, r); break;
-        case DVGW_YSF: handle_ysf(pkt, r); break;
-        case DVGW_DMR: handle_dmr(pkt, r); break;
+        case DVGW_M17:  handle_m17(pkt, r); break;
+        case DVGW_DCS:  handle_dcs(pkt, r); break;
+        case DVGW_REF:  handle_ref(pkt, r); break;
+        case DVGW_YSF:  handle_ysf(pkt, r); break;
+        case DVGW_DMR:  handle_dmr(pkt, r); break;
+        case DVGW_P25:  handle_p25(pkt, r); break;
+        case DVGW_NXDN: handle_nxdn(pkt, r); break;
         }
     }
 
-    /* Call keep-alive / timeout */
     t = now_ms();
     if (call_active) {
         if (t - call_last_ms >= CALL_IDLE_MS) {
@@ -1113,6 +1757,8 @@ int dvgw_poll(int wifi_connected)
 
 void dvgw_lost(void)
 {
+    if (tx_active)
+        tx_finish_proto();
     if (sock >= 0) {
         sl_Close((_i16)sock);
         sock = -1;
@@ -1155,14 +1801,44 @@ int dvgw_get(int idx, struct dvgw_entry *out)
     return 1;
 }
 
+int dvgw_group_of(int proto)
+{
+    switch (proto) {
+    case DVGW_DMR:  return DVGW_GRP_DMR;
+    case DVGW_YSF:  return DVGW_GRP_YSF;
+    case DVGW_DCS:
+    case DVGW_REF:  return DVGW_GRP_DSTAR;
+    case DVGW_M17:  return DVGW_GRP_M17;
+    case DVGW_P25:  return DVGW_GRP_P25;
+    case DVGW_NXDN: return DVGW_GRP_NXDN;
+    default:        return DVGW_GRP_DMR;
+    }
+}
+
 const char *dvgw_proto_name(int proto)
 {
     switch (proto) {
-    case DVGW_M17: return "M17";
-    case DVGW_YSF: return "YSF";
-    case DVGW_DCS: return "D-STAR";
-    case DVGW_DMR: return "DMR";
-    default:       return "?";
+    case DVGW_M17:  return "M17";
+    case DVGW_YSF:  return "YSF";
+    case DVGW_DCS:  return "D-STAR";
+    case DVGW_REF:  return "REF";
+    case DVGW_DMR:  return "DMR";
+    case DVGW_P25:  return "P25";
+    case DVGW_NXDN: return "NXDN";
+    default:        return "?";
+    }
+}
+
+const char *dvgw_group_name(int grp)
+{
+    switch (grp) {
+    case DVGW_GRP_DMR:   return "DMR";
+    case DVGW_GRP_YSF:   return "YSF";
+    case DVGW_GRP_DSTAR: return "D-STAR";
+    case DVGW_GRP_M17:   return "M17";
+    case DVGW_GRP_P25:   return "P25";
+    case DVGW_GRP_NXDN:  return "NXDN";
+    default:             return "?";
     }
 }
 
@@ -1184,6 +1860,7 @@ int dvgw_connect(int idx)
     ensure_defaults();
     if (idx < 0 || idx >= n_entries)
         return -1;
+    tx_want = 0;
     req_stop = 0;
     req_idx = idx;
     req_connect = 1;
@@ -1193,6 +1870,7 @@ int dvgw_connect(int idx)
 
 void dvgw_disconnect(void)
 {
+    tx_want = 0;
     req_connect = 0;
     req_tg_flag = 0;
     req_mod_flag = 0;
@@ -1203,7 +1881,7 @@ void dvgw_disconnect(void)
 int dvgw_set_tg(uint32_t tg)
 {
     ensure_defaults();
-    if (!tg || tg > 16777215u)
+    if (tg > 16777215u)
         return -1;
     taskENTER_CRITICAL();
     int on_dmr = (st.active_idx >= 0 && st.proto == DVGW_DMR);
@@ -1235,6 +1913,12 @@ int dvgw_set_module(char mod)
     req_mod_flag = 1;
     nwp_wake();
     return 0;
+}
+
+void dvgw_tx_set(int on)
+{
+    tx_want = on ? 1 : 0;
+    nwp_wake();
 }
 
 int dvgw_status_get(struct dvgw_status *out)
@@ -1275,8 +1959,14 @@ static int parse_proto(const char *s)
         return DVGW_YSF;
     if (same_text(s, "DCS") || same_text(s, "XLX") || same_text(s, "DSTAR") || same_text(s, "D-STAR"))
         return DVGW_DCS;
+    if (same_text(s, "REF") || same_text(s, "DPLUS"))
+        return DVGW_REF;
     if (same_text(s, "DMR"))
         return DVGW_DMR;
+    if (same_text(s, "P25"))
+        return DVGW_P25;
+    if (same_text(s, "NXDN"))
+        return DVGW_NXDN;
     return -1;
 }
 
@@ -1303,23 +1993,29 @@ static char *next_csv(char **pp)
     return s;
 }
 
+#define FILE_BUF_SZ 12288
+
 static void save_file(void)
 {
-    static char buf[2048] __attribute__((aligned(4)));
+    static char buf[FILE_BUF_SZ] __attribute__((aligned(4)));
     int n = 0;
 
     if (!ic705_dir && card_open())
         return;
     n += format(buf + n, sizeof buf - n,
-                "# Open705 DV Gateway presets: PROTO,NAME,HOST,PORT,MOD_OR_TG,PASS\r\n");
+                "# Open705 MMDVM/Pi-Star presets: PROTO,NAME,HOST,PORT,MOD_OR_TG,PASS\r\n");
     for (int i = 0; i < n_entries && n < (int)sizeof buf - 128; i++) {
         struct dvgw_entry e = entries[i];
         const char *pn = e.proto == DVGW_M17 ? "M17" : e.proto == DVGW_YSF ? "YSF" :
-                         e.proto == DVGW_DCS ? "DCS" : "DMR";
+                         e.proto == DVGW_DCS ? "DCS" : e.proto == DVGW_REF ? "REF" :
+                         e.proto == DVGW_P25 ? "P25" : e.proto == DVGW_NXDN ? "NXDN" : "DMR";
         if (e.proto == DVGW_DMR)
             n += format(buf + n, sizeof buf - n, "%s,%s,%s,%u,%lu,%s\r\n",
                         pn, e.name, e.host, (unsigned)e.port, (unsigned long)e.tg, e.pass);
-        else if (e.proto == DVGW_M17 || e.proto == DVGW_DCS)
+        else if (e.proto == DVGW_P25 || e.proto == DVGW_NXDN)
+            n += format(buf + n, sizeof buf - n, "%s,%s,%s,%u,%lu,\r\n",
+                        pn, e.name, e.host, (unsigned)e.port, (unsigned long)e.tg);
+        else if (e.proto == DVGW_M17 || e.proto == DVGW_DCS || e.proto == DVGW_REF)
             n += format(buf + n, sizeof buf - n, "%s,%s,%s,%u,%c,\r\n",
                         pn, e.name, e.host, (unsigned)e.port, e.module ? e.module : 'C');
         else
@@ -1331,7 +2027,8 @@ static void save_file(void)
 
 void dvgw_file_load(void)
 {
-    static char buf[2048];
+    static char buf[FILE_BUF_SZ];
+    static struct dvgw_entry parsed[DVGW_MAX];
     uint32_t cl, sz;
     int r;
 
@@ -1340,7 +2037,7 @@ void dvgw_file_load(void)
         return;
     r = fat_find_in(ic705_dir, DVGW_FILE, 0, &cl, &sz);
     if (r == E_NOFILE) {
-        save_file();                    /* create starter DVGW.TXT on SD */
+        save_file();
         return;
     }
     if (r || sz == 0 || sz >= sizeof buf)
@@ -1349,7 +2046,6 @@ void dvgw_file_load(void)
         return;
     buf[sz] = 0;
 
-    struct dvgw_entry parsed[DVGW_MAX];
     int count = 0;
     char *p = buf;
     while (*p && count < DVGW_MAX) {
@@ -1383,14 +2079,14 @@ void dvgw_file_load(void)
         format(e.name, sizeof e.name, "%s", f_name);
         format(e.host, sizeof e.host, "%s", f_host);
         e.port = (uint16_t)port;
-        if (pr == DVGW_DMR) {
+        if (pr == DVGW_DMR || pr == DVGW_P25 || pr == DVGW_NXDN) {
             int ok2 = 1;
             e.tg = (f_arg && f_arg[0]) ? parse_number(f_arg, 10, &ok2) : 0;
             if (!ok2)
                 e.tg = 0;
-            if (f_pass)
+            if (pr == DVGW_DMR && f_pass)
                 format(e.pass, sizeof e.pass, "%s", f_pass);
-        } else if (pr == DVGW_M17 || pr == DVGW_DCS) {
+        } else if (pr == DVGW_M17 || pr == DVGW_DCS || pr == DVGW_REF) {
             char c = (f_arg && f_arg[0]) ? f_arg[0] : 'C';
             if (c >= 'a' && c <= 'z')
                 c -= 32;

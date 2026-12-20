@@ -131,6 +131,10 @@ extern volatile int radio_want_fcal;
 /* ours: 1 has the DSP send the receive audio at 16 kHz for the web page
  * (src/dsp/armlink.h, the 7F word; scope_rx.h SCOPE_TAG_AUDIO), 0 stops it */
 extern volatile int radio_want_audio;
+/* ours: 1 streams 8 kHz mic audio to ARM with 0W RF (7B word) for MMDVM TX */
+extern volatile int radio_want_net_mic;
+/* when non-NULL (MMDVM mode active), physical PTT calls this instead of keying RF PA */
+extern void (*volatile radio_net_tx_hook)(int on);
 /* every 10 ms or so: the requests above, the DSP's status words (the
  * S-meter), the squelch */
 void radio_poll(void);

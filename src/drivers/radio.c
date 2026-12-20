@@ -1799,6 +1799,8 @@ volatile int radio_want_preamp = -1;
 volatile int radio_want_nb = -1, radio_want_nr = -1, radio_want_notch = -1;
 volatile int radio_want_fcal = -1;
 volatile int radio_want_audio = -1;
+volatile int radio_want_net_mic = -1;
+void (*volatile radio_net_tx_hook)(int on);
 
 /* ------------------------------------------------------------ transmit */
 
@@ -2613,6 +2615,23 @@ static int tx_poll(void)
     int ptt = ptt_poll(now), stop;
     static int by_ptt, by_key;
 
+    if (radio_net_tx_hook) {
+        if (ptt == 1) {
+            ptt_src = (PPR(5) & P5_MICPTT) ? 0 : 2;
+            bt_audio_words();
+            radio_net_tx_hook(1);
+        } else if (ptt == 0) {
+            ptt_src = -1;
+            radio_net_tx_hook(0);
+        }
+        key_tx_want = 0;
+        if (radio_tx.on) {              /* safety: never leave RF PA keyed in MMDVM mode */
+            tx_off();
+            radio_tx.on = 0;
+        }
+        return 0;
+    }
+
     if (ptt == 1 && want < 0 && !radio_tx.on) {
         want = PTT_MAX_S;
         by_ptt = 1;
@@ -2834,6 +2853,12 @@ void radio_poll(void)
     if ((v = radio_want_audio) >= 0) {  /* ours: the web page's audio, 48 kHz / 3 */
         radio_want_audio = -1;
         cmd(0x7F000000u | (v ? 3u : 0u));
+    }
+    if ((v = radio_want_net_mic) >= 0) { /* ours: 8 kHz mic stream for MMDVM TX (0W RF) */
+        radio_want_net_mic = -1;
+        if (v && dsp_from_sd)
+            mic_word();
+        cmd(0x71000000u | (uint32_t)(v & 1));
     }
     if (radio.rx && radio_status_on) {
         status_words();

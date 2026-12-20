@@ -758,6 +758,12 @@ static int cmd_dvgw(int argc, char **argv)
         say("ok module %c\n", argv[1][0]);
         return CMD_OK;
     }
+    if (same_text(argv[0], "tx") && argc >= 2) {
+        int on = same_text(argv[1], "on") || same_text(argv[1], "1");
+        dvgw_tx_set(on);
+        say("ok dvgw tx %s (0W RF)\n", on ? "ON" : "OFF");
+        return CMD_OK;
+    }
     if (same_text(argv[0], "stop") || same_text(argv[0], "off")) {
         dvgw_disconnect();
         say("ok disconnected\n");
@@ -776,6 +782,52 @@ static int cmd_dvgw(int argc, char **argv)
     return CMD_USAGE;
 }
 
+static int cmd_station(int argc, char **argv)
+{
+    struct settings s;
+
+    settings_get(&s);
+    if (argc == 0) {
+        say("station: call=%s dmr=%lu p25=%lu nxdn=%u\n",
+            s.my_call[0] ? s.my_call : "-", (unsigned long)s.dmr_id,
+            (unsigned long)s.p25_id, (unsigned)s.nxdn_id);
+        return CMD_OK;
+    }
+    for (int i = 0; i + 1 < argc; i += 2) {
+        if (same_text(argv[i], "call")) {
+            int n = 0;
+            while (argv[i + 1][n] && n < 8) {
+                char c = argv[i + 1][n];
+                if (c >= 'a' && c <= 'z') c -= 32;
+                s.my_call[n++] = c;
+            }
+            s.my_call[n] = 0;
+        } else if (same_text(argv[i], "dmr")) {
+            int ok = 1;
+            uint32_t v = parse_number(argv[i + 1], 10, &ok);
+            if (!ok || v > 16776415u) return CMD_USAGE;
+            s.dmr_id = v;
+        } else if (same_text(argv[i], "p25")) {
+            int ok = 1;
+            uint32_t v = parse_number(argv[i + 1], 10, &ok);
+            if (!ok || v > 16777215u) return CMD_USAGE;
+            s.p25_id = v;
+        } else if (same_text(argv[i], "nxdn")) {
+            int ok = 1;
+            uint32_t v = parse_number(argv[i + 1], 10, &ok);
+            if (!ok || v > 65519u) return CMD_USAGE;
+            s.nxdn_id = (uint16_t)v;
+        } else {
+            return CMD_USAGE;
+        }
+    }
+    settings_set(&s);
+    say("ok station: call=%s dmr=%lu p25=%lu nxdn=%u\n",
+        s.my_call[0] ? s.my_call : "-", (unsigned long)s.dmr_id,
+        (unsigned long)s.p25_id, (unsigned)s.nxdn_id);
+    return CMD_OK;
+}
+
 const struct remote_command ui_commands[] = {
     { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|warn|touch X Y [MS]|key NAME|dial NAME N", 1,
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
@@ -791,7 +843,8 @@ const struct remote_command ui_commands[] = {
     { "pamp", "[on|off|1|2|att]", 0, "preamp / attenuator (HF: 1/2/off/att, V/UHF: on/off)", cmd_pamp },
     { "rds", "[clear]", 0, "WFM's RDS: the station's PI, PTY, PS name, radio text, time; the decoder's state (modes/rds.c)", cmd_rds },
     { "wifi", "[on|off|scan|join SSID [PW]|console on|off|pass [PW]|powersave on|off|tci on|off]", 0, "Wi-Fi: its state; on or off, a scan, a network to join; the command line on TCP port 7050, its password; 802.11 power save; receive-only TCI on port 40001 (wifi/wifi.c)", cmd_wifi },
-    { "dvgw", "[list|connect N|tg NUM|mod A..Z|stop|status|reload|save]", 0, "Wi-Fi DV Gateway RX monitor: M17, YSF, D-STAR DCS/XLX, DMR MMDVM (\\IC-705\\DVGW.TXT)", cmd_dvgw },
+    { "dvgw", "[list|connect N|tg NUM|mod A..Z|tx on|off|stop|status|reload|save]", 0, "Wi-Fi MMDVM/Pi-Star RX+TX (0W RF): DMR, YSF, D-STAR, M17, P25, NXDN (\\IC-705\\DVGW.TXT)", cmd_dvgw },
+    { "station", "[call CALL] [dmr ID] [p25 ID] [nxdn ID]", 0, "read or set My Station callsign and digital IDs (SETTINGS.BIN)", cmd_station },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };

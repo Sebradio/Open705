@@ -25,6 +25,7 @@
     "CALLLOG.BIN": "Historique appels DV",
     "IDS.BIN": "Base d'identifiants DMR/Ham",
     "WIFI.TXT": "Configuration Wi-Fi",
+    "DVGW.TXT": "Passerelles MMDVM / Pi-Star",
     "SETTINGS.BIN": "Réglages sauvegardés",
     "SETTINGS.BAK": "Sauvegarde réglages",
     "TETRAIDS.BIN": "Base d'IDs TETRA",
@@ -498,7 +499,7 @@
       $("btn-mem-read"), $("btn-mem-write"),
     ];
     controls.forEach((c) => { if (c) c.disabled = !on; });
-    document.querySelectorAll(".quick-cmd").forEach((b) => { b.disabled = !on; });
+    document.querySelectorAll(".quick-cmd, .gw-usb").forEach((b) => { b.disabled = !on; });
     updateFlashButtons();
   }
 
@@ -1811,7 +1812,232 @@
     renderMemAll("Exemples ajoutés");
   });
 
+  /* ============================================================================
+   * MMDVM / Pi-Star USB Admin Panel (DVGW.TXT + Station + Wi-Fi + Live Control)
+   * ============================================================================ */
+  const GW_PROTOS = ["DMR", "YSF", "DCS", "REF", "M17", "P25", "NXDN"];
+  const PISTAR_FR_PACK = [
+    { proto: "DMR",  name: "BM 2081 France",   host: "2081.master.brandmeister.network", port: 62031, arg: "208",   pass: "passw0rd" },
+    { proto: "DMR",  name: "BM 2081 RI49",     host: "2081.master.brandmeister.network", port: 62031, arg: "20899", pass: "passw0rd" },
+    { proto: "DMR",  name: "BM 2081 Monde 91", host: "2081.master.brandmeister.network", port: 62031, arg: "91",    pass: "passw0rd" },
+    { proto: "DMR",  name: "BM 2082 France",   host: "2082.master.brandmeister.network", port: 62031, arg: "208",   pass: "passw0rd" },
+    { proto: "DMR",  name: "FreeDMR France",   host: "alpes-grenoble.ovh",               port: 62031, arg: "208",   pass: "passw0rd" },
+    { proto: "DMR",  name: "ADN 2081 Franco",  host: "2081.adn.systems",                 port: 62031, arg: "208",   pass: "passw0rd" },
+    { proto: "DMR",  name: "TGIF Network",     host: "tgif.network",                     port: 62031, arg: "31665", pass: "passw0rd" },
+    { proto: "YSF",  name: "FR-YSF-France",    host: "5.196.88.239",                     port: 42000, arg: "",      pass: "" },
+    { proto: "YSF",  name: "FR-YSF-LinuxFr",   host: "82.65.127.86",                     port: 42000, arg: "",      pass: "" },
+    { proto: "YSF",  name: "US-North America", host: "44.15.64.11",                      port: 42000, arg: "",      pass: "" },
+    { proto: "DCS",  name: "DCS033 C (FR)",    host: "164.132.230.151",                  port: 30051, arg: "C",     pass: "" },
+    { proto: "DCS",  name: "XLX208 C (FR)",    host: "51.68.235.95",                     port: 30051, arg: "C",     pass: "" },
+    { proto: "DCS",  name: "XLX933 C (FR)",    host: "51.254.33.194",                    port: 30051, arg: "C",     pass: "" },
+    { proto: "REF",  name: "REF014 C (FR)",    host: "192.155.87.220",                   port: 20001, arg: "C",     pass: "" },
+    { proto: "REF",  name: "REF001 C (World)", host: "104.237.157.7",                    port: 20001, arg: "C",     pass: "" },
+    { proto: "M17",  name: "M17-FRA C",        host: "m17-fra.f5dan.fr",                 port: 17100, arg: "C",     pass: "" },
+    { proto: "M17",  name: "M17-M17 C World",  host: "107.191.121.105",                  port: 17000, arg: "C",     pass: "" },
+    { proto: "P25",  name: "P25 10200 World",  host: "44.15.64.11",                      port: 41000, arg: "10200", pass: "" },
+    { proto: "NXDN", name: "NXDN 65000 World", host: "176.9.1.168",                      port: 41400, arg: "65000", pass: "" },
+  ];
+
+  let gwEntries = PISTAR_FR_PACK.map((x) => ({ ...x }));
+  let gwFilter = "ALL";
+
+  function gwGroupOf(p) {
+    if (p === "DCS" || p === "REF" || p === "XLX") return "DSTAR";
+    return p;
+  }
+
+  function renderGwTable() {
+    const tb = $("gw-tbody");
+    if (!tb) return;
+    tb.innerHTML = "";
+    const countEl = $("gw-count");
+    if (countEl) countEl.textContent = `${gwEntries.length} / 128`;
+    gwEntries.forEach((e, idx) => {
+      if (gwFilter !== "ALL" && gwGroupOf(e.proto) !== gwFilter) return;
+      const tr = document.createElement("tr");
+      const opts = GW_PROTOS.map((p) => `<option value="${p}"${p === e.proto ? " selected" : ""}>${p}</option>`).join("");
+      tr.innerHTML = `
+        <td class="mono muted">${idx + 1}</td>
+        <td><select class="input-select gw-e-proto" style="padding:3px 6px">${opts}</select></td>
+        <td><input type="text" class="input-text gw-e-name" maxlength="19" style="width:140px" value="${e.name.replace(/"/g, "&quot;")}"></td>
+        <td><input type="text" class="input-text mono gw-e-host" maxlength="43" style="width:220px" value="${e.host.replace(/"/g, "&quot;")}"></td>
+        <td><input type="number" class="input-text mono gw-e-port" style="width:74px" value="${e.port}"></td>
+        <td><input type="text" class="input-text mono gw-e-arg" maxlength="8" style="width:76px" value="${String(e.arg || "").replace(/"/g, "&quot;")}"></td>
+        <td><input type="text" class="input-text mono gw-e-pass" maxlength="23" style="width:120px" value="${String(e.pass || "").replace(/"/g, "&quot;")}"></td>
+        <td>
+          <button type="button" class="btn btn-ghost btn-sm gw-e-go gw-usb" ${radio.connected ? "" : "disabled"} title="Connecter ce serveur">Go</button>
+          <button type="button" class="btn btn-danger btn-sm gw-e-del" title="Supprimer">✕</button>
+        </td>`;
+      tr.querySelector(".gw-e-proto").addEventListener("change", (ev) => { e.proto = ev.target.value; });
+      tr.querySelector(".gw-e-name").addEventListener("input", (ev) => { e.name = ev.target.value; });
+      tr.querySelector(".gw-e-host").addEventListener("input", (ev) => { e.host = ev.target.value; });
+      tr.querySelector(".gw-e-port").addEventListener("input", (ev) => { e.port = parseInt(ev.target.value, 10) || 0; });
+      tr.querySelector(".gw-e-arg").addEventListener("input", (ev) => { e.arg = ev.target.value; });
+      tr.querySelector(".gw-e-pass").addEventListener("input", (ev) => { e.pass = ev.target.value; });
+      tr.querySelector(".gw-e-del").addEventListener("click", () => { gwEntries.splice(idx, 1); renderGwTable(); });
+      tr.querySelector(".gw-e-go").addEventListener("click", async () => {
+        try {
+          const out = await radio.command(`dvgw connect ${idx + 1}`, 4000);
+          $("gw-live-out").textContent = out.trim();
+        } catch (err) { $("gw-live-out").textContent = err.message; }
+      });
+      tb.appendChild(tr);
+    });
+  }
+
+  function parseDvgwTxt(text) {
+    const out = [];
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const c = line.split(",").map((s) => s.trim());
+      if (c.length < 4) continue;
+      let p = c[0].toUpperCase();
+      if (p === "XLX" || p === "DSTAR" || p === "D-STAR") p = "DCS";
+      if (p === "DPLUS") p = "REF";
+      if (!GW_PROTOS.includes(p)) continue;
+      out.push({ proto: p, name: c[1].slice(0, 19), host: c[2].slice(0, 43), port: parseInt(c[3], 10) || 0, arg: c[4] || "", pass: c[5] || "" });
+      if (out.length >= 128) break;
+    }
+    return out;
+  }
+
+  function buildDvgwTxt() {
+    const lines = ["# Open705 MMDVM/Pi-Star presets: PROTO,NAME,HOST,PORT,MOD_OR_TG,PASS"];
+    for (const e of gwEntries.slice(0, 128)) {
+      if (!e.name || !e.host || !e.port) continue;
+      const clean = (s) => String(s || "").replace(/[,;\r\n]/g, " ").trim();
+      lines.push(`${e.proto},${clean(e.name)},${clean(e.host)},${e.port},${clean(e.arg)},${e.proto === "DMR" ? clean(e.pass) : ""}`);
+    }
+    return lines.join("\r\n") + "\r\n";
+  }
+
+  document.querySelectorAll(".gw-filter").forEach((b) => {
+    b.addEventListener("click", () => {
+      gwFilter = b.dataset.grp;
+      document.querySelectorAll(".gw-filter").forEach((x) => {
+        x.classList.toggle("btn-primary", x === b);
+        x.classList.toggle("btn-ghost", x !== b);
+      });
+      renderGwTable();
+    });
+  });
+
+  if ($("btn-gw-add")) {
+    $("btn-gw-add").addEventListener("click", () => {
+      if (gwEntries.length >= 128) return;
+      const p = gwFilter === "ALL" ? "DMR" : (gwFilter === "DSTAR" ? "DCS" : gwFilter);
+      const port = p === "DMR" ? 62031 : p === "YSF" ? 42000 : p === "DCS" ? 30051 : p === "REF" ? 20001 : p === "M17" ? 17000 : p === "P25" ? 41000 : 41400;
+      gwEntries.push({ proto: p, name: "Nouveau " + p, host: "", port, arg: p === "DMR" ? "208" : (p === "DCS" || p === "REF" || p === "M17" ? "C" : ""), pass: p === "DMR" ? "passw0rd" : "" });
+      renderGwTable();
+    });
+
+    $("btn-gw-pistar").addEventListener("click", () => {
+      const bmPass = gwEntries.find((e) => e.proto === "DMR" && e.pass && e.pass !== "passw0rd")?.pass || "passw0rd";
+      gwEntries = PISTAR_FR_PACK.map((x) => ({
+        ...x,
+        pass: (x.proto === "DMR" && x.host.includes("brandmeister")) ? bmPass : x.pass,
+      }));
+      renderGwTable();
+    });
+
+    $("btn-gw-load").addEventListener("click", async () => {
+      try {
+        const raw = await radio.getFile("DVGW.TXT");
+        const txt = new TextDecoder().decode(raw);
+        const list = parseDvgwTxt(txt);
+        if (list.length) gwEntries = list;
+        renderGwTable();
+        $("gw-live-out").textContent = `DVGW.TXT lu (${list.length} passerelles)`;
+      } catch (err) { $("gw-live-out").textContent = `Erreur lecture DVGW.TXT : ${err.message}`; }
+    });
+
+    $("btn-gw-push").addEventListener("click", async () => {
+      try {
+        const bytes = new TextEncoder().encode(buildDvgwTxt());
+        const res = await radio.putFile("DVGW.TXT", bytes, Date.now());
+        const rel = await radio.command("dvgw reload", 4000);
+        $("gw-live-out").textContent = `${res.message}\n${rel.trim()}`;
+        await refreshSdList();
+      } catch (err) { $("gw-live-out").textContent = `Erreur envoi : ${err.message}`; }
+    });
+
+    $("btn-gw-read-st").addEventListener("click", async () => {
+      try {
+        const out = await radio.command("station", 3000);
+        const mCall = out.match(/call=(\S+)/), mDmr = out.match(/dmr=(\d+)/), mP25 = out.match(/p25=(\d+)/), mNxdn = out.match(/nxdn=(\d+)/);
+        if (mCall && mCall[1] !== "-") $("gw-call").value = mCall[1];
+        if (mDmr) $("gw-dmr-id").value = mDmr[1];
+        if (mP25) $("gw-p25-id").value = mP25[1];
+        if (mNxdn) $("gw-nxdn-id").value = mNxdn[1];
+        const w = await radio.command("wifi", 3000);
+        const mSsid = w.match(/network "([^"]+)"/);
+        if (mSsid) $("gw-ssid").value = mSsid[1];
+        $("gw-st-msg").textContent = out.trim();
+      } catch (err) { $("gw-st-msg").textContent = err.message; }
+    });
+
+    $("btn-gw-save-st").addEventListener("click", async () => {
+      try {
+        const call = ($("gw-call").value || "").trim().toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 8);
+        const dmr = parseInt($("gw-dmr-id").value, 10) || 0;
+        const p25 = parseInt($("gw-p25-id").value, 10) || 0;
+        const nxdn = parseInt($("gw-nxdn-id").value, 10) || 0;
+        const cmd = `station${call ? " call " + call : ""} dmr ${dmr} p25 ${p25} nxdn ${nxdn}`;
+        const out = await radio.command(cmd, 3000);
+        $("gw-st-msg").textContent = out.trim();
+      } catch (err) { $("gw-st-msg").textContent = err.message; }
+    });
+
+    $("btn-gw-wifi").addEventListener("click", async () => {
+      const ssid = ($("gw-ssid").value || "").trim();
+      const pw = ($("gw-wpass").value || "").trim();
+      if (!ssid) return;
+      try {
+        const out = await radio.command(`wifi join ${ssid} ${pw}`.trim(), 5000);
+        $("gw-st-msg").textContent = out.trim().split("\n")[0];
+      } catch (err) { $("gw-st-msg").textContent = err.message; }
+    });
+
+    $("btn-gw-status").addEventListener("click", async () => {
+      try { $("gw-live-out").textContent = (await radio.command("dvgw status", 3000)).trim(); }
+      catch (err) { $("gw-live-out").textContent = err.message; }
+    });
+
+    $("btn-gw-tg").addEventListener("click", async () => {
+      const tg = parseInt($("gw-quick-tg").value, 10);
+      if (isNaN(tg)) return;
+      try { $("gw-live-out").textContent = (await radio.command(`dvgw tg ${tg}`, 4000)).trim(); }
+      catch (err) { $("gw-live-out").textContent = err.message; }
+    });
+
+    $("btn-gw-parrot").addEventListener("click", async () => {
+      $("gw-quick-tg").value = "9990";
+      try { $("gw-live-out").textContent = (await radio.command("dvgw tg 9990", 4000)).trim(); }
+      catch (err) { $("gw-live-out").textContent = err.message; }
+    });
+
+    $("btn-gw-stop").addEventListener("click", async () => {
+      try { $("gw-live-out").textContent = (await radio.command("dvgw stop", 3000)).trim(); }
+      catch (err) { $("gw-live-out").textContent = err.message; }
+    });
+
+    $("btn-gw-ids").addEventListener("click", () => $("gw-ids-file").click());
+    $("gw-ids-file").addEventListener("change", async () => {
+      const f = $("gw-ids-file").files[0];
+      $("gw-ids-file").value = "";
+      if (!f) return;
+      try {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        await sendOneFile("IDS.BIN", bytes, f.lastModified, 1, 1);
+        $("gw-live-out").textContent = `IDS.BIN injecté (${fmtSize(bytes.length)})`;
+        await refreshSdList();
+      } catch (err) { $("gw-live-out").textContent = `Erreur IDS.BIN : ${err.message}`; }
+    });
+  }
+
   /* Init */
   renderMemAll();
+  renderGwTable();
   loadReleases();
 })();

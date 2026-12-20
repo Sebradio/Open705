@@ -76,6 +76,7 @@ static const struct rx_machine *rx = &rx_wfm;   /* the machine running */
 static struct rx_setup setup = { RX_WFM, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
 static int setup_changed = 1;   /* the machine to pick and reset */
 static int squelch_open = 1;    /* the 01 word's bit 11 */
+static int net_mic;             /* 7B word: stream mic at 8 kHz to ARM with 0W RF */
 static float speaker_gain;      /* 0 (off) until the ARM's AF word */
 
 /* The 23 word's AGC byte: the time constant's index in Icom's list,
@@ -355,7 +356,12 @@ static void command(int w)
     fcal_command(w);            /* ours: the calibration's IQ (fcal.c) */
   else if (top == 0x73)
     link_rate_word = w;         /* ours: the rates of the modes on the ARM (armlink.h) */
-  else if (top == 0x7C) {       /* stream the microphone to the ARM */
+  else if (top == 0x71) {       /* ours: MMDVM net TX mic stream (0 W RF) */
+    int on = w & 1;
+    if (on && !net_mic)
+      link_tx_start();
+    net_mic = on;
+  } else if (top == 0x7C) {     /* stream the microphone to the ARM */
     probe = w & 0xFFFF;
     probe_slot = (w >> 16) & (PROBE_WFM ? 3 : 1);
   } else if (top == 0x7E)
@@ -573,7 +579,7 @@ int main(void)
       f.i = to_word(clamp(li));
       f.q = to_word(clamp(lq));
     }
-    a = transmitting && setup.mode >= RX_DSTAR ? 0.0f : clamp(rx->frame(&f));
+    a = (transmitting || net_mic) && setup.mode >= RX_DSTAR ? 0.0f : clamp(rx->frame(&f));
     d = setup.mode == RX_WFM && !transmitting ? wfm_side() : 0.0f;   /* stereo's L-R */
     l = a;
     a = play_out(a, setup.mode);
@@ -620,7 +626,10 @@ int main(void)
     {
       float xi, xq;
 
-      if (loopback && !transmitting)
+      if (net_mic && !transmitting) {
+        link_tx(clamp((float)src_word() * (src_gain() * 10.0f / 2147483648.0f)));
+        xi = xq = 0.0f;           /* MMDVM network TX: ZERO RF output, PA never keyed */
+      } else if (loopback && !transmitting)
         xi = xq = 0.0f;           /* made above, for the receiver */
       else
         tx_frame(transmitting, setup.mode,

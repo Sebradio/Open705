@@ -56,6 +56,7 @@
 #include "ambe.h"
 #include "imbe.h"
 #include "c2dec.h"
+#include "c2enc.h"
 #include "voc_bench.h"
 #include "voc_up6.h"
 #include "play_tx.h"
@@ -79,7 +80,8 @@
 #define QUEUE_LEN   32                  /* jobs waiting: 0.6 s of frames */
 #define RX_KEEP     1500                /* frames kept: 30 s */
 
-enum { JOB_FRAME, JOB_BENCH, JOB_CLEAR, JOB_TEST, JOB_DMR_BURST, JOB_YSF_FRAME };
+enum { JOB_FRAME, JOB_BENCH, JOB_CLEAR, JOB_TEST, JOB_DMR_BURST, JOB_YSF_FRAME,
+       JOB_P25_U88, JOB_NXDN_FRAME };
 
 #define FRAME_MAX   18                  /* bytes: IMBE's */
 #define JOB_MAX     120                 /* largest queued payload: YSF air frame */
@@ -115,8 +117,23 @@ static c2dec_t c2;
 static struct voc_up6 up;
 static volatile int play = 1;           /* "voc play on" */
 static volatile int rf_mute;            /* 1 while Wi-Fi DV GW owns audio */
-static volatile int voc_vu_lvl;         /* 0..18 smoothed audio VU level */
+static volatile int voc_vu_lvl;         /* 0..18 smoothed RX audio VU level */
 static volatile uint32_t voc_vu_ms;
+static volatile int voc_tx_vu_lvl;      /* 0..18 smoothed TX mic VU level */
+static volatile uint32_t voc_tx_vu_ms;
+/* MMDVM network TX state (encoded inside voc_task, zero RF output) */
+static volatile int net_tx_req;         /* 0 off, 1 active */
+static volatile int net_tx_proto;       /* dvgw_proto */
+static volatile int net_tx_dstar;       /* 1: D-STAR AMBE 3600x2400, 0: AMBE+2/C2/IMBE */
+static void (*net_tx_cb)(int proto, const uint8_t *b, int n, int eot);
+static int net_tx_running;
+static int net_tx_run_proto;
+static int net_tx_run_dstar;
+static int16_t net_tx_pcm[160];
+static int net_tx_pos;
+static ambe_encoder net_aenc;
+static imbe_encoder net_ienc;
+static struct c2enc net_c2enc;
 static ysf_rx gw_ysf;
 static int gw_ysf_ready;
 /* the vocoders' full scale to the DSP's audio, as the SHARC's vocoders
@@ -198,6 +215,73 @@ static void link_run(void)
             link.mode = m->name;
         }
     }
+    if (net_tx_req && !net_tx_running) {
+        net_tx_running = 1;
+        net_tx_run_proto = net_tx_proto;
+        net_tx_run_dstar = net_tx_dstar;
+        net_tx_pos = 0;
+        ring_mic.rd = ring_mic.wr;
+        if (net_tx_run_proto == 0) {            /* M17 Codec 2 */
+            c2enc_init(&net_c2enc);
+        } else if (net_tx_run_proto == 5) {     /* P25 IMBE */
+            imbe_enc_init(&net_ienc);
+        } else if (net_tx_run_dstar) {          /* D-STAR AMBE */
+            ambe_enc_init_dstar(&net_aenc);
+        } else {                                /* DMR / YSF / NXDN AMBE+2 */
+            ambe_enc_init(&net_aenc);
+        }
+    }
+    if (net_tx_running) {
+        ring_rx.rd = ring_rx.wr;
+        while (ring_mic.wr != ring_mic.rd) {
+            int16_t s = ring_mic.x[ring_mic.rd & (LINK_RING - 1)];
+            __asm__ volatile("" ::: "memory");
+            ring_mic.rd++;
+            net_tx_pcm[net_tx_pos++] = s;
+            if (net_tx_pos >= 160) {
+                int peak = 0;
+                for (int i = 0; i < 160; i++) {
+                    int v = net_tx_pcm[i] < 0 ? -net_tx_pcm[i] : net_tx_pcm[i];
+                    if (v > peak)
+                        peak = v;
+                }
+                int lvl = (peak * 18) / 14000;
+                if (lvl > 18)
+                    lvl = 18;
+                voc_tx_vu_lvl = (voc_tx_vu_lvl + lvl * 2) / 3;
+                voc_tx_vu_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+
+                uint8_t out[18];
+                if (net_tx_run_proto == 0) {
+                    float f0[80], f1[80];
+                    for (int i = 0; i < 80; i++) {
+                        f0[i] = (float)net_tx_pcm[i];
+                        f1[i] = (float)net_tx_pcm[80 + i];
+                    }
+                    c2enc_sub(&net_c2enc, f0, 0);
+                    c2enc_sub(&net_c2enc, f1, 1);
+                    c2enc_frame(&net_c2enc, out);
+                    if (net_tx_cb)
+                        net_tx_cb(net_tx_run_proto, out, 8, 0);
+                } else if (net_tx_run_proto == 5) {
+                    if (imbe_enc_frame18(&net_ienc, net_tx_pcm, out) && net_tx_cb)
+                        net_tx_cb(net_tx_run_proto, out, 18, 0);
+                } else {
+                    if (ambe_enc_frame(&net_aenc, net_tx_pcm, out) && net_tx_cb)
+                        net_tx_cb(net_tx_run_proto, out, 9, 0);
+                }
+                net_tx_pos = 0;
+            }
+        }
+        if (!net_tx_req) {
+            if (net_tx_cb)
+                net_tx_cb(net_tx_run_proto, 0, 0, 1);
+            net_tx_running = 0;
+            voc_tx_vu_lvl = 0;
+        }
+        return;
+    }
+
     if (!m || rf_mute) {
         ring_rx.rd = ring_rx.wr;
         ring_mic.rd = ring_mic.wr;
@@ -442,6 +526,39 @@ static void voc_task(void *arg)
             }
             break;
         }
+        case JOB_P25_U88: {
+            uint8_t u88[88];
+            struct job fj;
+
+            for (int i = 0; i < 88; i++)
+                u88[i] = (j.bits[i >> 3] >> (7 - (i & 7))) & 1;
+            fj.what = JOB_FRAME;
+            fj.codec = 3;
+            fj.n = 18;
+            imbe_encode_frame(u88, fj.bits);
+            rx_frame(&fj);
+            break;
+        }
+        case JOB_NXDN_FRAME: {
+            /* NXDND 33-byte payload (after 5-byte LICH+SACCH, 4 x 49-bit AMBE+2 frames) */
+            struct job fj;
+            uint8_t d49[49];
+            int bit_off[4] = { 48, 97, 152, 201 };
+
+            fj.what = JOB_FRAME;
+            fj.codec = 1;
+            fj.n = 9;
+            for (int k = 0; k < 4; k++) {
+                int base = bit_off[k];
+                for (int i = 0; i < 49; i++) {
+                    int b = base + i;
+                    d49[i] = (j.bits[b >> 3] >> (7 - (b & 7))) & 1;
+                }
+                ambe_encode_frame(d49, fj.bits);
+                rx_frame(&fj);
+            }
+            break;
+        }
         case JOB_CLEAR:
             memset(&rx, 0, sizeof rx);
             break;
@@ -534,6 +651,34 @@ void voc_feed_ysf_frame(const uint8_t frame[120], int reset)
         rx.dropped++;
 }
 
+void voc_feed_p25_u88(const uint8_t u11[11])
+{
+    struct job j;
+
+    if (!voc_queue || !u11)
+        return;
+    j.what = JOB_P25_U88;
+    j.codec = 3;
+    j.n = 11;
+    memcpy(j.bits, u11, 11);
+    if (xQueueSend(voc_queue, &j, 0) != pdTRUE)
+        rx.dropped++;
+}
+
+void voc_feed_nxdn_frame(const uint8_t f33[33])
+{
+    struct job j;
+
+    if (!voc_queue || !f33)
+        return;
+    j.what = JOB_NXDN_FRAME;
+    j.codec = 1;
+    j.n = 33;
+    memcpy(j.bits, f33, 33);
+    if (xQueueSend(voc_queue, &j, 0) != pdTRUE)
+        rx.dropped++;
+}
+
 void voc_set_rf_mute(int on)
 {
     rf_mute = on ? 1 : 0;
@@ -546,6 +691,34 @@ int voc_audio_level(void)
     if (now - voc_vu_ms > 250u)
         return 0;
     return voc_vu_lvl;
+}
+
+void voc_net_tx_set_cb(void (*cb)(int proto, const uint8_t *b, int n, int eot))
+{
+    net_tx_cb = cb;
+}
+
+void voc_net_tx_start(int proto, int dstar_codec)
+{
+    net_tx_proto = proto;
+    net_tx_dstar = dstar_codec;
+    net_tx_req = 1;
+    radio_want_net_mic = 1;
+}
+
+void voc_net_tx_stop(void)
+{
+    net_tx_req = 0;
+    radio_want_net_mic = 0;
+}
+
+int voc_tx_audio_level(void)
+{
+    uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
+
+    if (!net_tx_running || now - voc_tx_vu_ms > 250u)
+        return 0;
+    return voc_tx_vu_lvl;
 }
 
 void voc_start(void)
