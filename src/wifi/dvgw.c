@@ -17,6 +17,7 @@
 #include "remote.h"
 #include "settings.h"
 #include "../app/voc_cmd.h"
+#include "../modes/dmr_l2.h"
 #include <ti/drivers/net/wifi/simplelink.h>
 
 #define CI_ALIVE 1
@@ -550,11 +551,14 @@ static void dmr_send_rptc(void)
 
 static void dmr_send_tg_open(uint32_t tg)
 {
-    uint8_t b[55];
+    uint8_t b[55], lc[9], full[12];
     uint32_t sid = now_ms() ^ 0x5A3C1971u;
 
     if (!tg)
         return;
+    dmr_lc_make(lc, DMR_FLCO_GROUP, 0, tg, my_dmr_id);
+
+    /* ETSI TS 102 361-1 Voice LC Header burst (activates dynamic TG on BrandMeister) */
     memset(b, 0, sizeof b);
     memcpy(b, "DMRD", 4);
     b[4] = 0;                           /* seq 0 */
@@ -567,9 +571,15 @@ static void dmr_send_tg_open(uint32_t tg)
     put_be32(b + 11, dmr_hs_id);
     b[15] = 0xA1;                       /* TS2, Group, Data Sync, Voice LC Header */
     put_be32(b + 16, sid);
+    dmr_full_lc_make(lc, DMR_MASK_VOICE_LC_HEADER, full);
+    dmr_burst_data(b + 20, full, 1, DMR_DT_VOICE_LC_HEADER, DMR_SYNC_MS_DATA);
     send_udp(b, sizeof b);
+
+    /* ETSI Terminator LC burst */
     b[4] = 1;                           /* seq 1 */
     b[15] = 0xA2;                       /* TS2, Group, Data Sync, Terminator LC */
+    dmr_full_lc_make(lc, DMR_MASK_TERMINATOR_LC, full);
+    dmr_burst_data(b + 20, full, 1, DMR_DT_TERMINATOR_LC, DMR_SYNC_MS_DATA);
     send_udp(b, sizeof b);
 }
 
