@@ -31,13 +31,11 @@
 
 /* Default French / international starter presets (used if \IC-705\DVGW.TXT absent) */
 static const struct dvgw_entry defaults[] = {
-    { DVGW_M17, "M17-FRA C",         "m17-fra.f5zgm.fr",                 17000, 'C', 0,   "" },
-    { DVGW_M17, "M17-M17 C World",   "204.48.20.149",                    17000, 'C', 0,   "" },
     { DVGW_YSF, "YSF France",        "ysf-france.fr",                    42000, ' ', 0,   "" },
-    { DVGW_YSF, "YSF Francophonie",  "ysf.f5zgm.fr",                     42000, ' ', 0,   "" },
     { DVGW_DCS, "DCS033 C (FR)",     "dcs033.xreflector.net",            30051, 'C', 0,   "" },
-    { DVGW_DCS, "XLX933 C (FR)",     "xlx933.f5zgm.fr",                  30051, 'C', 0,   "" },
+    { DVGW_M17, "M17-M17 C World",   "204.48.20.149",                    17000, 'C', 0,   "" },
     { DVGW_DMR, "BM France 208",     "2081.master.brandmeister.network", 62031, ' ', 208, "passw0rd" },
+    { DVGW_DMR, "BM RI49 20899",     "2081.master.brandmeister.network", 62031, ' ', 20899, "passw0rd" },
     { DVGW_DMR, "FreeDMR France",    "fr.freedmr.uk",                    62031, ' ', 208, "PASSWORD" },
 };
 #define N_DEFAULTS ((int)(sizeof defaults / sizeof defaults[0]))
@@ -538,15 +536,40 @@ static void dmr_send_rptc(void)
     memcpy(b + 25, "433450000", 9);     /* TX freq */
     memcpy(b + 34, "01", 2);            /* power */
     memcpy(b + 36, "01", 2);            /* CC */
-    memcpy(b + 38, "00.0000 ", 8);      /* lat */
-    memcpy(b + 46, "000.0000 ", 9);     /* lon */
+    memcpy(b + 38, "47.4700 ", 8);      /* lat */
+    memcpy(b + 46, "-0.5500  ", 9);     /* lon */
     memcpy(b + 55, "000", 3);           /* height */
-    pad_space(b + 58, "Open705", 20);
+    pad_space(b + 58, "France", 20);
     pad_space(b + 78, "Open705 DVGW", 19);
-    b[97] = '2';                        /* slots: TS2 */
+    b[97] = '4';                        /* simplex hotspot (required by BrandMeister) */
     pad_space(b + 98, "https://github.com/Sebradio/Open705", 124);
-    pad_space(b + 222, "Open705_DVGW", 40);
-    pad_space(b + 262, "MMDVM_Open705", 40);
+    pad_space(b + 222, "20240101_Open705", 40);
+    pad_space(b + 262, "MMDVM_HS_Hat", 40);
+    send_udp(b, sizeof b);
+}
+
+static void dmr_send_tg_open(uint32_t tg)
+{
+    uint8_t b[55];
+    uint32_t sid = now_ms() ^ 0x5A3C1971u;
+
+    if (!tg)
+        return;
+    memset(b, 0, sizeof b);
+    memcpy(b, "DMRD", 4);
+    b[4] = 0;                           /* seq 0 */
+    b[5] = (uint8_t)(my_dmr_id >> 16);
+    b[6] = (uint8_t)(my_dmr_id >> 8);
+    b[7] = (uint8_t)my_dmr_id;
+    b[8] = (uint8_t)(tg >> 16);
+    b[9] = (uint8_t)(tg >> 8);
+    b[10] = (uint8_t)tg;
+    put_be32(b + 11, dmr_hs_id);
+    b[15] = 0xA1;                       /* TS2, Group, Data Sync, Voice LC Header */
+    put_be32(b + 16, sid);
+    send_udp(b, sizeof b);
+    b[4] = 1;                           /* seq 1 */
+    b[15] = 0xA2;                       /* TS2, Group, Data Sync, Terminator LC */
     send_udp(b, sizeof b);
 }
 
@@ -732,8 +755,10 @@ static void handle_dmr(const uint8_t *p, int n)
             set_msg("Config DMR (RPTC)...");
         } else if (dmr_stage == 2) {
             dmr_stage = 3;
-            if (cur.tg)
+            if (cur.tg) {
                 dmr_send_rpto();
+                dmr_send_tg_open(cur.tg);
+            }
             set_state(DVGW_CONNECTED, "Connecte (DMR)");
             ka_at = now_ms();
         }
