@@ -1,13 +1,13 @@
 {
-  "version": "v0.6.9-dmr-rmo-mode-ui",
-  "title": "Open705 by Sebradio v0.6.9 — Relais DMR RMO (OpenDMR) + Gros boutons pages MODE (1/2/3)",
+  "version": "v0.6.10-scres-fix",
+  "title": "Open705 by Sebradio v0.6.10 — Correctif définitif RX/TX après redémarrage (Reset matériel SCRES du STM32)",
   "updated": "2026-12-21",
-  "notes": "Refonte complète du mode Relais DMR (RMO) inspirée d'OpenDMR (dmr_soft.c) et sécurités PTT de DM32-nxdn-p25 : réveil sur 1 seule salve ETSI CSBK 0x38 (jusqu'à 3 tentatives espacées de 600 ms), validation stricte du relais (>= 4 salves BS consécutives + vérification du Color Code ; refus d'émettre avec bandeau 'Relais DMR sans reponse' ou 'Relais DMR: CC X != Y' si le relais ne répond pas), 1 seul header voix en mode relais (ETSI §5.1.2.2), fenêtre TDMA compensée du délai de groupe RRC (+4 symboles), calage temporel de précision (<1 ms) + commande console 'dmr [lead MS | tdma on|off]'. Ergonomie UI : boutons de pages 1 / 2 / 3 agrandis à 56x34 px (~3,5x plus grands) dans la fenêtre MODE, et suppression du chevauchement DUP- / DUP -7.60M.",
+  "notes": "Correctif définitif de la surdité RX (S-meter 001) et de l'absence d'émission RF (0 W / IDL au repos) après un redémarrage Wi-Fi ou un arrêt court : sublink_start() applique désormais la séquence exacte de reset matériel SCRES (P10_7 bas 10 ms) du firmware Icom d'origine + temps de stabilisation avant d'initialiser le STM32 (RESPL, PLL LMX2571, FP_* et lignes TXS/VTXS/UTXS). Inclut aussi la refonte Relais DMR RMO (v0.6.9) et les gros boutons 1/2/3 de la fenêtre MODE. Mettez à jour APP.BIN (et BOOT.BIN recommandé).",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1206924,
+      "size": 1207548,
       "default": true
     },
     {
@@ -19,8 +19,8 @@
     {
       "name": "BOOT.BIN",
       "url": "./firmware/BOOT.BIN",
-      "size": 85104,
-      "default": false
+      "size": 85728,
+      "default": true
     }
   ]
 }

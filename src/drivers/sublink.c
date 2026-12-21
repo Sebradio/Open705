@@ -215,6 +215,24 @@ void sublink_command(uint8_t c)
     send_frame(f, sizeof f);
 }
 
+#define PMSR(n)     REG32(0xFCFE3800 + 4 * (n))
+#define SCRES       (1u << 7)               /* P10_7: sub-CPU hardware reset (low = reset) */
+
+/* Hardware-reset the STM32 sub-CPU via SCRES (P10_7), exact stock sequence
+ * [FW 0x2007886C, SUBCPU_UPDATE.md 1.4]. Without this pulse, a warm restart
+ * or short power-off leaves the STM32 in state 0 where sublink_start()'s
+ * 0xA4/0xA3/0xA1 transitions can wipe R13 bit 0 (radio init), leaving RESPL
+ * low, LMX2571 off (deaf RX) and TXS/VTXS/UTXS inhibited (0 W TX). */
+static void sublink_hw_reset(void)
+{
+    pins_gpio(10, SCRES);
+    PSR(10) = (uint32_t)SCRES << 16;        /* P10_7 output latch = 0 */
+    PMSR(10) = (uint32_t)SCRES << 16;       /* P10_7 output: SCRES low */
+    delay_ms(10);
+    PMSR(10) = (uint32_t)SCRES << 16 | SCRES; /* P10_7 back to input: SCRES released */
+    delay_ms(30);                           /* STM32 loader + app into clean sleep (state 1) */
+}
+
 /* What the stock firmware sends at power-on, in its order, before the first
  * backlight level. */
 void sublink_start(void)
@@ -228,13 +246,21 @@ void sublink_start(void)
     };
     static const uint8_t temp_pws = 0x04, readings = 0x3F;
 
+    sublink_lock();
+    link_init();
+    sublink_hw_reset();
     sublink_command(0xA4);
+    delay_ms(15);
     sublink_write(2, &temp_pws, 1);
     sublink_write(12, &readings, 1);
-    sublink_command(0xA3);                  /* backlight PWM (TIM2) on */
-    sublink_command(0xA1);
+    sublink_command(0xA3);                  /* clean reset part into STOP (state 1) */
+    delay_ms(15);
+    sublink_command(0xA1);                  /* wake into run (state 0) + full init */
+    delay_ms(15);
     sublink_write(2, &temp_pws, 1);
-    sublink_write(0, block, sizeof block);
+    sublink_write(0, block, sizeof block);  /* R13 bit 0 = radio init (RESPL + LMX2571 + FP_*) */
+    delay_ms(10);
+    sublink_unlock();
 }
 
 /* "fc <first> <values> fe" into regs[] */
