@@ -163,10 +163,27 @@ static void nxdn_rx_samples_(const int16_t *x, int n)
 
 /* ---- transmitting ---- */
 
-#define TX_RAN  1
+static uint8_t  tx_ran = 1;
 static uint16_t tx_src;          /* our ID (SET > My Station), at each start */
+static uint16_t tx_dst = 1;      /* the group called */
+static volatile uint8_t  mem_ovr, mem_ran;
+static volatile uint16_t mem_tg;
+
+void nxdn_set_mem_cfg(uint16_t tg, uint8_t ran)
+{
+    mem_tg = tg;
+    mem_ran = ran & 63u;
+    mem_ovr = 1;
+}
+
+void nxdn_clear_mem_cfg(void)
+{
+    mem_ovr = 0;
+}
+
+#define TX_RAN  tx_ran
 #define TX_SRC  tx_src
-#define TX_DST  1               /* the group called */
+#define TX_DST  tx_dst
 #define TX_LEAD 144             /* symbols of +3 -3 before the preamble (nxdn_radio.c's) */
 #define QN 12                   /* AMBE frames queued at most */
 /* the frames' symbols: the FSW (10), LICH (8) and SACCH (30), then the 4
@@ -279,6 +296,13 @@ static void tx_start(void)
 
     settings_get(&s);
     tx_src = s.nxdn_id;
+    if (mem_ovr) {
+        tx_dst = mem_tg ? mem_tg : (s.nxdn_tx_tg ? s.nxdn_tx_tg : 1u);
+        tx_ran = mem_ran ? (mem_ran & 63u) : (uint8_t)(s.nxdn_tx_ran ? (s.nxdn_tx_ran - 1) & 63 : 1);
+    } else {
+        tx_dst = s.nxdn_tx_tg ? s.nxdn_tx_tg : 1u;
+        tx_ran = (uint8_t)(s.nxdn_tx_ran ? (s.nxdn_tx_ran - 1) & 63 : 1);
+    }
     int16_t zero[AMBE_N];
 
     if (nxdn96)

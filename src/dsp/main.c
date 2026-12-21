@@ -76,7 +76,10 @@ static const struct rx_machine *rx = &rx_wfm;   /* the machine running */
 static struct rx_setup setup = { RX_WFM, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
 static int setup_changed = 1;   /* the machine to pick and reset */
 static int squelch_open = 1;    /* the 01 word's bit 11 */
-static int net_mic;             /* 7B word: stream mic at 8 kHz to ARM with 0W RF */
+static float sq_env = 0.0f;     /* smooth 0..1 audio ramp (no click/pop) */
+static int tune_mute;           /* brief anti-pop blanking on VFO step (0x13) */
+static int last_freq_word;      /* last 0x13 frequency word seen */
+static int net_mic;             /* 65 word: stream mic at 8 kHz to ARM with 0W RF */
 static float speaker_gain;      /* 0 (off) until the ARM's AF word */
 
 /* The 23 word's AGC byte: the time constant's index in Icom's list,
@@ -356,7 +359,12 @@ static void command(int w)
     fcal_command(w);            /* ours: the calibration's IQ (fcal.c) */
   else if (top == 0x73)
     link_rate_word = w;         /* ours: the rates of the modes on the ARM (armlink.h) */
-  else if (top == 0x71) {       /* ours: MMDVM net TX mic stream (0 W RF) */
+  else if (top == 0x13) {       /* frequency step: brief soft anti-pop blanking */
+    if (w != last_freq_word) {
+      last_freq_word = w;
+      tune_mute = 384;          /* ~8 ms at 48 kHz */
+    }
+  } else if (top == 0x65) {     /* ours: MMDVM net TX mic stream (0 W RF) */
     int on = w & 1;
     if (on && !net_mic)
       link_tx_start();
@@ -592,8 +600,23 @@ int main(void)
     if (t > frame_max)
       frame_max = t;
     status_frame(rx->power());  /* the S-meter */
-    if (!squelch_open)
-      a = d = 0.0f;
+    {
+      float target = (squelch_open && !tune_mute) ? 1.0f : 0.0f;
+
+      if (tune_mute > 0)
+        tune_mute--;
+      if (sq_env < target) {
+        sq_env += (1.0f / 240.0f);    /* ~5 ms smooth fade-in */
+        if (sq_env > 1.0f)
+          sq_env = 1.0f;
+      } else if (sq_env > target) {
+        sq_env -= (1.0f / 160.0f);    /* ~3.3 ms smooth fade-out */
+        if (sq_env < 0.0f)
+          sq_env = 0.0f;
+      }
+      a *= sq_env;
+      d *= sq_env;
+    }
     l = clamp(a + d);           /* stereo's left and right; both a in mono */
     r = clamp(a - d);
     if (side_test) {            /* the test tone (the 67 word) in their place */

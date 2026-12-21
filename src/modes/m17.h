@@ -14,4 +14,7 @@ struct m17_stats {
 };
 extern struct m17_stats m17_stats;
 
+void m17_set_mem_can(uint8_t can);
+void m17_clear_mem_cfg(void);
+
 #endif

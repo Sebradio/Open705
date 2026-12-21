@@ -1136,7 +1136,45 @@ void radio_sub2_send(void)
     sublink_unlock();
 }
 
-struct radio_state radio = { .band = -1, .mode = RADIO_WFM };
+struct radio_state radio = { .band = -1, .mode = RADIO_WFM, .dup_offset_hz = 600000u };
+volatile int radio_scan_mute;
+
+uint32_t radio_default_offset(uint32_t hz)
+{
+    if (hz >= 400000000u)
+        return 9400000u;                /* 70 cm EU repeater shift */
+    if (hz >= 140000000u)
+        return 600000u;                 /* 2 m repeater shift */
+    if (hz >= 50000000u)
+        return 600000u;                 /* 6 m repeater shift */
+    if (hz >= 28000000u)
+        return 100000u;                 /* 10 m repeater shift */
+    return 600000u;
+}
+
+uint32_t radio_tx_hz(void)
+{
+    int d = radio.dup;
+    uint32_t hz = radio.hz, off = radio.dup_offset_hz;
+
+    if (d == RADIO_DUP_SPLIT && radio.split_tx_hz)
+        return radio.split_tx_hz;
+    if (d == RADIO_DUP_MINUS && off && hz > off)
+        return hz - off;
+    if (d == RADIO_DUP_PLUS && off)
+        return hz + off;
+    return hz;
+}
+
+void radio_set_dup(int dup, uint32_t offset_hz, uint32_t split_tx_hz)
+{
+    if (dup < RADIO_DUP_OFF || dup > RADIO_DUP_SPLIT)
+        dup = RADIO_DUP_OFF;
+    radio.dup = dup;
+    if (offset_hz > 0 && offset_hz <= 50000000u)
+        radio.dup_offset_hz = offset_hz;
+    radio.split_tx_hz = split_tx_hz;
+}
 
 /* the frequency the receiver is on for the station @hz: with RIT on, @hz
  * plus the offset (the display keeps @hz, as stock) */
@@ -1165,8 +1203,15 @@ int radio_set(uint32_t shown, int mode)
     cmd(0x13000000 | (hz / 100 & 0xFFFFFF));    /* in 100 Hz; the rest: the sub-CPU */
     scope_window(hz);                           /* 12, after 13 as stock */
     radio_rf_gain(radio.rf_gain);               /* 23, with the mode's AGC */
-    cmd(audio_word(1));
-    radio.squelch_open = 1;                     /* squelch() closes it again if it must */
+    {
+        /* Keep audio muted while scanning or when analog squelch is armed so
+         * stepping the VFO / scan does not blast a 20..50 ms noise pop on
+         * every step; squelch() opens smoothly once a real signal is seen. */
+        int open = !radio_scan_mute && (mode >= RADIO_DV || radio.sql < 127);
+
+        cmd(audio_word(open));
+        radio.squelch_open = open;
+    }
     radio.rx = 1;
     radio.hz = shown;
     sub_hz = hz;
@@ -1502,7 +1547,9 @@ static void squelch(void)
      * timeslot of two, so the S-meter rose and fell with them and the
      * squelch came and went in the middle of an over [HW, the user,
      * 2026-12-12: "sometimes sound, sometimes none"]. */
-    if (radio.sql >= 127 && radio.mode < RADIO_DV) {
+    if (radio_scan_mute) {
+        open = 0;
+    } else if (radio.sql >= 127 && radio.mode < RADIO_DV) {
         int t = (radio.sql - 127) * 16383 >> 7;
 
         if (!radio.squelch_open)
@@ -1738,7 +1785,25 @@ void radio_sub_apply(void)
             extspk_asked = 1;
         }
     }
-    if (sub_tx != sub_tx_sent) {        /* transmit: registers 11, 12 (below) */
+    if (hz) {
+        if (sub_resend) {               /* shift now, back on the next call so sub re-sends LO + FP_* */
+            sub_resend = 0;
+            if (hz >= 25000000u)
+                hz = hz >= 26000000u ? hz - 1000001u : hz + 1000001u;
+            else
+                hz++;
+            v = hz;
+        }
+        if (hz != sub_sent) {
+            for (int i = 4; i >= 0; i--) {
+                bcd[i] = (uint8_t)(v % 10 | (v / 10 % 10) << 4);
+                v /= 100;
+            }
+            sublink_write(6, bcd, 5);
+            sub_sent = hz;
+        }
+    }
+    if (sub_tx != sub_tx_sent) {        /* transmit: registers 11, 12 (after TX frequency is sent) */
         static const uint8_t on[2] = { 0x01, 0x1F }, off[2] = { 0x00, 0x3F };
         int tx = sub_tx;
 
@@ -1760,24 +1825,6 @@ void radio_sub_apply(void)
             sublink_write(12, &all, 1);
         }
     }
-    if (!hz)
-        return;
-    if (sub_resend) {                   /* shift now, back on the next call so sub re-sends LO + FP_* */
-        sub_resend = 0;
-        if (hz >= 25000000u)
-            hz = hz >= 26000000u ? hz - 1000001u : hz + 1000001u;
-        else
-            hz++;
-        v = hz;
-    }
-    if (hz == sub_sent)
-        return;
-    for (int i = 4; i >= 0; i--) {
-        bcd[i] = (uint8_t)(v % 10 | (v / 10 % 10) << 4);
-        v /= 100;
-    }
-    sublink_write(6, bcd, 5);
-    sub_sent = hz;
 }
 
 /* Requests from other tasks (console, dials); the task that owns RSPI3
@@ -2324,12 +2371,24 @@ static uint8_t tx_bias(int band)
     return band == 23 ? 0x76 : band <= HF_TOP_BAND ? 0x61 : band == 28 ? 0x6A : 0x6C;
 }
 
+static int tx_shifted;                  /* 1 if TX frequency differed from RX frequency */
+
 static void tx_on(void)
 {
-    int band = radio.band, fm = radio.mode == RADIO_FM;
+    uint32_t thz = radio_tx_hz(), rhz = radio_rx_hz(radio.hz);
+    int band = band_of(thz), fm = radio.mode == RADIO_FM;
     uint32_t dd = rx_func_byte() << 8;
     uint8_t f40[5];
 
+    tx_shifted = thz != rhz;
+    radio_tx.tx_hz = thz;
+    radio_tx.tx_band = band;
+    if (tx_shifted) {
+        if (band != radio.band)
+            front_end(band, thz);
+        cmd(0x13000000 | (thz / 100 & 0xFFFFFF));
+        sub_hz = thz;
+    }
     memcpy(f40, rx_f40, sizeof f40);
     if (band <= HF_TOP_BAND) {
         f40[0] = 0;
@@ -2367,9 +2426,9 @@ static void tx_on(void)
     }
     radio_tx.drive = tx_drive_of(band, radio_tx_power);
     rf_dac(RF_DAC1, 0, radio_tx.drive);
-    for (uint32_t t0 = ticks(); sub_tx_sent != 1 && ticks() - t0 < 100 * TICKS_PER_MS;)
+    for (uint32_t t0 = ticks(); (sub_tx_sent != 1 || sub_sent != thz) && ticks() - t0 < 120 * TICKS_PER_MS;)
         ;                               /* the gui task's turn (it runs above us) */
-    if (sub_tx_sent != 1)
+    if (sub_tx_sent != 1 || sub_sent != thz)
         LOGW("TX: the sub-CPU was not told");
     pin_set(4, P4_SCTXS, 1);
     delay_ms(2);
@@ -2392,7 +2451,7 @@ static void tx_on(void)
 
 static void tx_off(void)
 {
-    int band = radio.band, fm = radio.mode == RADIO_FM;
+    int band = radio_tx.tx_band >= 0 ? radio_tx.tx_band : radio.band, fm = radio.mode == RADIO_FM;
     uint32_t dd = rx_func_byte() << 8;
     uint8_t f40[5];
 
@@ -2402,7 +2461,7 @@ static void tx_off(void)
     sub_tx = 0;
     delay_ms(2);
     cmd(0x00800002 | dd);
-    cmd(0x020001A0 | group_of(radio.mode, band));
+    cmd(0x020001A0 | group_of(radio.mode, radio.band));
     delay_ms(5);
     pin_set(4, P4_SCTXS, 0);
     delay_ms(2);
@@ -2410,13 +2469,22 @@ static void tx_off(void)
     cmd(0x45800000);
     if (fm && !dsp_from_sd)
         cmd(0x58000000);                /* stock's; ours keeps its MIC GAIN (mic_word) */
+    if (tx_shifted) {
+        uint32_t rhz = radio_rx_hz(radio.hz);
+
+        if (band != radio.band)
+            front_end(radio.band, rhz);
+        cmd(0x13000000 | (rhz / 100 & 0xFFFFFF));
+        sub_hz = rhz;
+        tx_shifted = 0;
+    }
     memcpy(f40, rx_f40, sizeof f40);
-    if (band <= HF_TOP_BAND) {
+    if (radio.band <= HF_TOP_BAND) {
         f40[0] = 0;
         f40[1] |= 1;                    /* the preamp still bypassed */
     }
     rf_frame(RF_FRAME40, f40);
-    if (band <= HF_TOP_BAND)
+    if (radio.band <= HF_TOP_BAND)
         relay_frame(rx_f24, 0x0100, 11);
     rf_frame(RF_FRAME24, rx_f24);
     pin_set(3, P3_RXS_ALL, 0);
@@ -2554,7 +2622,8 @@ static char tripped[24];
 static int tx_protect(void)
 {
     static int ma_over, folding;
-    int band = radio.band, g = radio_tx_gamma(band, radio_tx.now[0], radio_tx.now[1]);
+    int band = radio_tx.tx_band >= 0 ? radio_tx.tx_band : radio.band;
+    int g = radio_tx_gamma(band, radio_tx.now[0], radio_tx.now[1]);
     int ma = radio_tx_id_ma(radio_tx.now[2]), po = radio_tx_po_mw(band, radio_tx.now[0]);
     int target = tx_drive_of(band, radio_tx_power), d = radio_tx.drive, high, low, hard = 0;
 
@@ -2671,12 +2740,12 @@ static int tx_poll(void)
             radio_tx_refused_band = 1;
             radio_tx_refusals++;
             LOGW("TX refused: TETRA is receive only");
-        } else if (want > 0 && !radio_tx.on && !tx_path_at(radio.hz)) {
-            radio_tx_refused = "200-400 MHz: receive only";
+        } else if (want > 0 && !radio_tx.on && (!radio_can_tune(radio_tx_hz()) || !tx_path_at(radio_tx_hz()))) {
+            radio_tx_refused = "TX FREQ: receive only";
             radio_tx_refused_band = 1;
             radio_tx_refusals++;
-            LOGW("TX refused: no transmit path at %lu.%06lu MHz", (unsigned long)(radio.hz / 1000000),
-                 (unsigned long)(radio.hz % 1000000));
+            LOGW("TX refused: no transmit path at %lu.%06lu MHz", (unsigned long)(radio_tx_hz() / 1000000),
+                 (unsigned long)(radio_tx_hz() % 1000000));
         } else if (missing && !radio_tx.on) {  /* who we are not set: no transmission */
             radio_tx_refused = missing;
             radio_tx_refused_band = 0;
@@ -2695,8 +2764,10 @@ static int tx_poll(void)
             for (int i = 0; i < 8; i++)
                 radio_tx.an_rx[i] = (uint16_t)adc_read(i);
             memcpy(radio_tx.sub_rx, sublink_regs() + 0x20, sizeof radio_tx.sub_rx);
-            LOGI("TX on: %lu.%06lu MHz, mode %d, drive %02x, %d s", (unsigned long)(radio.hz / 1000000),
-                 (unsigned long)(radio.hz % 1000000), radio.mode, tx_drive_of(radio.band, radio_tx_power), want);
+            LOGI("TX on: %lu.%06lu MHz (RX %lu.%06lu), mode %d, drive %02x, %d s",
+                 (unsigned long)(radio_tx_hz() / 1000000), (unsigned long)(radio_tx_hz() % 1000000),
+                 (unsigned long)(radio.hz / 1000000), (unsigned long)(radio.hz % 1000000),
+                 radio.mode, tx_drive_of(band_of(radio_tx_hz()), radio_tx_power), want);
             tx_on();
             radio_tx.ms_on = 0;         /* tx_protect: a new one */
             radio_tx.on = 1;
@@ -2858,7 +2929,7 @@ void radio_poll(void)
         radio_want_net_mic = -1;
         if (v && dsp_from_sd)
             mic_word();
-        cmd(0x71000000u | (uint32_t)(v & 1));
+        cmd(0x65000000u | (uint32_t)(v & 1));
     }
     if (radio.rx && radio_status_on) {
         status_words();

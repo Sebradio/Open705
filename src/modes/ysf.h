@@ -12,4 +12,7 @@ struct ysf_stats {
 };
 extern struct ysf_stats ysf_stats;
 
+void ysf_set_mem_dgid(uint8_t dgid);
+void ysf_clear_mem_cfg(void);
+
 #endif

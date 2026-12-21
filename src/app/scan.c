@@ -127,6 +127,7 @@ int scan_start_mem(int zone, int dv_only)
     scan.paused = 0;
     scan.hits = 0;
     drop_at = 0;
+    radio_scan_mute = 1;
     mem_apply(first);
     step_at = xTaskGetTickCount();
     LOGI("mem scan started (zone %d, dv %d, first #%d)", zone, dv_only, first + 1);
@@ -149,6 +150,7 @@ int scan_start_vfo(uint32_t lo_hz, uint32_t hi_hz, uint32_t step_hz, int mode)
     scan.paused = 0;
     scan.hits = 0;
     drop_at = 0;
+    radio_scan_mute = 1;
     mem_clear_active();
     radio_request(lo_hz, mode);
     step_at = xTaskGetTickCount();
@@ -159,6 +161,7 @@ int scan_start_vfo(uint32_t lo_hz, uint32_t hi_hz, uint32_t step_hz, int mode)
 
 void scan_stop(void)
 {
+    radio_scan_mute = 0;
     if (scan.kind != SCAN_OFF) {
         LOGI("scan stopped (%lu hits)", (unsigned long)scan.hits);
         scan.kind = SCAN_OFF;
@@ -168,6 +171,7 @@ void scan_stop(void)
 
 static void advance(void)
 {
+    radio_scan_mute = 1;
     if (scan.kind == SCAN_MEM) {
         int next = next_mem_chan(scan.chan_idx, scan.zone, scan.dv_only);
 
@@ -214,8 +218,11 @@ static int signal_detected(void)
         }
         return sm_hit;
     }
-    if (radio.sql >= 127)
-        return radio.squelch_open != 0;
+    if (radio.sql >= 127) {
+        int t = ((radio.sql - 127) * 16383 >> 7) + (scan.paused ? 0 : 364);
+
+        return radio.smeter >= 0 && radio_smeter_scaled(radio.smeter) > t;
+    }
     return sm_hit;
 }
 
@@ -241,6 +248,7 @@ void scan_poll(void)
         if (!scan.paused) {
             scan.paused = 1;
             scan.hits++;
+            radio_scan_mute = 0;
         }
         drop_at = 0;
         return;

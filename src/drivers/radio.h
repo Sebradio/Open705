@@ -23,6 +23,9 @@ enum { RADIO_AGC_FAST, RADIO_AGC_MID, RADIO_AGC_SLOW };
 enum { RADIO_FUNC_PREAMP, RADIO_FUNC_NB, RADIO_FUNC_NR, RADIO_FUNC_NOTCH, RADIO_FUNC_AGC,
        RADIO_FUNC_FILTER };
 
+/* Repeater duplex modes (VFO and memory channels) */
+enum { RADIO_DUP_OFF = 0, RADIO_DUP_MINUS = 1, RADIO_DUP_PLUS = 2, RADIO_DUP_SPLIT = 3 };
+
 struct radio_state {
     volatile uint32_t hz;               /* tuned frequency as shown, 0 before the first radio_set() */
     volatile int rx;                    /* the receiver is set up */
@@ -48,6 +51,9 @@ struct radio_state {
     volatile uint32_t scope_centre;     /* the window's centre, Hz */
     volatile uint32_t scope_lo, scope_hi;   /* FIX: edges set by hand (SPAN popup), Hz; 0: by spans */
     volatile int rit_on, rit;           /* RIT, and its offset in Hz: the receiver at hz + rit */
+    volatile int dup;                   /* RADIO_DUP_OFF .. RADIO_DUP_SPLIT */
+    volatile uint32_t dup_offset_hz;    /* repeater shift in Hz (DUP- / DUP+) */
+    volatile uint32_t split_tx_hz;      /* explicit TX frequency for SPLIT memory (Hz) */
 };
 extern struct radio_state radio;
 
@@ -64,6 +70,9 @@ int radio_set(uint32_t hz, int mode);
 int radio_restart(uint32_t hz, int mode);
 int radio_tune(uint32_t hz);            /* radio_set() in the mode it is in */
 uint32_t radio_rx_hz(uint32_t hz);      /* where the receiver is for the station @hz (RIT) */
+uint32_t radio_tx_hz(void);             /* effective TX frequency (DUP- / DUP+ / SPLIT) */
+uint32_t radio_default_offset(uint32_t hz); /* sensible repeater offset for band */
+void radio_set_dup(int dup, uint32_t offset_hz, uint32_t split_tx_hz);
 #define RADIO_RIT_MAX 9990              /* +-9.99 kHz, as stock */
 #define RADIO_RIT_NONE 0x7FFFFFFF       /* radio_want_rit: nothing asked */
 void radio_rit(int on, int hz);         /* RIT on/off (-1: as it is), the offset; RSPI3 task */
@@ -131,8 +140,10 @@ extern volatile int radio_want_fcal;
 /* ours: 1 has the DSP send the receive audio at 16 kHz for the web page
  * (src/dsp/armlink.h, the 7F word; scope_rx.h SCOPE_TAG_AUDIO), 0 stops it */
 extern volatile int radio_want_audio;
-/* ours: 1 streams 8 kHz mic audio to ARM with 0W RF (7B word) for MMDVM TX */
+/* ours: 1 streams 8 kHz mic audio to ARM with 0W RF (65 word) for MMDVM TX */
 extern volatile int radio_want_net_mic;
+/* 1 while scanner is sweeping (keeps speaker muted between hits, zero crackle) */
+extern volatile int radio_scan_mute;
 /* when non-NULL (MMDVM mode active), physical PTT calls this instead of keying RF PA */
 extern void (*volatile radio_net_tx_hook)(int on);
 /* every 10 ms or so: the requests above, the DSP's status words (the
@@ -210,6 +221,8 @@ extern volatile int radio_vd_mv;
 extern volatile int radio_sub_cmd, radio_sub_reg, radio_sub_val;
 struct radio_tx_state {
     volatile int on;                    /* transmitting */
+    volatile uint32_t tx_hz;            /* actual TX frequency (with DUP/SPLIT) */
+    volatile int tx_band;               /* band record used for TX */
     uint32_t t0, until, ms;             /* ticks: started, ends; ms: the last one's length */
     uint32_t p3;                        /* RXS, VRXS, URXS as they were */
     uint8_t fidv, didv;                 /* the PA's bias used */

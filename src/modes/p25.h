@@ -12,4 +12,7 @@ struct p25_stats {
 };
 extern struct p25_stats p25_stats;
 
+void p25_set_mem_cfg(uint16_t tg, uint16_t nac);
+void p25_clear_mem_cfg(void);
+
 #endif

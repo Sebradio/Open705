@@ -52,6 +52,7 @@
 #include "task.h"
 #include "dials.h"
 #include "dsp.h"
+#include "entry.h"
 #include "errors.h"
 #include "freq.h"
 #include "func_popup.h"
@@ -83,6 +84,7 @@
 #include "theme.h"
 #include "bt.h"
 #include "charger.h"
+#include "../modes/dmr.h"
 #include "usb.h"
 #include "warn.h"
 #include "wifi.h"
@@ -783,25 +785,234 @@ static void open_filter_popup(void)
 
 /* ------------------------------------------------------------ FUNC popup */
 
-/* the tiles: in the analog modes P.AMP, NB, NR, NOTCH, then COMP on the
- * second row (in CW BK-IN there instead); in the digital voice modes
- * P.AMP, CALL and HISTORY (NB, NR, NOTCH and COMP are not theirs) */
-enum { F_PREAMP, F_NB, F_NR, F_NOTCH, F_COMP, F_CALL, F_HISTORY, F_BKIN, F_COUNT };
+/* the tiles: in analog modes P.AMP, NB, NR, NOTCH, COMP/BK-IN, DUP, OFFSET;
+ * in digital voice modes P.AMP, CALL, HISTORY, DUP, OFFSET, TX TG/DG-ID/CAN,
+ * TX CC/NAC/RAN, and DMR GRP/PRV */
+enum { F_PREAMP, F_NB, F_NR, F_NOTCH, F_COMP, F_CALL, F_HISTORY, F_BKIN,
+       F_DUP, F_OFFSET, F_DV_TG, F_DV_OPT, F_DV_TYPE, F_COUNT };
 static const char *const preamp_names[RADIO_PREAMPS] = { "P.AMP1", "P.AMP2", "OFF", "ATT" };
 static int func_state[F_COUNT];         /* what the popup shows */
 static int func_tiles[UI_FUNC_MAX], func_n;     /* the popup's tiles: F_* */
 
+static uint32_t vfo_offset_now(const struct settings *s)
+{
+    if (mem_active() >= 0 && radio.dup_offset_hz)
+        return radio.dup_offset_hz;
+    if (s->vfo_dup_hz)
+        return s->vfo_dup_hz;
+    return radio_default_offset(tuned());
+}
+
+static void fmt_offset(char *out, int sz, uint32_t hz)
+{
+    if (hz >= 1000000u)
+        lv_snprintf(out, (size_t)sz, "%lu.%02luM", (unsigned long)(hz / 1000000u),
+                    (unsigned long)(hz % 1000000u / 10000u));
+    else
+        lv_snprintf(out, (size_t)sz, "%luk", (unsigned long)(hz / 1000u));
+}
+
+static uint32_t parse_uint(const char *t)
+{
+    uint32_t v = 0;
+
+    if (!t)
+        return 0;
+    while (*t >= '0' && *t <= '9') {
+        v = v * 10u + (uint32_t)(*t - '0');
+        t++;
+    }
+    return v;
+}
+
+static void on_offset_done(const char *t)
+{
+    struct settings s;
+    uint32_t khz = parse_uint(t);
+    uint32_t hz = khz ? khz * 1000u : 0u;
+
+    if (hz > 50000000u)
+        hz = 50000000u;
+    mem_clear_active();
+    settings_get(&s);
+    s.vfo_dup_hz = hz;
+    settings_set(&s);
+    radio_set_dup(radio.dup == RADIO_DUP_SPLIT ? RADIO_DUP_OFF : radio.dup,
+                  hz ? hz : radio_default_offset(tuned()), 0);
+    if (hz) {
+        char msg[32], ob[12];
+        fmt_offset(ob, sizeof ob, hz);
+        lv_snprintf(msg, sizeof msg, "Decalage VFO: %s", ob);
+        menu_ui_note(msg);
+    } else {
+        menu_ui_note("Decalage VFO: AUTO bande");
+    }
+    radio_ui_update();
+}
+
+static void on_dv_tg_done(const char *t)
+{
+    struct settings s;
+    uint32_t v = parse_uint(t);
+    int m = tuned_mode();
+    char msg[32];
+
+    mem_clear_active();
+    settings_get(&s);
+    if (m == RADIO_DMR) {
+        if (v < 1 || v > 16777215u)
+            v = 91u;
+        s.dmr_tx_tg = v;
+        lv_snprintf(msg, sizeof msg, "DMR TX TG: %lu", (unsigned long)v);
+    } else if (m == RADIO_P25) {
+        if (v < 1 || v > 65535u)
+            v = 1u;
+        s.p25_tx_tg = (uint16_t)v;
+        lv_snprintf(msg, sizeof msg, "P25 TX TG: %lu", (unsigned long)v);
+    } else if (m == RADIO_NXDN48 || m == RADIO_NXDN96) {
+        if (v < 1 || v > 65535u)
+            v = 1u;
+        s.nxdn_tx_tg = (uint16_t)v;
+        lv_snprintf(msg, sizeof msg, "NXDN TX TG: %lu", (unsigned long)v);
+    } else if (m == RADIO_YSF) {
+        if (v > 99u)
+            v = 0u;
+        s.ysf_tx_dgid = (uint8_t)v;
+        lv_snprintf(msg, sizeof msg, "YSF TX DG-ID: %02lu", (unsigned long)v);
+    } else if (m == RADIO_M17) {
+        if (v > 15u)
+            v = 0u;
+        s.m17_tx_can = (uint8_t)v;
+        lv_snprintf(msg, sizeof msg, "M17 TX CAN: %lu", (unsigned long)v);
+    } else {
+        return;
+    }
+    settings_set(&s);
+    menu_ui_note(msg);
+    radio_ui_update();
+}
+
+static void on_dv_opt_done(const char *t)
+{
+    struct settings s;
+    uint32_t v = parse_uint(t);
+    int m = tuned_mode();
+    char msg[32];
+
+    mem_clear_active();
+    settings_get(&s);
+    if (m == RADIO_DMR) {
+        if (v > 15u)
+            v = 1u;
+        s.dmr_tx_cc = (uint8_t)(v + 1u);
+        lv_snprintf(msg, sizeof msg, "DMR TX CC: %lu", (unsigned long)v);
+    } else if (m == RADIO_NXDN48 || m == RADIO_NXDN96) {
+        if (v > 63u)
+            v = 1u;
+        s.nxdn_tx_ran = (uint8_t)(v + 1u);
+        lv_snprintf(msg, sizeof msg, "NXDN TX RAN: %lu", (unsigned long)v);
+    } else {
+        return;
+    }
+    settings_set(&s);
+    menu_ui_note(msg);
+    radio_ui_update();
+}
+
 static void func_item(int i, struct ui_func_item *it)
 {
-    static const char *const names[F_COUNT] = { "P.AMP", "NB", "NR", "NOTCH", "COMP", "CALL",
-                                                "HISTORY", "BK-IN" };
-    static char comp[8];
+    static const char *const names[F_COUNT] = {
+        "P.AMP", "NB", "NR", "NOTCH", "COMP", "CALL", "HISTORY", "BK-IN",
+        "DUP", "OFFSET", "TX TG", "TX CC", "TYPE"
+    };
+    static char comp[8], dup_v[12], off_v[12], tg_v[12], opt_v[12];
     static const int func[F_NOTCH + 1] = { RADIO_FUNC_PREAMP, RADIO_FUNC_NB, RADIO_FUNC_NR,
                                            RADIO_FUNC_NOTCH };
     static char count[8];
     int v = func_state[i];
+    int m = tuned_mode();
 
     it->name = i == F_PREAMP && v == RADIO_ATT ? "ATT" : names[i];
+    if (i == F_DUP) {
+        static const char *const dn[4] = { "OFF", "DUP-", "DUP+", "SPLIT" };
+        int d = radio.dup >= 0 && radio.dup <= 3 ? radio.dup : 0;
+
+        it->enabled = radio.rx && m != RADIO_TETRA && m != RADIO_WFM;
+        lv_snprintf(dup_v, sizeof dup_v, "%s", dn[d]);
+        it->value = dup_v;
+        it->on = d != RADIO_DUP_OFF;
+        return;
+    }
+    if (i == F_OFFSET) {
+        struct settings s;
+
+        settings_get(&s);
+        it->enabled = radio.rx && m != RADIO_TETRA && m != RADIO_WFM;
+        fmt_offset(off_v, sizeof off_v, vfo_offset_now(&s));
+        it->value = off_v;
+        it->on = radio.dup == RADIO_DUP_MINUS || radio.dup == RADIO_DUP_PLUS;
+        return;
+    }
+    if (i == F_DV_TG) {
+        struct settings s;
+
+        settings_get(&s);
+        it->enabled = true;
+        it->on = true;
+        if (m == RADIO_DMR) {
+            uint32_t tg = s.dmr_tx_tg ? s.dmr_tx_tg : 91u;
+            it->name = "TX TG";
+            lv_snprintf(tg_v, sizeof tg_v, "%lu", (unsigned long)tg);
+        } else if (m == RADIO_P25) {
+            uint32_t tg = s.p25_tx_tg ? s.p25_tx_tg : 1u;
+            it->name = "TX TG";
+            lv_snprintf(tg_v, sizeof tg_v, "%lu", (unsigned long)tg);
+        } else if (m == RADIO_NXDN48 || m == RADIO_NXDN96) {
+            uint32_t tg = s.nxdn_tx_tg ? s.nxdn_tx_tg : 1u;
+            it->name = "TX TG";
+            lv_snprintf(tg_v, sizeof tg_v, "%lu", (unsigned long)tg);
+        } else if (m == RADIO_YSF) {
+            it->name = "DG-ID";
+            lv_snprintf(tg_v, sizeof tg_v, "%02u", (unsigned)(s.ysf_tx_dgid <= 99 ? s.ysf_tx_dgid : 0));
+        } else {                        /* M17 */
+            it->name = "TX CAN";
+            lv_snprintf(tg_v, sizeof tg_v, "%u", (unsigned)(s.m17_tx_can & 15));
+        }
+        it->value = tg_v;
+        return;
+    }
+    if (i == F_DV_OPT) {
+        struct settings s;
+
+        settings_get(&s);
+        it->enabled = true;
+        it->on = true;
+        if (m == RADIO_DMR) {
+            unsigned cc = s.dmr_tx_cc ? (unsigned)((s.dmr_tx_cc - 1) & 15) : 1u;
+            it->name = "TX CC";
+            lv_snprintf(opt_v, sizeof opt_v, "CC %u", cc);
+        } else if (m == RADIO_P25) {
+            unsigned nac = s.p25_tx_nac ? (unsigned)(s.p25_tx_nac & 0x0FFFu) : 0x293u;
+            it->name = "TX NAC";
+            lv_snprintf(opt_v, sizeof opt_v, "%03X", nac);
+        } else {                        /* NXDN */
+            unsigned ran = s.nxdn_tx_ran ? (unsigned)((s.nxdn_tx_ran - 1) & 63) : 1u;
+            it->name = "TX RAN";
+            lv_snprintf(opt_v, sizeof opt_v, "RAN %u", ran);
+        }
+        it->value = opt_v;
+        return;
+    }
+    if (i == F_DV_TYPE) {
+        struct settings s;
+
+        settings_get(&s);
+        it->name = "APPEL";
+        it->value = s.dmr_tx_priv ? "PRIV" : "GROUP";
+        it->on = s.dmr_tx_priv != 0;
+        it->enabled = true;
+        return;
+    }
     if (i == F_CALL) {
         it->enabled = true;
         it->value = call_ui_show_name(v);
@@ -858,6 +1069,113 @@ static void func_tapped(int tile)
         call_ui_history_open();         /* closes the popup */
         return;
     }
+    if (i == F_DUP) {
+        struct settings s;
+        int next = radio.dup == RADIO_DUP_OFF ? RADIO_DUP_MINUS
+                 : radio.dup == RADIO_DUP_MINUS ? RADIO_DUP_PLUS : RADIO_DUP_OFF;
+
+        mem_clear_active();
+        settings_get(&s);
+        s.vfo_dup = (uint8_t)next;
+        settings_set(&s);
+        radio_set_dup(next, s.vfo_dup_hz ? s.vfo_dup_hz : radio_default_offset(tuned()), 0);
+        func_item(i, &it);
+        ui_func_popup_set(tile, &it);
+        for (int t = 0; t < func_n; t++)
+            if (func_tiles[t] == F_OFFSET) {
+                func_item(F_OFFSET, &it);
+                ui_func_popup_set(t, &it);
+            }
+        radio_ui_update();
+        return;
+    }
+    if (i == F_OFFSET) {
+        struct settings s;
+        char init[12];
+
+        settings_get(&s);
+        lv_snprintf(init, sizeof init, "%lu", (unsigned long)(vfo_offset_now(&s) / 1000u));
+        ui_popup_close();
+        ui_entry_open("DECALAGE kHz (0=AUTO)", UI_ENTRY_DIGITS, init, 5, on_offset_done);
+        return;
+    }
+    if (i == F_DV_TG) {
+        struct settings s;
+        char init[12];
+        int m = tuned_mode();
+        const char *title = "TX TG";
+        int maxd = 8;
+
+        settings_get(&s);
+        if (m == RADIO_DMR) {
+            title = "DMR TX TG (1..16777215)";
+            lv_snprintf(init, sizeof init, "%lu", (unsigned long)(s.dmr_tx_tg ? s.dmr_tx_tg : 91u));
+            maxd = 8;
+        } else if (m == RADIO_P25) {
+            title = "P25 TX TG (1..65535)";
+            lv_snprintf(init, sizeof init, "%u", (unsigned)(s.p25_tx_tg ? s.p25_tx_tg : 1u));
+            maxd = 5;
+        } else if (m == RADIO_NXDN48 || m == RADIO_NXDN96) {
+            title = "NXDN TX TG (1..65535)";
+            lv_snprintf(init, sizeof init, "%u", (unsigned)(s.nxdn_tx_tg ? s.nxdn_tx_tg : 1u));
+            maxd = 5;
+        } else if (m == RADIO_YSF) {
+            title = "YSF TX DG-ID (0..99)";
+            lv_snprintf(init, sizeof init, "%u", (unsigned)(s.ysf_tx_dgid <= 99 ? s.ysf_tx_dgid : 0));
+            maxd = 2;
+        } else {
+            title = "M17 TX CAN (0..15)";
+            lv_snprintf(init, sizeof init, "%u", (unsigned)(s.m17_tx_can & 15));
+            maxd = 2;
+        }
+        ui_popup_close();
+        ui_entry_open(title, UI_ENTRY_DIGITS, init, maxd, on_dv_tg_done);
+        return;
+    }
+    if (i == F_DV_OPT) {
+        struct settings s;
+        int m = tuned_mode();
+
+        settings_get(&s);
+        if (m == RADIO_P25) {
+            static const uint16_t nacs[] = { 0x293, 0x001, 0x100, 0x200, 0x300, 0xF7E };
+            uint16_t cur = s.p25_tx_nac ? (s.p25_tx_nac & 0x0FFFu) : 0x293u;
+            int idx = 0;
+
+            for (unsigned k = 0; k < sizeof nacs / sizeof nacs[0]; k++)
+                if (nacs[k] == cur)
+                    idx = (int)((k + 1) % (sizeof nacs / sizeof nacs[0]));
+            mem_clear_active();
+            s.p25_tx_nac = nacs[idx];
+            settings_set(&s);
+            func_item(i, &it);
+            ui_func_popup_set(tile, &it);
+            return;
+        } else {
+            char init[8];
+            const char *title = m == RADIO_DMR ? "DMR TX CC (0..15)" : "NXDN TX RAN (0..63)";
+            unsigned cur = m == RADIO_DMR
+                ? (s.dmr_tx_cc ? (unsigned)((s.dmr_tx_cc - 1) & 15) : 1u)
+                : (s.nxdn_tx_ran ? (unsigned)((s.nxdn_tx_ran - 1) & 63) : 1u);
+
+            lv_snprintf(init, sizeof init, "%u", cur);
+            ui_popup_close();
+            ui_entry_open(title, UI_ENTRY_DIGITS, init, 2, on_dv_opt_done);
+            return;
+        }
+    }
+    if (i == F_DV_TYPE) {
+        struct settings s;
+
+        mem_clear_active();
+        settings_get(&s);
+        s.dmr_tx_priv = !s.dmr_tx_priv;
+        settings_set(&s);
+        func_item(i, &it);
+        ui_func_popup_set(tile, &it);
+        radio_ui_update();
+        return;
+    }
     if (i == F_CALL) {
         func_state[i] = (func_state[i] + 1) % CALL_SHOW_N;
         call_ui_set_show(func_state[i]);
@@ -904,13 +1222,26 @@ static void open_func_popup(void)
     func_state[F_CALL] = call_ui_show();
     func_n = 0;
     if (RADIO_MODE_DV(tuned_mode())) {
+        int m = tuned_mode();
+
         func_tiles[func_n++] = F_PREAMP;
         func_tiles[func_n++] = F_CALL;
         func_tiles[func_n++] = F_HISTORY;
+        func_tiles[func_n++] = F_DUP;
+        func_tiles[func_n++] = F_OFFSET;
+        if (m == RADIO_DMR || m == RADIO_P25 || m == RADIO_NXDN48 || m == RADIO_NXDN96 ||
+            m == RADIO_YSF || m == RADIO_M17)
+            func_tiles[func_n++] = F_DV_TG;
+        if (m == RADIO_DMR || m == RADIO_P25 || m == RADIO_NXDN48 || m == RADIO_NXDN96)
+            func_tiles[func_n++] = F_DV_OPT;
+        if (m == RADIO_DMR)
+            func_tiles[func_n++] = F_DV_TYPE;
     } else {
         for (int i = F_PREAMP; i <= F_COMP; i++)
             func_tiles[func_n++] = i == F_COMP && (tuned_mode() == RADIO_CW || tuned_mode() == RADIO_CWR)
                                    ? F_BKIN : i;
+        func_tiles[func_n++] = F_DUP;
+        func_tiles[func_n++] = F_OFFSET;
     }
     for (int t = 0; t < func_n; t++)
         func_item(func_tiles[t], &items[t]);
@@ -1569,7 +1900,9 @@ static void get(int bind, struct ui_value *v)
         case B_TAG_ATT:  v->text = hf && !radio_band_is_vuhf() && radio.preamp == RADIO_ATT ? "ATT" : ""; break;
         case B_TAG_AGC:  v->text = radio.rx && radio_func_ok(RADIO_FUNC_AGC, radio.mode)
                                    ? agc_tags[agc_now()] : ""; break;
-        default:         v->text = ""; break;   /* SPLIT: none yet */
+        default:         v->text = radio.dup == RADIO_DUP_MINUS ? "DUP-"
+                                 : radio.dup == RADIO_DUP_PLUS  ? "DUP+"
+                                 : radio.dup == RADIO_DUP_SPLIT ? "SPLIT" : ""; break;
         }
         break;
     }
@@ -1594,7 +1927,7 @@ static void get(int bind, struct ui_value *v)
         break;
     case B_MODE_NAME: v->text = mode_names[tuned_mode()]; break;
     case B_FREQ_TEXT: {                 /* the one-line frequency (EXPD): "438.500.00" */
-        uint32_t hz = tuned();
+        uint32_t hz = radio_tx.on && radio_tx.tx_hz ? radio_tx.tx_hz : tuned();
 
         lv_snprintf(text, sizeof text, "%lu.%03lu.%02lu", (unsigned long)(hz / 1000000),
                     (unsigned long)(hz / 1000 % 1000), (unsigned long)(hz % 1000 / 10));
@@ -1655,12 +1988,37 @@ static void get(int bind, struct ui_value *v)
     }
     case B_SMETER:   v->num = radio.rx && radio.smeter >= 0 ? radio_smeter_db(radio.smeter) : UI_SMETER_NONE;
                      break;
-    case B_FREQ:     v->num = tuned(), v->num2 = step_of(tuned_mode()); break;
-    case B_BAND_MODE:
-        lv_snprintf(text, sizeof text, "%s \xC2\xB7 %s", keys[radio_ui_band_key(tuned())].name,
-                    mode_names[tuned_mode()]);
+    case B_FREQ:     v->num = radio_tx.on && radio_tx.tx_hz ? radio_tx.tx_hz : tuned();
+                     v->num2 = step_of(tuned_mode()); break;
+    case B_BAND_MODE: {
+        int m = tuned_mode();
+        const char *ds = radio.dup == RADIO_DUP_MINUS ? " DUP-"
+                       : radio.dup == RADIO_DUP_PLUS  ? " DUP+"
+                       : radio.dup == RADIO_DUP_SPLIT ? " SPL" : "";
+        uint8_t bp = m == RADIO_DMR ? dmr_active_bp_key() : 0;
+
+        if (bp)
+            lv_snprintf(text, sizeof text, "%s \xC2\xB7 %s%s BP%u",
+                        keys[radio_ui_band_key(tuned())].name, mode_names[m], ds, (unsigned)bp);
+        else if (m == RADIO_DMR) {
+            struct settings s;
+            struct mem_chan mc;
+            uint32_t tg;
+
+            settings_get(&s);
+            if (mem_active() >= 0 && mem_get(mem_active(), &mc) && mc.mode == RADIO_DMR && mc.tg)
+                tg = mc.tg;
+            else
+                tg = s.dmr_tx_tg ? s.dmr_tx_tg : 91u;
+            lv_snprintf(text, sizeof text, "%s \xC2\xB7 DMR%s TG%lu",
+                        keys[radio_ui_band_key(tuned())].name, ds, (unsigned long)tg);
+        } else {
+            lv_snprintf(text, sizeof text, "%s \xC2\xB7 %s%s",
+                        keys[radio_ui_band_key(tuned())].name, mode_names[m], ds);
+        }
         v->text = text;
         break;
+    }
     case B_STEP: {
         uint32_t st = step_of(tuned_mode());
 
@@ -1712,11 +2070,22 @@ static void get(int bind, struct ui_value *v)
     }
     case B_KEY_SPAN: v->text = span_khz() ? span_text(span_khz()) : "-", v->enabled = radio.rx; break;
     case B_KEY_VFO:  v->text = "A", v->enabled = false; break;
-    case B_RIT:                         /* "RIT +0.02", kHz, as stock; empty when off */
+    case B_RIT:                         /* "RIT +0.02", or repeater offset when RIT is off */
         if (rit_on_now()) {
             int r = rit_now(), a = r < 0 ? -r : r;
 
             lv_snprintf(text, sizeof text, "RIT %c%d.%02d", r < 0 ? '-' : '+', a / 1000, a % 1000 / 10);
+            v->text = text;
+        } else if (radio.dup == RADIO_DUP_MINUS || radio.dup == RADIO_DUP_PLUS) {
+            char ob[12];
+
+            fmt_offset(ob, sizeof ob, radio.dup_offset_hz ? radio.dup_offset_hz : radio_default_offset(tuned()));
+            lv_snprintf(text, sizeof text, "DUP %c%s", radio.dup == RADIO_DUP_MINUS ? '-' : '+', ob);
+            v->text = text;
+        } else if (radio.dup == RADIO_DUP_SPLIT && radio.split_tx_hz) {
+            lv_snprintf(text, sizeof text, "TX %lu.%03lu",
+                        (unsigned long)(radio.split_tx_hz / 1000000u),
+                        (unsigned long)(radio.split_tx_hz / 1000u % 1000u));
             v->text = text;
         }
         break;
@@ -1875,7 +2244,7 @@ static void ts990_sync(void)
         ui_ts990_meter_set_style(ts_compact_meter, theme, needle);
         ui_ts990_meter_set(ts_compact_meter, &m);
 
-        uint32_t hz = tuned();
+        uint32_t hz = radio_tx.on && radio_tx.tx_hz ? radio_tx.tx_hz : tuned();
         char t[48];
         lv_snprintf(t, sizeof t, "%lu.%03lu.%02lu",
                     (unsigned long)(hz / 1000000u), (unsigned long)(hz / 1000u % 1000u),

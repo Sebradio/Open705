@@ -188,8 +188,25 @@ static void p25_rx_samples(const int16_t *x, int n)
 
 /* ---- transmitting ---- */
 
-#define TX_NAC    0x293
-#define TX_TGID   1
+static uint16_t tx_nac = 0x293;
+static uint16_t tx_tgid = 1;
+static volatile uint8_t  mem_ovr;
+static volatile uint16_t mem_tg, mem_nac;
+
+void p25_set_mem_cfg(uint16_t tg, uint16_t nac)
+{
+    mem_tg = tg;
+    mem_nac = nac & 0x0FFFu;
+    mem_ovr = 1;
+}
+
+void p25_clear_mem_cfg(void)
+{
+    mem_ovr = 0;
+}
+
+#define TX_NAC    tx_nac
+#define TX_TGID   tx_tgid
 static uint32_t tx_src;          /* our ID (SET > My Station), at each start */
 #define TX_SRC  tx_src
 #define TX_STATUS 2
@@ -277,6 +294,13 @@ static void p25_tx_start(void)
 
     settings_get(&s);
     tx_src = s.p25_id;
+    if (mem_ovr) {
+        tx_tgid = mem_tg ? mem_tg : (s.p25_tx_tg ? s.p25_tx_tg : 1u);
+        tx_nac = mem_nac ? mem_nac : (s.p25_tx_nac ? (s.p25_tx_nac & 0x0FFFu) : 0x293u);
+    } else {
+        tx_tgid = s.p25_tx_tg ? s.p25_tx_tg : 1u;
+        tx_nac = s.p25_tx_nac ? (s.p25_tx_nac & 0x0FFFu) : 0x293u;
+    }
     uint8_t u[88];
     int16_t zero[IMBE_N];
 

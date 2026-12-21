@@ -20,6 +20,10 @@ typedef float ambe_real;
 void ambe_encode_frame(const uint8_t d49[49], uint8_t out9[9]);
 /* 9 bytes -> 49 vocoder bits; returns the bit errors corrected in C0 + C1 */
 int ambe_decode_frame(const uint8_t in9[9], uint8_t d49[49]);
+/* Motorola Basic Privacy (DMR keys 1..255, 0 = no-op): XOR 48-bit mask in place */
+void ambe_dmr_bp_apply(uint8_t key_id, uint8_t d49[49]);
+/* Convenience: apply Motorola BP to a 9-byte AMBE+2 frame (TX / clean frame) */
+void ambe_dmr_bp_frame9(uint8_t key_id, uint8_t frame9[9]);
 /* b0..b8 <-> 49 bits */
 void ambe_unpack_b(const uint8_t d49[49], int b[9]);
 void ambe_pack_b(const int b[9], uint8_t d49[49]);
@@ -63,6 +67,8 @@ typedef struct {
 void ambe_dec_init(ambe_decoder *d);
 /* 9 bytes -> 160 samples; returns the frame kind: 'V' voice, 'R' repeat, 'E' erasure, 'T' tone, 'M' muted */
 int ambe_dec_frame(ambe_decoder *d, const uint8_t in9[9], int16_t out[AMBE_N]);
+/* same with optional Motorola Basic Privacy key (0 = clear, 1..255 = BP) */
+int ambe_dec_frame_bp(ambe_decoder *d, const uint8_t in9[9], uint8_t bp_key, int16_t out[AMBE_N]);
 /* the same for a D-STAR AMBE frame (9 bytes as on the air) */
 int ambe_dec_frame_dstar(ambe_decoder *d, const uint8_t in9[9], int16_t out[AMBE_N]);
 

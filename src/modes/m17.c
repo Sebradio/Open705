@@ -52,7 +52,18 @@ void (*dv_voice)(int codec, const uint8_t *b, int n);
 #define ALIVE_EVERY (500 * RATE / 1000)        /* CI_ALIVE again (call_rx.c ends a call after 1.5 s) */
 #define VOICE_METRIC 64         /* a stream frame with more coded bits wrong: silence (m17_radio.c:
                                    noise has some 130, a frame has no CRC) */
-#define TX_CAN 0
+static volatile uint8_t mem_ovr, mem_can;
+
+void m17_set_mem_can(uint8_t can)
+{
+    mem_can = can & 15u;
+    mem_ovr = 1;
+}
+
+void m17_clear_mem_cfg(void)
+{
+    mem_ovr = 0;
+}
 /* the transmit audio (about +-1 at full FM deviation, int16 Q15 here) to
  * the encoder's int16 scale: as the SHARC's tx_m17.c */
 #define PCM_SCALE (8000.0f / 32768.0f)
@@ -299,7 +310,7 @@ static void m17_tx_start(void)
         struct settings s;              /* who we are: SET > My Station */
 
         settings_get(&s);
-        m17_lsf_make(lsf, 0, s.my_call, TX_CAN);
+        m17_lsf_make(lsf, 0, s.my_call, mem_ovr ? mem_can : (s.m17_tx_can & 15u));
     }
     m17_tx_preamble(cur);
     pos = 0;

@@ -116,11 +116,17 @@ static void refresh(void)
                         (unsigned long)(c.rx_hz % 1000u / 10u));
             lv_label_set_text(m.r_freq[r], t);
 
-            lv_snprintf(t, sizeof t, "%s%s%s", mem_mode_name(c.mode),
-                        c.dup == MEM_DUP_MINUS ? " -" : c.dup == MEM_DUP_PLUS ? " +" : "",
-                        (c.flags & MEM_F_SKIP) ? " SKP" : "");
+            if (c.mode == RADIO_DMR && c.dmr_bp_key)
+                lv_snprintf(t, sizeof t, "DMR%s BP%u%s",
+                            c.dup == MEM_DUP_MINUS ? "-" : c.dup == MEM_DUP_PLUS ? "+" : "",
+                            (unsigned)c.dmr_bp_key, (c.flags & MEM_F_SKIP) ? " S" : "");
+            else
+                lv_snprintf(t, sizeof t, "%s%s%s", mem_mode_name(c.mode),
+                            c.dup == MEM_DUP_MINUS ? " -" : c.dup == MEM_DUP_PLUS ? " +" : "",
+                            (c.flags & MEM_F_SKIP) ? " SKP" : "");
             lv_label_set_text(m.r_tag[r], t);
-            lv_obj_set_style_text_color(m.r_tag[r], ui_c((c.flags & MEM_F_SKIP) ? UI_AMBER : UI_CYAN), 0);
+            lv_obj_set_style_text_color(m.r_tag[r], ui_c((c.flags & MEM_F_SKIP) ? UI_AMBER
+                : (c.mode == RADIO_DMR && c.dmr_bp_key) ? UI_AMBER : UI_CYAN), 0);
         } else {
             lv_obj_add_flag(m.row[r], LV_OBJ_FLAG_HIDDEN);
         }

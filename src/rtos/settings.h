@@ -94,6 +94,18 @@ struct settings {
     uint8_t band_pre[29];               /* P.AMP/ATT per band record 0..28 (0=default, 1..4=pre+1) */
     uint8_t smeter_style;               /* 0 Icom bar, 1 TS-990S Ivory, 2 Amber, 3 Night */
     uint8_t smeter_needle;              /* 0 Black+Red, 1 Black, 2 Red */
+    /* VFO repeater shift & digital TX parameters (all 0-safe defaults) */
+    uint8_t vfo_dup;                    /* 0 OFF, 1 DUP-, 2 DUP+ */
+    uint8_t dmr_tx_cc;                  /* 0 -> default 1, else CC + 1 (1..16) */
+    uint8_t dmr_tx_priv;                /* 0 group call, 1 private call */
+    uint8_t ysf_tx_dgid;                /* 0..99 (DG-ID) */
+    uint32_t vfo_dup_hz;                /* 0 -> band default, else offset in Hz */
+    uint32_t dmr_tx_tg;                 /* 0 -> default 91, else 1..16777215 */
+    uint16_t p25_tx_tg;                 /* 0 -> default 1, else 1..65535 */
+    uint16_t p25_tx_nac;                /* 0 -> default 0x293, else 1..0xFFF */
+    uint16_t nxdn_tx_tg;                /* 0 -> default 1, else 1..65535 */
+    uint8_t nxdn_tx_ran;                /* 0 -> default 1, else RAN + 1 (1..64) */
+    uint8_t m17_tx_can;                 /* 0..15 */
 };
 
 /* the remote task, once the card is open: the newer good file, or the

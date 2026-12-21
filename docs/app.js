@@ -1147,7 +1147,7 @@
       out[off + 32] = Math.min(100, c.tx_power || 0);
       out[off + 33] = c.dm_cc || 0;
       out[off + 34] = c.dm_ts || 0;
-      out[off + 35] = 0;
+      out[off + 35] = (c.mode === 9 ? (c.dmr_bp_key || 0) : 0) & 0xff;
       dv.setUint16(off + 36, c.ctcss_tx || 0, true);
       dv.setUint16(off + 38, c.ctcss_rx || 0, true);
       dv.setUint16(off + 40, c.p25_nac || 0, true);
@@ -1203,6 +1203,7 @@
         tx_power: bytes[off + 32],
         dm_cc: bytes[off + 33],
         dm_ts: bytes[off + 34],
+        dmr_bp_key: bytes[off + 35],
         ctcss_tx: dv.getUint16(off + 36, true),
         ctcss_rx: dv.getUint16(off + 38, true),
         p25_nac: dv.getUint16(off + 40, true),
@@ -1249,6 +1250,7 @@
       parts.push(`CC${c.dm_cc}`);
       if (c.dm_ts) parts.push(`TS${c.dm_ts}`);
       if (c.tg) parts.push(`${(c.flags & MEM_F_GROUP) ? "TG" : "PC"} ${c.tg}`);
+      if (c.dmr_bp_key) parts.push(`BP#${c.dmr_bp_key}`);
     } else if (c.mode === 10) {
       if (c.dm_cc) parts.push(`DG-ID ${c.dm_cc}`);
     } else if (c.mode === 11) {
@@ -1430,7 +1432,7 @@
     const c = isNew ? {
       name: "", rx_hz: 145500000, tx_hz: 0, mode: 6, zone: memSelectedZone >= 0 ? memSelectedZone : 0,
       flags: MEM_F_GROUP, dup: 0, filter_hz: 0, step_idx: 0, preamp: 0, tx_power: 0,
-      dm_cc: 1, dm_ts: 1, ctcss_tx: 0, ctcss_rx: 0, p25_nac: 0x293, tg: 0,
+      dm_cc: 1, dm_ts: 1, dmr_bp_key: 0, ctcss_tx: 0, ctcss_rx: 0, p25_nac: 0x293, tg: 0,
       dstar_ur: "CQCQCQ", dstar_rpt1: "", dstar_rpt2: "",
     } : memChans[idx];
 
@@ -1450,6 +1452,7 @@
     $("ed-dmr-cc").value = String(c.dm_cc || 0);
     $("ed-dmr-ts").value = String(c.dm_ts || 0);
     $("ed-dmr-tg").value = String(c.tg || 0);
+    $("ed-dmr-bp").value = String(c.dmr_bp_key || 0);
     $("ed-dmr-group").checked = (c.flags & MEM_F_GROUP) !== 0;
 
     $("ed-dstar-ur").value = c.dstar_ur || "CQCQCQ";
@@ -1506,12 +1509,13 @@
     if (mode === 15 && !$("ed-tetra-follow").checked) flags |= MEM_F_TETRA_NOFOLLOW;
     if (mode < 8 && $("ed-soft").checked) flags |= MEM_F_FILT_SOFT;
 
-    let dm_cc = 0, dm_ts = 0, tg = 0, p25_nac = 0;
+    let dm_cc = 0, dm_ts = 0, dmr_bp_key = 0, tg = 0, p25_nac = 0;
     let dstar_ur = "", dstar_rpt1 = "", dstar_rpt2 = "";
     if (mode === 9) {
       dm_cc = parseInt($("ed-dmr-cc").value, 10) || 0;
       dm_ts = parseInt($("ed-dmr-ts").value, 10) || 0;
       tg = parseInt($("ed-dmr-tg").value, 10) || 0;
+      dmr_bp_key = Math.max(0, Math.min(255, parseInt($("ed-dmr-bp").value, 10) || 0));
     } else if (mode === 8) {
       dstar_ur = $("ed-dstar-ur").value.trim().toUpperCase().slice(0, 8);
       dstar_rpt1 = $("ed-dstar-r1").value.trim().toUpperCase().slice(0, 8);
@@ -1545,6 +1549,7 @@
       tx_power: parseInt($("ed-pwr").value, 10) || 0,
       dm_cc,
       dm_ts,
+      dmr_bp_key,
       ctcss_tx: mode === 6 ? (parseInt($("ed-ctcss-tx").value, 10) || 0) : 0,
       ctcss_rx: mode === 6 ? (parseInt($("ed-ctcss-rx").value, 10) || 0) : 0,
       p25_nac,

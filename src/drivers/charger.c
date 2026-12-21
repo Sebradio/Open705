@@ -121,14 +121,34 @@ void charger_poll(void)
         led(0);
         return;
     }
+    /* read the ADC's last one-shot first so vbus_mv is fresh for DC detection */
+    if (!charger_reg(0x28, &v)) {
+        charger.ichg_ma = (v >> 8 & 0x7F) * 64;
+        charger.idchg_ma = (v & 0x7F) * 256;
+    }
+    if (!charger_reg(0x2C, &v)) {
+        charger.vbat_mv = (v & 0xFF) * 64 + 2880;
+        charger.vsys_mv = (v >> 8) * 64 + 2880;
+    }
+    if (!charger_reg(0x26, &v))
+        charger.vbus_mv = (v >> 8) ? (v >> 8) * 64 + 3200 : 0;
+    if (!charger_reg(0x2A, &v))
+        charger.iin_ma = (v >> 8) * 50;
+
     charger.ok = 1;
     charger.status = st;
     charger.source = !!(st & ST_SOURCE);
     charger.type = 0;
     charger.usb_code = -1;
-    if (charger.source && !charger_detector_reg(3, &code)) {
-        charger.type = DETECT[code & 15];
-        charger.usb_code = code;
+    if (charger.source) {
+        if (!charger_detector_reg(3, &code)) {
+            charger.type = DETECT[code & 15];
+            charger.usb_code = code;
+        }
+        /* External DC (13.8 V) takes priority over USB PC detection so charging
+         * is not throttled to 64 mA when both DC and USB are connected. */
+        if (charger.vbus_mv > CHARGER_DC_MV)
+            charger.type = 5;
     }
     want = charger.source && charger.enabled;
 
@@ -146,19 +166,6 @@ void charger_poll(void)
         set_reg(0x00, OPTION0_INHIBIT);
     }
 
-    /* the ADC's last one-shot, then the next */
-    if (!charger_reg(0x28, &v)) {
-        charger.ichg_ma = (v >> 8 & 0x7F) * 64;
-        charger.idchg_ma = (v & 0x7F) * 256;
-    }
-    if (!charger_reg(0x2C, &v)) {
-        charger.vbat_mv = (v & 0xFF) * 64 + 2880;
-        charger.vsys_mv = (v >> 8) * 64 + 2880;
-    }
-    if (!charger_reg(0x26, &v))
-        charger.vbus_mv = (v >> 8) ? (v >> 8) * 64 + 3200 : 0;
-    if (!charger_reg(0x2A, &v))
-        charger.iin_ma = (v >> 8) * 50;
     charger_write(0x3A, ADC_ONE_SHOT);
 
     charger.charging = want && (st & ST_CHARGING);
@@ -178,11 +185,11 @@ int charger_no_battery(void)
     return charger.ok && charger.source && charger.polls > 1 && charger.vbat_mv < 5500;
 }
 
-/* A Li-ion cell's resting voltage against its charge (a usual curve:
- * 4.20 V full, 3.30 V empty). Under load it reads lower and while it
- * charges higher: a guide, not a fuel gauge. */
+/* A Li-ion cell's voltage against its charge (BP-272 2S pack: BQ25713
+ * terminates at 8384 mV = 4192 mV/cell with 64 mV ADC steps, reading
+ * ~8320 mV = 4160 mV/cell when full under radio load). */
 static const struct { uint16_t mv; uint8_t pct; } CELL[] = {
-    { 4200, 100 }, { 4100, 90 }, { 4000, 79 }, { 3900, 68 }, { 3800, 55 }, { 3750, 45 },
+    { 4150, 100 }, { 4060, 90 }, { 3980, 80 }, { 3900, 70 }, { 3820, 58 }, { 3750, 45 },
     { 3700, 35 }, { 3650, 25 }, { 3600, 16 }, { 3550, 9 }, { 3450, 4 }, { 3300, 0 },
 };
 

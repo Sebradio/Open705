@@ -56,7 +56,7 @@ struct mem_chan {
     uint8_t  tx_power;                  /* 32      0 = keep, 1..100 % */
     uint8_t  dm_cc;                     /* 33      DMR CC / M17 CAN / YSF DG-ID / NXDN RAN */
     uint8_t  dm_ts;                     /* 34      DMR TS (0=any, 1=TS1, 2=TS2) */
-    uint8_t  pad0;                      /* 35      0 */
+    uint8_t  dmr_bp_key;                /* 35      DMR RF Motorola Basic Privacy key (0=OFF, 1..255) */
     uint16_t ctcss_tx;                  /* 36..37  TX CTCSS in 0.1 Hz (e.g. 885 = 88.5 Hz) */
     uint16_t ctcss_rx;                  /* 38..39  RX CTCSS in 0.1 Hz (0 = none) */
     uint16_t p25_nac;                   /* 40..41  P25 NAC (e.g. 0x293, 0 = any) */

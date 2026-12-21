@@ -9,6 +9,12 @@
 #include "mem.h"
 #include "radio.h"
 #include "remote.h"
+#include "settings.h"
+#include "../modes/dmr.h"
+#include "../modes/ysf.h"
+#include "../modes/p25.h"
+#include "../modes/nxdn.h"
+#include "../modes/m17.h"
 #include "../modes/tetra.h"
 
 #define DATE       0x5B87               /* 2025-12-07 */
@@ -373,6 +379,15 @@ int mem_zone_add(const char *name)
     return z;
 }
 
+static void clear_mode_overrides(void)
+{
+    dmr_clear_mem_cfg();
+    ysf_clear_mem_cfg();
+    p25_clear_mem_cfg();
+    nxdn_clear_mem_cfg();
+    m17_clear_mem_cfg();
+}
+
 int mem_apply(int idx)
 {
     struct mem_chan c;
@@ -381,6 +396,18 @@ int mem_apply(int idx)
         return -1;
     if (!radio_can_tune(c.rx_hz) || !radio_mode_ok(c.mode, c.rx_hz))
         return -1;
+    clear_mode_overrides();
+    if (c.dup == MEM_DUP_SPLIT && c.tx_hz)
+        radio_set_dup(RADIO_DUP_SPLIT, 0, c.tx_hz);
+    else if (c.dup == MEM_DUP_MINUS)
+        radio_set_dup(RADIO_DUP_MINUS,
+                      (c.tx_hz && c.tx_hz < c.rx_hz) ? (c.rx_hz - c.tx_hz) : radio_default_offset(c.rx_hz), 0);
+    else if (c.dup == MEM_DUP_PLUS)
+        radio_set_dup(RADIO_DUP_PLUS,
+                      (c.tx_hz && c.tx_hz > c.rx_hz) ? (c.tx_hz - c.rx_hz) : radio_default_offset(c.rx_hz), 0);
+    else
+        radio_set_dup(RADIO_DUP_OFF, 0, 0);
+
     radio_request(c.rx_hz, c.mode);
     if (c.filter_hz && c.mode < RADIO_DV) {
         struct radio_filter f;
@@ -395,7 +422,17 @@ int mem_apply(int idx)
         radio_want_preamp = c.preamp - 1;
     if (c.tx_power >= 1 && c.tx_power <= 100)
         radio_tx_power = c.tx_power;
-    if (c.mode == RADIO_TETRA) {
+    if (c.mode == RADIO_DMR) {
+        dmr_set_mem_cfg(c.tg, c.dm_cc, (c.flags & MEM_F_GROUP) ? 0 : (c.tg ? 1 : 0), c.dmr_bp_key);
+    } else if (c.mode == RADIO_YSF) {
+        ysf_set_mem_dgid(c.dm_cc);
+    } else if (c.mode == RADIO_P25) {
+        p25_set_mem_cfg((uint16_t)c.tg, c.p25_nac);
+    } else if (c.mode == RADIO_NXDN48 || c.mode == RADIO_NXDN96) {
+        nxdn_set_mem_cfg((uint16_t)c.tg, c.dm_cc);
+    } else if (c.mode == RADIO_M17) {
+        m17_set_mem_can(c.dm_cc);
+    } else if (c.mode == RADIO_TETRA) {
         tetra_mode_set_dmo_only((c.flags & MEM_F_TETRA_DMO) != 0);
         tetra_mode_set_follow((c.flags & MEM_F_TETRA_NOFOLLOW) == 0);
     }
@@ -407,11 +444,17 @@ int mem_add_current(int zone)
 {
     struct mem_chan c;
     struct radio_filter f;
+    struct settings s;
 
     memset(&c, 0, sizeof c);
+    settings_get(&s);
     c.rx_hz = radio.hz ? radio.hz : 145500000u;
     c.mode = (uint8_t)radio.mode;
     c.zone = (uint8_t)(zone >= 0 && zone < n_zones ? zone : 0);
+    if (radio.dup == RADIO_DUP_MINUS || radio.dup == RADIO_DUP_PLUS || radio.dup == RADIO_DUP_SPLIT) {
+        c.dup = (uint8_t)radio.dup;
+        c.tx_hz = radio_tx_hz();
+    }
     format(c.name, MEM_NAME_LEN, "%lu.%03lu %s",
            (unsigned long)(c.rx_hz / 1000000u),
            (unsigned long)(c.rx_hz / 1000u % 1000u),
@@ -421,7 +464,23 @@ int mem_add_current(int zone)
         if (f.soft)
             c.flags |= MEM_F_FILT_SOFT;
     }
-    if (c.mode == RADIO_TETRA) {
+    if (c.mode == RADIO_DMR) {
+        c.tg = s.dmr_tx_tg ? s.dmr_tx_tg : 91u;
+        c.dm_cc = (uint8_t)(s.dmr_tx_cc ? (s.dmr_tx_cc - 1) & 15 : 1);
+        c.dm_ts = 1;
+        if (!s.dmr_tx_priv)
+            c.flags |= MEM_F_GROUP;
+    } else if (c.mode == RADIO_YSF) {
+        c.dm_cc = s.ysf_tx_dgid <= 99 ? s.ysf_tx_dgid : 0;
+    } else if (c.mode == RADIO_P25) {
+        c.tg = s.p25_tx_tg ? s.p25_tx_tg : 1u;
+        c.p25_nac = s.p25_tx_nac ? (s.p25_tx_nac & 0x0FFFu) : 0x293u;
+    } else if (c.mode == RADIO_NXDN48 || c.mode == RADIO_NXDN96) {
+        c.tg = s.nxdn_tx_tg ? s.nxdn_tx_tg : 1u;
+        c.dm_cc = (uint8_t)(s.nxdn_tx_ran ? (s.nxdn_tx_ran - 1) & 63 : 1);
+    } else if (c.mode == RADIO_M17) {
+        c.dm_cc = s.m17_tx_can & 15u;
+    } else if (c.mode == RADIO_TETRA) {
         struct tetra_status st;
 
         tetra_mode_get_status(&st);
@@ -443,5 +502,12 @@ int mem_active(void)
 
 void mem_clear_active(void)
 {
-    active_idx = -1;
+    struct settings s;
+
+    if (active_idx >= 0) {
+        active_idx = -1;
+        clear_mode_overrides();
+        settings_get(&s);
+        radio_set_dup(s.vfo_dup, s.vfo_dup_hz ? s.vfo_dup_hz : radio_default_offset(radio.hz), 0);
+    }
 }

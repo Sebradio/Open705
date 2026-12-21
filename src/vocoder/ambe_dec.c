@@ -427,10 +427,13 @@ static void finish(ambe_decoder *d, ambe_real *out, int16_t pcm[AMBE_N])
     }
 }
 
-int ambe_dec_frame(ambe_decoder *d, const uint8_t in9[9], int16_t pcm[AMBE_N])
+int ambe_dec_frame_bp(ambe_decoder *d, const uint8_t in9[9], uint8_t bp_key, int16_t pcm[AMBE_N])
 {
     uint8_t d49[49];
     int errs = ambe_decode_frame(in9, d49);
+    if (bp_key) {
+        ambe_dmr_bp_apply(bp_key, d49);
+    }
     ambe_real out[N];
     int kind;
     for (int n = 0; n < N; n++) {
@@ -450,6 +453,11 @@ int ambe_dec_frame(ambe_decoder *d, const uint8_t in9[9], int16_t pcm[AMBE_N])
     }
     finish(d, out, pcm);
     return kind;
+}
+
+int ambe_dec_frame(ambe_decoder *d, const uint8_t in9[9], int16_t pcm[AMBE_N])
+{
+    return ambe_dec_frame_bp(d, in9, 0, pcm);
 }
 
 int ambe_dec_frame_dstar(ambe_decoder *d, const uint8_t in9[9], int16_t pcm[AMBE_N])

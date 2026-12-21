@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="Open705 by F4JGF — Flasher USB Web Serial, Gestionnaire SD \IC-705\, Moniteur TETRA TMO/DMO & Capture LCD pour Icom IC-705.">
-  <title>Open705 by F4JGF — Flasher USB, Mémoires &amp; Zones, Moniteur TETRA</title>
+  <meta name="description" content="Open705 by Sebradio — Flasher USB Web Serial, Gestionnaire SD \IC-705\, Mémoires & Zones, MMDVM Wi-Fi, Moniteur TETRA TMO/DMO & Capture LCD pour Icom IC-705.">
+  <title>Open705 by Sebradio — Flasher USB, Mémoires &amp; Zones, MMDVM, TETRA</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0e14'/%3E%3Crect x='3' y='3' width='58' height='58' rx='11' fill='none' stroke='%23fab413' stroke-width='3'/%3E%3Ctext x='32' y='40' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='800' font-size='21' fill='%23fab413'%3E705%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css?v=3">
 </head>
@@ -15,9 +15,9 @@
     <header class="hero">
       <div class="hero-top">
         <div class="brand">
-          <span class="brand-badge" aria-hidden="true">IC-705 &bull; F4JGF</span>
+          <span class="brand-badge" aria-hidden="true">IC-705 &bull; Sebradio</span>
           <div>
-            <h1>Open705 by F4JGF</h1>
+            <h1>Open705 by Sebradio</h1>
             <p class="subtitle">Interface navigateur Icom IC-705 &mdash; injecter n'importe quel fichier dans <code>\IC-705\</code> par USB, surveiller TETRA TMO/DMO et piloter le poste en direct.</p>
           </div>
         </div>
@@ -319,6 +319,10 @@
           <div class="ed-field ed-grp-dmr">
             <label for="ed-dmr-tg">Talkgroup / ID</label>
             <input type="number" id="ed-dmr-tg" class="input-text mono" min="0" max="16777215" value="208">
+          </div>
+          <div class="ed-field ed-grp-dmr">
+            <label for="ed-dmr-bp">Motorola Basic Priv (0=OFF, 1–255)</label>
+            <input type="number" id="ed-dmr-bp" class="input-text mono" min="0" max="255" value="0">
           </div>
           <div class="ed-field ed-grp-dmr">
             <label class="check-inline" style="margin-top: 22px;">
@@ -698,10 +702,10 @@
     </section>
 
     <footer class="footer muted small">
-      Open705 by F4JGF &bull; Basé sur <a href="https://github.com/va3bpf/Open705" target="_blank" rel="noopener noreferrer">va3bpf/Open705</a> (MIT) + TETRA / OpenACELP / OpenRTX (GPL-3.0-or-later). Aucun firmware propriétaire Icom n'est distribué ici.
+      Open705 by Sebradio &bull; Basé sur <a href="https://github.com/va3bpf/Open705" target="_blank" rel="noopener noreferrer">va3bpf/Open705</a> (MIT) + TETRA / OpenACELP / OpenRTX (GPL-3.0-or-later). Aucun firmware propriétaire Icom n'est distribué ici.
     </footer>
   </div>
 
-  <script src="./app.js?v=4"></script>
+  <script src="./app.js?v=5"></script>
 </body>
 </html>

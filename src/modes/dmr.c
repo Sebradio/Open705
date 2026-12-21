@@ -235,9 +235,41 @@ static void dmr_rx_samples(const int16_t *x, int n)
 /* ---- transmitting ---- */
 
 static uint32_t tx_src;          /* our ID (SET > My Station), at each start */
+static uint32_t tx_dst = 91;     /* talkgroup / private ID */
+static uint8_t  tx_cc = 1;       /* colour code 0..15 */
+static uint8_t  tx_priv;         /* 0 group, 1 private */
+static uint8_t  tx_bp;           /* active TX Basic Privacy key (0 = clear) */
+
+/* Active memory channel override (0 = VFO mode; BP is strictly channel-only) */
+static volatile uint8_t  mem_ovr;
+static volatile uint32_t mem_tg;
+static volatile uint8_t  mem_cc;
+static volatile uint8_t  mem_priv;
+static volatile uint8_t  mem_bp_key;
+
+void dmr_set_mem_cfg(uint32_t tg, uint8_t cc, uint8_t priv, uint8_t bp_key)
+{
+    mem_tg = tg;
+    mem_cc = cc & 15u;
+    mem_priv = priv ? 1 : 0;
+    mem_bp_key = bp_key;
+    mem_ovr = 1;
+}
+
+void dmr_clear_mem_cfg(void)
+{
+    mem_ovr = 0;
+    mem_bp_key = 0;
+}
+
+uint8_t dmr_active_bp_key(void)
+{
+    return mem_ovr ? mem_bp_key : 0;
+}
+
 #define TX_SRC  tx_src
-#define TX_DST 91               /* the talk group */
-#define TX_CC  1
+#define TX_DST  tx_dst
+#define TX_CC   tx_cc
 #define VOICE_HEADERS 3
 #define PERIOD 288              /* symbols: two slots, 60 ms */
 #define GUARD  12               /* before the burst: the CACH's place */
@@ -335,15 +367,29 @@ static void dmr_tx_start(void)
 
     settings_get(&s);
     tx_src = s.dmr_id;
+    if (mem_ovr) {
+        tx_dst = mem_tg ? mem_tg : (s.dmr_tx_tg ? s.dmr_tx_tg : 91u);
+        tx_cc = mem_cc & 15u;
+        tx_priv = mem_priv;
+        tx_bp = mem_bp_key;
+    } else {
+        tx_dst = s.dmr_tx_tg ? s.dmr_tx_tg : 91u;
+        tx_cc = (uint8_t)(s.dmr_tx_cc ? (s.dmr_tx_cc - 1) & 15 : 1);
+        tx_priv = s.dmr_tx_priv ? 1 : 0;
+        tx_bp = 0;                      /* Basic Privacy is per-channel only */
+    }
     int16_t zero[AMBE_N];
 
     txmod_rrc(&mod, RATE, 4800, 0.2f, 648.0f);
-    dmr_lc_make(lc, DMR_FLCO_GROUP, 0, TX_DST, TX_SRC);
+    /* ETSI Service Options bit 6 (0x40) signals MotoTRBO Basic Privacy */
+    dmr_lc_make(lc, tx_priv ? DMR_FLCO_UNIT : DMR_FLCO_GROUP, tx_bp ? 0x40 : 0, TX_DST, TX_SRC);
     dmr_emb_lc_make(lc, frags);
     ambe_enc_init(&enc);
     memset(zero, 0, sizeof zero);
     for (int i = 0; i <= AMBE_ENC_DELAY; i++)   /* a silent frame, for underruns */
         ambe_enc_frame(&enc, zero, silence);
+    if (tx_bp)
+        ambe_dmr_bp_frame9(tx_bp, silence);
     ambe_enc_init(&enc);
     nin = 0;
     q_rd = q_n = 0;
@@ -368,6 +414,8 @@ static void encode(int16_t mic)
 
         nin = 0;
         if (ambe_enc_frame(&enc, pcm, f) && q_n < QN) {
+            if (tx_bp)
+                ambe_dmr_bp_frame9(tx_bp, f);
             memcpy(queue[(q_rd + q_n) % QN], f, 9);
             q_n++;
         }

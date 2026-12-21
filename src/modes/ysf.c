@@ -196,6 +196,18 @@ static void ysf_rx_samples(const int16_t *x, int n)
 /* ---- transmitting ---- */
 
 static char tx_src[11];        /* our call sign (SET > My Station), at each start */
+static volatile uint8_t mem_ovr, mem_dgid;
+
+void ysf_set_mem_dgid(uint8_t dgid)
+{
+    mem_dgid = dgid <= 99 ? dgid : 0;
+    mem_ovr = 1;
+}
+
+void ysf_clear_mem_cfg(void)
+{
+    mem_ovr = 0;
+}
 #define TX_SRC  tx_src
 #define TX_DST  "**********"    /* ALL (group / CQ) */
 #define TX_LEAD 192             /* the preamble's dibits (40 ms), ysf_radio.c's */
@@ -307,6 +319,12 @@ static void ysf_tx_start(void)
     fich.cs = 2;
     fich.ft = TX_FT;
     fich.dt = YSF_DT_VD2;
+    {
+        uint8_t dgid = mem_ovr ? mem_dgid : (s.ysf_tx_dgid <= 99 ? s.ysf_tx_dgid : 0);
+
+        fich.sc = dgid;
+        fich.sql = dgid ? 1 : 0;
+    }
     ambe_enc_init(&enc);
     memset(zero, 0, sizeof zero);
     for (int i = 0; i <= AMBE_ENC_DELAY; i++)   /* a silent frame, for underruns */

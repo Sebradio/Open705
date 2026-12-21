@@ -11,4 +11,7 @@ struct nxdn_stats {
 };
 extern struct nxdn_stats nxdn_stats;
 
+void nxdn_set_mem_cfg(uint16_t tg, uint8_t ran);
+void nxdn_clear_mem_cfg(void);
+
 #endif

@@ -356,7 +356,7 @@ static int frame_bytes(int codec)
     return codec == 3 ? 18 : codec == 4 ? 9 : 9;
 }
 
-static void rx_frame(const struct job *j)
+static void rx_frame_bp(const struct job *j, uint8_t bp_key)
 {
     static const char kinds[] = "VRETM";
     int16_t pcm[PCM_N];
@@ -374,7 +374,7 @@ static void rx_frame(const struct job *j)
     t0 = ticks();
     switch (j->codec) {
     case 1:
-        k = ambe_dec_frame(&dec, j->bits, pcm);
+        k = ambe_dec_frame_bp(&dec, j->bits, bp_key, pcm);
         break;
     case 2:
         k = ambe_dec_frame_dstar(&dec, j->bits, pcm);
@@ -435,6 +435,11 @@ static void rx_frame(const struct job *j)
         memcpy(&keep[rx.kept][1], j->bits, (size_t)frame_bytes(j->codec));
         rx.kept++;
     }
+}
+
+static void rx_frame(const struct job *j)
+{
+    rx_frame_bp(j, 0);
 }
 
 /* "voc test": the DSP's old self-tests' frames (dsp/dv imbe_play.c,
@@ -578,12 +583,13 @@ static void voc_task(void *arg)
 static void voice_in(int codec, const uint8_t *b, int n)
 {
     struct job j = { JOB_FRAME, (uint8_t)codec, 0, { 0 } };
+    uint8_t bp = (codec == 1 && radio.mode == RADIO_DMR) ? dmr_active_bp_key() : 0;
 
     if (n > FRAME_MAX)
         n = FRAME_MAX;
     j.n = (uint8_t)n;
     memcpy(j.bits, b, (size_t)n);
-    rx_frame(&j);
+    rx_frame_bp(&j, bp);
 }
 
 /* direct 8 kHz signed 16-bit PCM frame (modes.h dv_pcm): upsample and play */
