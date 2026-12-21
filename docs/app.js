@@ -28,6 +28,7 @@
     "DVGW.TXT": "Passerelles MMDVM / Pi-Star",
     "MAP.BIN": "Carte hors-ligne APRS/MeshCore (OSM)",
     "MESHCORE.CFG": "Configuration MeshCore Wi-Fi (Heltec V3)",
+    "MCLOG.TXT": "Journal des 20 derniers messages MeshCore",
     "SETTINGS.BIN": "Réglages sauvegardés",
     "SETTINGS.BAK": "Sauvegarde réglages",
     "TETRAIDS.BIN": "Base d'IDs TETRA",
@@ -2863,11 +2864,13 @@
     $("btn-mc-ic-discover").addEventListener("click", async () => {
       try {
         const r = await radio.command("meshcore discover", 3000);
-        $("mc-ic-out").textContent = r.trim() + "\nAttente des réponses nœuds (2,5 s)…";
-        await new Promise((res) => setTimeout(res, 2500));
+        $("mc-ic-out").textContent = r.trim() + "\nÉcoute des réponses 0-hop 868 MHz (3,5 s)…";
+        await new Promise((res) => setTimeout(res, 3500));
+        const nb = await radio.command("meshcore nearby", 3000);
         await refreshMcNodes();
         await refreshMcChannels();
-        $("mc-ic-out").textContent = (await radio.command("meshcore", 3000)).trim();
+        const st = await radio.command("meshcore", 3000);
+        $("mc-ic-out").textContent = [nb.trim(), st.trim()].filter(Boolean).join("\n");
       } catch (err) { $("mc-ic-out").textContent = err.message; }
     });
     $("btn-mc-ic-adv").addEventListener("click", async () => {

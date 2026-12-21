@@ -1044,7 +1044,23 @@ static int cmd_meshcore(int argc, char **argv)
     }
     if (argc >= 1 && same_text(argv[0], "discover")) {
         meshcore_discover();
-        say("meshcore nearby discovery started (0-hop + flood + contacts)\n");
+        say("meshcore 0-hop nearby discovery started (CTL 0x80 + contacts/ch sync)\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "nearby")) {
+        int n = meshcore_nearby_count();
+        int rem = meshcore_discover_remaining_s();
+        say("meshcore nearby: %d (scan %ds)\n", n, rem);
+        for (int i = 0; i < n; i++) {
+            struct mc_nearby nb;
+            if (!meshcore_nearby_get(i, &nb)) continue;
+            const char *tk = nb.type == MC_TYPE_REPEATER ? "RELAIS" :
+                             nb.type == MC_TYPE_ROOM ? "SALON" :
+                             nb.type == MC_TYPE_SENSOR ? "CAPTEUR" : "CHAT";
+            say("  %d: %s | %s | %ddBm | RX:%ddB TX:%ddB\n",
+                i, nb.name, tk, (int)nb.rssi,
+                (int)(nb.snr_in_x4 / 4), (int)(nb.snr_out_x4 / 4));
+        }
         return CMD_OK;
     }
     if (argc >= 1 && same_text(argv[0], "ch")) {
@@ -1053,12 +1069,23 @@ static int cmd_meshcore(int argc, char **argv)
             say("meshcore channel added at slot %d\n", slot);
             return CMD_OK;
         }
+        if (argc >= 3 && same_text(argv[1], "priv")) {
+            char hex[36];
+            int slot = meshcore_add_private_channel(argv[2], hex, sizeof hex);
+            if (slot >= 0)
+                say("meshcore private channel added at slot %d: %s [%s]\n", slot, argv[2], hex);
+            else
+                say("failed to create private channel\n");
+            return CMD_OK;
+        }
         if (argc >= 5 && same_text(argv[1], "set")) {
-            int idx = argv[2][0] - '0';
+            int idx = 0;
+            for (const char *d = argv[2]; *d >= '0' && *d <= '9'; d++)
+                idx = idx * 10 + (*d - '0');
             const char *name = argv[3];
             const char *hex = argv[4];
             uint8_t sec[16];
-            int ok = (idx >= 0 && idx < MC_MAX_CHANNELS);
+            int ok = (argv[2][0] >= '0' && argv[2][0] <= '9' && idx >= 0 && idx < MC_MAX_CHANNELS);
             for (int i = 0; i < 16 && ok; i++) {
                 char a = hex[i * 2], b = hex[i * 2 + 1];
                 int ha = (a >= '0' && a <= '9') ? (a - '0') :
@@ -1071,7 +1098,7 @@ static int cmd_meshcore(int argc, char **argv)
                 else sec[i] = (uint8_t)((ha << 4) | hb);
             }
             if (!ok) {
-                say("usage: meshcore ch set 0..7 NAME 32HEXCHARS\n");
+                say("usage: meshcore ch set 0..15 NAME 32HEXCHARS\n");
                 return CMD_USAGE;
             }
             meshcore_set_channel(idx, name, sec);
@@ -1079,15 +1106,19 @@ static int cmd_meshcore(int argc, char **argv)
             return CMD_OK;
         }
         if (argc >= 3 && same_text(argv[1], "del")) {
-            int idx = argv[2][0] - '0';
-            if (meshcore_del_channel(idx) == 0)
+            int idx = 0;
+            for (const char *d = argv[2]; *d >= '0' && *d <= '9'; d++)
+                idx = idx * 10 + (*d - '0');
+            if (argv[2][0] >= '0' && argv[2][0] <= '9' && meshcore_del_channel(idx) == 0)
                 say("meshcore channel %d cleared\n", idx);
             else
-                say("cannot delete channel %d (valid 1..7)\n", idx);
+                say("cannot delete channel %d (valid 1..%d)\n", idx, MC_MAX_CHANNELS - 1);
             return CMD_OK;
         }
-        if (argc >= 2) {
-            int idx = argv[1][0] - '0';
+        if (argc >= 2 && argv[1][0] >= '0' && argv[1][0] <= '9') {
+            int idx = 0;
+            for (const char *d = argv[1]; *d >= '0' && *d <= '9'; d++)
+                idx = idx * 10 + (*d - '0');
             if (idx >= 0 && idx < MC_MAX_CHANNELS) {
                 meshcore_set_active_channel(idx);
                 char cname[MC_NAME_MAX];
@@ -1131,7 +1162,7 @@ static int cmd_meshcore(int argc, char **argv)
     if (argc >= 1 && same_text(argv[0], "msgs")) {
         int n = meshcore_msg_count();
         say("meshcore msgs: %d\n", n);
-        for (int i = 0; i < n && i < 16; i++) {
+        for (int i = 0; i < n && i < MC_LOG_KEEP; i++) {
             struct mc_msg m;
             if (!meshcore_msg_get(i, &m)) continue;
             char cname[MC_NAME_MAX];
@@ -1170,11 +1201,13 @@ static int cmd_meshcore(int argc, char **argv)
     }
     struct mc_status s;
     meshcore_get_status(&s);
-    say("meshcore: state=%d target=%s:%u self='%s' freq=%lu SF%u batt=%umV ch=%d/%d nodes=%d rx=%lu tx=%lu (%s)\n",
+    say("meshcore: state=%d target=%s:%u self='%s' freq=%lu SF%u batt=%umV ch=%d/%d nodes=%d nearby=%d rx=%lu tx=%lu frames=%lu (%s)\n",
         (int)s.state, s.host, (unsigned)s.port, s.self_name,
         (unsigned long)s.freq_hz, (unsigned)s.sf, (unsigned)s.batt_mv,
         (int)s.active_ch, meshcore_channel_count(),
-        meshcore_contact_count(), (unsigned long)s.rx_msgs, (unsigned long)s.tx_msgs, s.info);
+        meshcore_contact_count(), meshcore_nearby_count(),
+        (unsigned long)s.rx_msgs, (unsigned long)s.tx_msgs,
+        (unsigned long)s.rx_frames, s.info);
     return CMD_OK;
 }
 

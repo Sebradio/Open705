@@ -1,13 +1,14 @@
 /* MeshCore Companion Wi-Fi Client (meshcore.h).
  *
  * Pure integer C (zero VFP/NEON in wifi_task). Speaks the official MeshCore
- * Companion Radio Protocol v3 over TCP (default port 5000):
+ * Companion Radio Protocol v3+ over TCP (default port 5000):
  *   Client -> Radio: '<' (0x3C), uint16 LE length, payload
  *   Radio -> Client: '>' (0x3E), uint16 LE length, payload
  *
- * Supports multi-channel RX/TX (0..7), #hashtag channel creation (SHA-256 PSK),
- * nearby node discovery (0-hop + flood advert + contacts sync), Heltec V3
- * battery/storage telemetry, and SD persistence (\IC-705\MESHCORE.CFG). */
+ * Supports multi-channel RX/TX (0..15), #hashtag (SHA-256) & private channels,
+ * official 0-hop nearby discovery (CMD_SEND_CONTROL_DATA 0x80 -> PUSH 0x8E),
+ * Heltec V3 battery/storage telemetry, and SD persistence (\IC-705\MESHCORE.CFG
+ * + \IC-705\MCLOG.TXT for the last 20 messages). */
 #define LOG_TAG "meshcore"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -20,19 +21,26 @@
 #include <ti/drivers/net/wifi/simplelink.h>
 
 #define MC_CFG_FILE   "MESHCORE.CFG"
+#define MC_LOG_FILE   "MCLOG.TXT"
 #define MC_FILE_DATE  0x5B87
 #define MC_RETRY_MS   5000u
-#define MC_SYNC_MS    30000u
+#define MC_SYNC_MS    20000u
+#define MC_RX_WD_MS   45000u
 
-/* Official MeshCore Companion Protocol v3 codes (MyMesh.cpp) */
+/* Official MeshCore Companion Protocol v3+ codes (MyMesh.cpp) */
 #define CMD_APP_START                 1
 #define CMD_SEND_CHANNEL_TXT_MSG      3
 #define CMD_GET_CONTACTS              4
 #define CMD_SEND_SELF_ADVERT          7
 #define CMD_SYNC_NEXT_MESSAGE         10
 #define CMD_GET_BATT_AND_STORAGE      20
+#define CMD_DEVICE_QUERY              22
 #define CMD_GET_CHANNEL               31
 #define CMD_SET_CHANNEL               32
+#define CMD_SEND_CONTROL_DATA         55
+
+#define CTL_TYPE_NODE_DISCOVER_REQ    0x80
+#define CTL_TYPE_NODE_DISCOVER_RESP   0x90
 
 #define RESP_CODE_OK                  0
 #define RESP_CODE_ERR                 1
@@ -45,6 +53,7 @@
 #define RESP_CODE_CHANNEL_MSG_RECV    8
 #define RESP_CODE_NO_MORE_MESSAGES    10
 #define RESP_CODE_BATT_AND_STORAGE    12
+#define RESP_CODE_DEVICE_INFO         13
 #define RESP_CODE_CONTACT_MSG_RECV_V3 16
 #define RESP_CODE_CHANNEL_MSG_RECV_V3 17
 #define RESP_CODE_CHANNEL_INFO        18
@@ -52,13 +61,16 @@
 #define PUSH_CODE_ADVERT              0x80
 #define PUSH_CODE_MSG_WAITING         0x83
 #define PUSH_CODE_NEW_ADVERT          0x8A
+#define PUSH_CODE_CONTROL_DATA        0x8E
 
-static struct mc_status  st = { .host = "192.168.1.100", .port = 5000 };
+static struct mc_status  st = { .host = "192.168.1.38", .port = 5000 };
 static struct mc_channel channels[MC_MAX_CHANNELS] = {
     { 0, 1, "Public", { 0 } },
 };
 static struct mc_contact contacts[MC_MAX_CONTACTS];
 static int               contact_n;
+static struct mc_nearby  nearby[MC_MAX_NEARBY];
+static int               nearby_n;
 static struct mc_msg     msgs[MC_MAX_MSGS];
 static int               msg_n;
 static volatile uint32_t seq_no;
@@ -71,6 +83,9 @@ static volatile int req_discover;
 static volatile int req_advert;
 static volatile int file_loaded;
 static volatile int file_save_req;
+static volatile int log_loaded;
+static volatile int log_save_req;
+static volatile int in_self_test;
 
 /* Outbound message slot (GUI / console -> wifi_task) */
 static volatile int tx_pending;
@@ -83,16 +98,23 @@ static uint8_t      set_ch_idx;
 static char         set_ch_name[MC_NAME_MAX];
 static uint8_t      set_ch_secret[16];
 
-/* wifi_task private TCP state */
-static int      sock = -1;
-static int      sock_connecting;
-static uint32_t retry_at, last_sync_at, discover_flood_at;
+/* wifi_task private TCP & protocol state */
+static int            sock = -1;
+static int            sock_connecting;
+static SlSockAddrIn_t conn_sa;
+static int            got_self_info;
+static int            app_start_retries;
+static uint32_t       app_start_at;
+static uint32_t       retry_at, last_sync_at, last_rx_at, discover_adv_at, discover_until;
+static uint32_t discover_tag;
+static uint32_t ch_fetch_at;
+static int            ch_fetch_next = -1;     /* 0..15 while syncing channel table */
+static int            contacts_after_ch;      /* send CMD_GET_CONTACTS once channels done */
 static uint8_t  rx_buf[320];
 static int      rx_state;               /* 0=wait '>', 1=len_lo, 2=len_hi, 3=payload */
 static uint16_t rx_want, rx_got;
 static uint8_t  tx_frame[200];
 static int      want_next_msg;
-static int      ch_fetch_next = -1;     /* 0..7 while syncing channel table */
 
 static uint32_t now_ms(void)
 {
@@ -123,33 +145,42 @@ static void wr_u32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)((v >> 24) & 0xFF);
 }
 
-/* ------------------------------------------------------------ compact SHA-256 (#hashtag PSK) */
-
+/* Compact single-block SHA-256 (<= 55 bytes) for #hashtag & private keys */
 static const uint32_t mc_sha_k[64] = {
-    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
-    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
-    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
-    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
-    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
-    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
-    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
-    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
+    0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
+    0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
+    0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
+    0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
+    0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
+    0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
+    0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
+    0x90befffaU, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
 };
 
-static uint32_t ror32(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
-
-static void sha256_short(const uint8_t *in, unsigned len, uint8_t out[32])
+static uint32_t ror32(uint32_t x, unsigned n)
 {
+    return (x >> n) | (x << (32u - n));
+}
+
+static void sha256_short(const uint8_t *msg, unsigned len, uint8_t out[32])
+{
+    uint8_t blk[64];
+    uint32_t w[64];
     uint32_t h[8] = {
         0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
         0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
     };
-    uint8_t blk[64];
-    uint32_t w[64];
-
-    if (len > 55) len = 55;
+    if (len > 55u) len = 55u;
     memset(blk, 0, sizeof blk);
-    memcpy(blk, in, len);
+    memcpy(blk, msg, len);
     blk[len] = 0x80u;
     uint32_t bits = len * 8u;
     blk[60] = (uint8_t)(bits >> 24);
@@ -159,13 +190,14 @@ static void sha256_short(const uint8_t *in, unsigned len, uint8_t out[32])
 
     for (int i = 0; i < 16; i++)
         w[i] = ((uint32_t)blk[4 * i] << 24) | ((uint32_t)blk[4 * i + 1] << 16)
-             | ((uint32_t)blk[4 * i + 2] << 8) | blk[4 * i + 3];
+             | ((uint32_t)blk[4 * i + 2] << 8) | (uint32_t)blk[4 * i + 3];
     for (int i = 16; i < 64; i++) {
         uint32_t s0 = ror32(w[i - 15], 7) ^ ror32(w[i - 15], 18) ^ (w[i - 15] >> 3);
         uint32_t s1 = ror32(w[i - 2], 17) ^ ror32(w[i - 2], 19) ^ (w[i - 2] >> 10);
         w[i] = w[i - 16] + s0 + w[i - 7] + s1;
     }
-    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+    uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+    uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
     for (int i = 0; i < 64; i++) {
         uint32_t S1 = ror32(e, 6) ^ ror32(e, 11) ^ ror32(e, 25);
         uint32_t ch = (e & f) ^ ((~e) & g);
@@ -222,12 +254,13 @@ static int send_frame(const uint8_t *payload, int len)
     tx_frame[1] = (uint8_t)(len & 0xFF);
     tx_frame[2] = (uint8_t)((len >> 8) & 0xFF);
     memcpy(tx_frame + 3, payload, (size_t)len);
-    int total = len + 3, off = 0;
+    int total = len + 3, off = 0, tries = 0;
     while (off < total) {
         _i16 r = sl_Send((_i16)sock, tx_frame + off, (_i16)(total - off), 0);
         if (r > 0) {
             off += r;
-        } else if (r == SL_ERROR_BSD_EAGAIN) {
+            tries = 0;
+        } else if (r == SL_ERROR_BSD_EAGAIN && ++tries < 40) {
             vTaskDelay(pdMS_TO_TICKS(5));
         } else {
             return -1;
@@ -236,12 +269,15 @@ static int send_frame(const uint8_t *payload, int len)
     return 0;
 }
 
-static void send_app_start(void)
+static void send_device_query_and_start(void)
 {
+    uint8_t q[2] = { CMD_DEVICE_QUERY, 3 };
+    send_frame(q, 2);
+
     uint8_t p[16];
     memset(p, 0, sizeof p);
     p[0] = CMD_APP_START;
-    p[1] = 3;                           /* protocol v3 (with SNR in msg frames) */
+    p[1] = 3;                           /* protocol v3+ (with SNR in msg frames) */
     memcpy(p + 8, "Open705", 7);
     send_frame(p, 15);
 }
@@ -270,6 +306,20 @@ static void send_get_channel(uint8_t idx)
     send_frame(p, 2);
 }
 
+static void send_node_discover_req(uint32_t tag)
+{
+    /* Official MeshCore 0-hop Node Discover Request (MyMesh.cpp):
+     *   [CMD_SEND_CONTROL_DATA(55), CTL_TYPE_NODE_DISCOVER_REQ(0x80),
+     *    filter(0x1E = CHAT|REPEATER|ROOM|SENSOR), tag(u32 LE), since=0(u32 LE)] */
+    uint8_t p[11];
+    p[0] = CMD_SEND_CONTROL_DATA;
+    p[1] = CTL_TYPE_NODE_DISCOVER_REQ;
+    p[2] = 0x1Eu;
+    wr_u32(p + 3, tag);
+    wr_u32(p + 7, 0u);
+    send_frame(p, 11);
+}
+
 /* ------------------------------------------------------------ protocol decode */
 
 static void copy_clean_str(char *dst, int dst_sz, const uint8_t *src, int src_len)
@@ -283,6 +333,20 @@ static void copy_clean_str(char *dst, int dst_sz, const uint8_t *src, int src_le
             dst[o++] = (char)c;
     }
     dst[o] = 0;
+}
+
+static void find_contact_name(const uint8_t pub6[6], char out[MC_NAME_MAX])
+{
+    taskENTER_CRITICAL();
+    for (int i = 0; i < contact_n; i++) {
+        if (memcmp(contacts[i].pubkey, pub6, 6) == 0) {
+            format(out, MC_NAME_MAX, "%s", contacts[i].name);
+            taskEXIT_CRITICAL();
+            return;
+        }
+    }
+    taskEXIT_CRITICAL();
+    format(out, MC_NAME_MAX, "%02X%02X%02X", pub6[0], pub6[1], pub6[2]);
 }
 
 static void upsert_contact(const uint8_t *p, int len)
@@ -319,32 +383,55 @@ static void upsert_contact(const uint8_t *p, int len)
     }
     if (found >= 0) {
         contacts[found] = c;
+    } else if (contact_n < MC_MAX_CONTACTS) {
+        contacts[contact_n++] = c;
     } else {
-        if (contact_n < MC_MAX_CONTACTS)
-            contact_n++;
-        for (int i = contact_n - 1; i > 0; i--)
-            contacts[i] = contacts[i - 1];
-        contacts[0] = c;
+        contacts[MC_MAX_CONTACTS - 1] = c;
+    }
+    /* Refresh matching nearby entry name if discovered before contacts arrived */
+    for (int i = 0; i < nearby_n; i++) {
+        if (memcmp(nearby[i].pubkey, c.pubkey, 6) == 0)
+            format(nearby[i].name, sizeof nearby[i].name, "%s", c.name);
     }
     seq_no++;
     taskEXIT_CRITICAL();
 }
 
-static void find_contact_name(const uint8_t key6[6], char out[MC_NAME_MAX])
+static void upsert_nearby(const uint8_t pub6[6], uint8_t type, int8_t snr_in_x4,
+                          int8_t snr_out_x4, int8_t rssi)
 {
+    struct mc_nearby nb;
+    memset(&nb, 0, sizeof nb);
+    memcpy(nb.pubkey, pub6, 6);
+    nb.type = type ? type : MC_TYPE_REPEATER;
+    nb.snr_in_x4 = snr_in_x4;
+    nb.snr_out_x4 = snr_out_x4;
+    nb.rssi = rssi;
+    nb.tick_ms = now_ms();
+    find_contact_name(pub6, nb.name);
+
     taskENTER_CRITICAL();
-    for (int i = 0; i < contact_n; i++) {
-        if (memcmp(contacts[i].pubkey, key6, 6) == 0) {
-            format(out, MC_NAME_MAX, "%s", contacts[i].name);
-            taskEXIT_CRITICAL();
-            return;
+    int found = -1;
+    for (int i = 0; i < nearby_n; i++) {
+        if (memcmp(nearby[i].pubkey, pub6, 6) == 0) {
+            found = i;
+            break;
         }
     }
+    if (found >= 0) {
+        nearby[found] = nb;
+    } else if (nearby_n < MC_MAX_NEARBY) {
+        nearby[nearby_n++] = nb;
+    } else {
+        for (int i = MC_MAX_NEARBY - 1; i > 0; i--)
+            nearby[i] = nearby[i - 1];
+        nearby[0] = nb;
+    }
+    seq_no++;
     taskEXIT_CRITICAL();
-    format(out, MC_NAME_MAX, "%02X%02X%02X", key6[0], key6[1], key6[2]);
 }
 
-static void push_msg(const struct mc_msg *m)
+static void push_msg(const struct mc_msg *m, int persist)
 {
     taskENTER_CRITICAL();
     if (msg_n < MC_MAX_MSGS)
@@ -358,6 +445,8 @@ static void push_msg(const struct mc_msg *m)
         st.tx_msgs++;
     seq_no++;
     taskEXIT_CRITICAL();
+    if (persist && !in_self_test)
+        log_save_req = 1;
 }
 
 static void handle_frame(const uint8_t *p, int len)
@@ -370,9 +459,15 @@ static void handle_frame(const uint8_t *p, int len)
     if (code == RESP_CODE_SELF_INFO && len >= 58) {
         int32_t la = rd_i32(p + 36);
         int32_t lo = rd_i32(p + 40);
+        uint32_t freq = rd_u32(p + 48);
+        /* MeshCore MyMesh.cpp sends freq in kHz (e.g. 869618); normalize to Hz */
+        if (freq > 0 && freq < 10000000u)
+            freq *= 1000u;
+        got_self_info = 1;
+        app_start_at = 0;
         taskENTER_CRITICAL();
         st.tx_dbm = p[2];
-        st.freq_hz = rd_u32(p + 48);
+        st.freq_hz = freq;
         st.bw_hz = rd_u32(p + 52);
         st.sf = p[56];
         st.cr = p[57];
@@ -387,9 +482,10 @@ static void handle_frame(const uint8_t *p, int len)
         seq_no++;
         taskEXIT_CRITICAL();
         if (sock >= 0 && !sock_connecting) {
-            send_get_contacts();
             send_get_batt();
             ch_fetch_next = 0;
+            ch_fetch_at = now_ms() + 80u;
+            contacts_after_ch = 1;
             want_next_msg = 1;
         }
         return;
@@ -427,6 +523,20 @@ static void handle_frame(const uint8_t *p, int len)
         return;
     }
 
+    /* Official 0-hop Node Discover Response (MyMesh.cpp onControlDataRecv):
+     *   p[0]=0x8E, p[1]=snr_in*4, p[2]=rssi, p[3]=path_len,
+     *   p[4]=(0x90 | node_type), p[5]=snr_out*4, p[6..9]=tag, p[10..]=pubkey */
+    if (code == PUSH_CODE_CONTROL_DATA && len >= 16) {
+        if ((p[4] & 0xF0u) == CTL_TYPE_NODE_DISCOVER_RESP) {
+            uint8_t ntype = p[4] & 0x0Fu;
+            int8_t snr_in = (int8_t)p[1];
+            int8_t rssi = (int8_t)p[2];
+            int8_t snr_out = (int8_t)p[5];
+            upsert_nearby(p + 10, ntype, snr_in, snr_out, rssi);
+        }
+        return;
+    }
+
     if (code == PUSH_CODE_MSG_WAITING) {
         want_next_msg = 1;
         return;
@@ -453,7 +563,7 @@ static void handle_frame(const uint8_t *p, int len)
         if (toff < len)
             copy_clean_str(m.text, sizeof m.text, p + toff, len - toff);
         m.tick_ms = now_ms();
-        push_msg(&m);
+        push_msg(&m, 1);
         want_next_msg = 1;
         return;
     }
@@ -489,7 +599,7 @@ static void handle_frame(const uint8_t *p, int len)
             format(m.text, sizeof m.text, "%s", raw);
         }
         m.tick_ms = now_ms();
-        push_msg(&m);
+        push_msg(&m, 1);
         want_next_msg = 1;
         return;
     }
@@ -541,14 +651,34 @@ static void close_sock(enum mc_state next_state, const char *msg)
         sock = -1;
     }
     sock_connecting = 0;
+    got_self_info = 0;
+    app_start_at = 0;
+    app_start_retries = 0;
     rx_state = 0;
     want_next_msg = 0;
     ch_fetch_next = -1;
-    discover_flood_at = 0;
+    discover_adv_at = 0;
     taskENTER_CRITICAL();
     st.state = next_state;
     if (msg)
         format(st.info, sizeof st.info, "%s", msg);
+    seq_no++;
+    taskEXIT_CRITICAL();
+}
+
+static void on_tcp_connected(uint32_t now)
+{
+    sock_connecting = 0;
+    got_self_info = 0;
+    app_start_retries = 0;
+    /* Give Heltec SerialWifiInterface 150 ms to accept client before APP_START */
+    app_start_at = now + 150u;
+    last_sync_at = now;
+    last_rx_at = now;
+    LOGI("TCP connected to %s:%u", st.host, (unsigned)st.port);
+    taskENTER_CRITICAL();
+    st.state = MC_CONNECTED;
+    format(st.info, sizeof st.info, "Connecte %s:%u", st.host, (unsigned)st.port);
     seq_no++;
     taskEXIT_CRITICAL();
 }
@@ -586,23 +716,15 @@ static void start_connect(void)
     SlSockNonblocking_t nb = { .NonBlockingEnabled = 1 };
     sl_SetSockOpt(s, SL_SOL_SOCKET, SL_SO_NONBLOCKING, &nb, sizeof nb);
 
-    SlSockAddrIn_t sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sin_family = SL_AF_INET;
-    sa.sin_port = sl_Htons(port);
-    sa.sin_addr.s_addr = sl_Htonl(ip);
+    memset(&conn_sa, 0, sizeof conn_sa);
+    conn_sa.sin_family = SL_AF_INET;
+    conn_sa.sin_port = sl_Htons(port);
+    conn_sa.sin_addr.s_addr = sl_Htonl(ip);
 
-    _i16 r = sl_Connect(s, (SlSockAddr_t *)&sa, sizeof sa);
-    if (r == 0) {
+    _i16 r = sl_Connect(s, (SlSockAddr_t *)&conn_sa, sizeof conn_sa);
+    if (r == 0 || r == SL_ERROR_BSD_EISCONN) {
         sock = s;
-        sock_connecting = 0;
-        taskENTER_CRITICAL();
-        st.state = MC_CONNECTED;
-        format(st.info, sizeof st.info, "Connecte %s:%u", host, (unsigned)port);
-        seq_no++;
-        taskEXIT_CRITICAL();
-        send_app_start();
-        last_sync_at = now_ms();
+        on_tcp_connected(now_ms());
     } else if (r == SL_ERROR_BSD_EALREADY || r == SL_ERROR_BSD_EAGAIN) {
         sock = s;
         sock_connecting = 1;
@@ -635,21 +757,17 @@ int meshcore_poll(int wifi_connected)
     }
 
     if (sock_connecting) {
-        SlFdSet_t wfds;
-        SlTimeval_t tv = { 0, 0 };
-        SL_SOCKET_FD_ZERO(&wfds);
-        SL_SOCKET_FD_SET(sock, &wfds);
-        _i16 sr = sl_Select((_i16)(sock + 1), 0, &wfds, 0, &tv);
-        if (sr > 0 && SL_SOCKET_FD_ISSET(sock, &wfds)) {
-            sock_connecting = 0;
-            taskENTER_CRITICAL();
-            st.state = MC_CONNECTED;
-            format(st.info, sizeof st.info, "Connecte %s:%u", st.host, (unsigned)st.port);
-            seq_no++;
-            taskEXIT_CRITICAL();
-            send_app_start();
-            last_sync_at = now;
+        /* TI SimpleLink requires polling sl_Connect() on non-blocking sockets
+         * until it returns 0 (SL_RET_CODE_OK) or SL_ERROR_BSD_EISCONN. */
+        _i16 r = sl_Connect((_i16)sock, (SlSockAddr_t *)&conn_sa, sizeof conn_sa);
+        if (r == 0 || r == SL_ERROR_BSD_EISCONN) {
+            on_tcp_connected(now);
             return 1;
+        }
+        if (r != SL_ERROR_BSD_EALREADY && r != SL_ERROR_BSD_EAGAIN) {
+            close_sock(MC_ERROR, "Refus TCP (port 5000)");
+            retry_at = now + MC_RETRY_MS;
+            return 0;
         }
         if ((int32_t)(now - retry_at) >= 0) {
             close_sock(MC_ERROR, "Timeout TCP (port 5000)");
@@ -658,12 +776,30 @@ int meshcore_poll(int wifi_connected)
         return 0;
     }
 
-    /* Paced channel list sync (0..7) */
-    if (ch_fetch_next >= 0 && ch_fetch_next < MC_MAX_CHANNELS) {
+    /* Handshake: send CMD_DEVICE_QUERY + CMD_APP_START after short settle delay,
+     * and retry up to 3 times if RESP_CODE_SELF_INFO does not arrive. */
+    if (!got_self_info && app_start_at && (int32_t)(now - app_start_at) >= 0) {
+        send_device_query_and_start();
+        if (++app_start_retries < 4)
+            app_start_at = now + 2000u;
+        else
+            app_start_at = 0;
+    }
+
+    /* Paced channel list sync (0..15, 60 ms spacing to respect Heltec send_queue),
+     * followed by CMD_GET_CONTACTS once all channel slots have been queried. */
+    if (ch_fetch_next >= 0 && ch_fetch_next < MC_MAX_CHANNELS &&
+        (int32_t)(now - ch_fetch_at) >= 0) {
         send_get_channel((uint8_t)ch_fetch_next);
         ch_fetch_next++;
-        if (ch_fetch_next >= MC_MAX_CHANNELS)
+        ch_fetch_at = now + 60u;
+        if (ch_fetch_next >= MC_MAX_CHANNELS) {
             ch_fetch_next = -1;
+            if (contacts_after_ch) {
+                contacts_after_ch = 0;
+                send_get_contacts();
+            }
+        }
     }
 
     /* Handle queued outgoing actions */
@@ -673,27 +809,29 @@ int meshcore_poll(int wifi_connected)
     }
     if (req_sync) {
         req_sync = 0;
-        send_get_contacts();
+        if (!got_self_info)
+            send_device_query_and_start();
         send_get_batt();
         ch_fetch_next = 0;
+        ch_fetch_at = now + 80u;
+        contacts_after_ch = 1;
         send_sync_next();
         last_sync_at = now;
     }
     if (req_discover) {
         req_discover = 0;
-        /* Step 1: zero-hop local advert to wake immediate LoRa neighbours */
-        uint8_t p0[2] = { CMD_SEND_SELF_ADVERT, 0 };
-        send_frame(p0, 2);
-        send_get_contacts();
+        /* Step 1: Official 0-hop Node Discover Request (nodes reply via PUSH 0x8E) */
+        send_node_discover_req(discover_tag);
         send_get_batt();
         ch_fetch_next = 0;
-        /* Step 2: follow up with flood advert 1.5 s later to discover repeaters */
-        discover_flood_at = now + 1500u;
+        ch_fetch_at = now + 100u;
+        /* Step 2: 1.5 s later, send 0-hop self-advert + refresh contacts table */
+        discover_adv_at = now + 1500u;
     }
-    if (discover_flood_at && (int32_t)(now - discover_flood_at) >= 0) {
-        discover_flood_at = 0;
-        uint8_t p1[2] = { CMD_SEND_SELF_ADVERT, 1 };
-        send_frame(p1, 2);
+    if (discover_adv_at && (int32_t)(now - discover_adv_at) >= 0) {
+        discover_adv_at = 0;
+        uint8_t p0[2] = { CMD_SEND_SELF_ADVERT, 0 };
+        send_frame(p0, 2);
         send_get_contacts();
     }
     if (req_advert) {
@@ -714,7 +852,8 @@ int meshcore_poll(int wifi_connected)
         set_ch_pending = 0;
         taskEXIT_CRITICAL();
         if (send_frame(p, 50) == 0) {
-            send_get_channel(idx);
+            ch_fetch_next = idx;
+            ch_fetch_at = now + 80u;
         }
     }
     if (tx_pending) {
@@ -743,7 +882,7 @@ int meshcore_poll(int wifi_connected)
                 format(m.sender, sizeof m.sender, "MOI");
                 format(m.text, sizeof m.text, "%s", body);
                 m.tick_ms = now;
-                push_msg(&m);
+                push_msg(&m, 1);
             }
         }
     }
@@ -751,27 +890,139 @@ int meshcore_poll(int wifi_connected)
     /* Periodic background sync + battery poll */
     if (now - last_sync_at > MC_SYNC_MS) {
         last_sync_at = now;
+        if (!got_self_info)
+            send_device_query_and_start();
         send_sync_next();
         send_get_batt();
     }
 
-    /* Non-blocking TCP receive */
-    uint8_t tmp[192];
-    _i16 n = sl_Recv((_i16)sock, tmp, sizeof tmp, 0);
-    if (n > 0) {
-        feed_bytes(tmp, n);
-        return 1;
+    /* Non-blocking TCP receive: drain aggressively so 350-contact bursts never stall */
+    static uint8_t tmp[512];
+    int got_any = 0;
+    for (int iter = 0; iter < 16; iter++) {
+        _i16 n = sl_Recv((_i16)sock, tmp, sizeof tmp, 0);
+        if (n > 0) {
+            last_rx_at = now;
+            feed_bytes(tmp, n);
+            got_any = 1;
+        } else if (n == 0 || (n < 0 && n != SL_ERROR_BSD_EAGAIN)) {
+            close_sock(MC_ERROR, "Liaison perdue, reconnexion...");
+            retry_at = now + MC_RETRY_MS;
+            break;
+        } else {
+            break;
+        }
     }
-    if (n == 0 || (n < 0 && n != SL_ERROR_BSD_EAGAIN)) {
-        close_sock(MC_ERROR, "Liaison perdue, reconnexion...");
-        retry_at = now + MC_RETRY_MS;
+    if (sock >= 0 && !got_any && (now - last_rx_at) > MC_RX_WD_MS) {
+        close_sock(MC_ERROR, "Inactif, reconnexion...");
+        retry_at = now + 1000u;
     }
-    return 0;
+    return got_any;
 }
 
-/* ------------------------------------------------------------ SD config */
+/* ------------------------------------------------------------ SD config & 20-msg journal */
 
-static uint8_t cfg_buf[256] __attribute__((aligned(4)));
+static uint8_t cfg_buf[256]  __attribute__((aligned(4)));
+static uint8_t log_buf[3584] __attribute__((aligned(4)));
+
+static int parse_int(const char *s)
+{
+    int neg = 0, v = 0;
+    if (*s == '-') { neg = 1; s++; }
+    while (*s >= '0' && *s <= '9') {
+        v = v * 10 + (*s - '0');
+        s++;
+    }
+    return neg ? -v : v;
+}
+
+static void load_msg_log(void)
+{
+    uint32_t cluster = 0, sz = 0;
+    if (fat_find_in(ic705_dir, MC_LOG_FILE, 0, &cluster, &sz) ||
+        sz == 0 || sz >= sizeof log_buf ||
+        fat_load(cluster, sz, log_buf, sizeof log_buf))
+        return;
+
+    log_buf[sz] = 0;
+    char *p = (char *)log_buf;
+    struct mc_msg tmp[MC_LOG_KEEP];
+    int n = 0;
+    while (*p && n < MC_LOG_KEEP) {
+        char *nl = p;
+        while (*nl && *nl != '\n' && *nl != '\r') nl++;
+        char saved = *nl;
+        *nl = 0;
+
+        /* Format: is_ch|is_tx|ch_idx|snr_x4|sender|text */
+        char *f[6];
+        int nf = 0;
+        char *q = p;
+        f[nf++] = q;
+        while (*q && nf < 6) {
+            if (*q == '|') {
+                *q = 0;
+                f[nf++] = q + 1;
+            }
+            q++;
+        }
+        if (nf == 6 && f[5][0]) {
+            struct mc_msg *m = &tmp[n];
+            memset(m, 0, sizeof *m);
+            m->is_channel = (uint8_t)(parse_int(f[0]) != 0);
+            m->is_tx = (uint8_t)(parse_int(f[1]) != 0);
+            m->channel_idx = (uint8_t)(parse_int(f[2]) & 0x0F);
+            m->snr_x4 = (int8_t)parse_int(f[3]);
+            format(m->sender, sizeof m->sender, "%s", f[4]);
+            format(m->text, sizeof m->text, "%s", f[5]);
+            n++;
+        }
+
+        if (!saved) break;
+        p = nl + 1;
+        while (*p == '\r' || *p == '\n') p++;
+    }
+    if (n > 0) {
+        taskENTER_CRITICAL();
+        if (msg_n == 0) {
+            for (int i = 0; i < n; i++)
+                msgs[i] = tmp[i];
+            msg_n = n;
+            seq_no++;
+        }
+        taskEXIT_CRITICAL();
+        LOGI("loaded %d messages from %s", n, MC_LOG_FILE);
+    }
+}
+
+static void save_msg_log(void)
+{
+    struct mc_msg snap[MC_LOG_KEEP];
+    int n = 0;
+    taskENTER_CRITICAL();
+    n = msg_n < MC_LOG_KEEP ? msg_n : MC_LOG_KEEP;
+    for (int i = 0; i < n; i++)
+        snap[i] = msgs[i];
+    taskEXIT_CRITICAL();
+
+    int o = 0;
+    for (int i = 0; i < n && o < (int)sizeof(log_buf) - 180; i++) {
+        char s_clean[MC_NAME_MAX], t_clean[MC_TEXT_MAX];
+        int k;
+        for (k = 0; snap[i].sender[k] && k < MC_NAME_MAX - 1; k++)
+            s_clean[k] = (snap[i].sender[k] == '|') ? ' ' : snap[i].sender[k];
+        s_clean[k] = 0;
+        for (k = 0; snap[i].text[k] && k < MC_TEXT_MAX - 1; k++)
+            t_clean[k] = (snap[i].text[k] == '|') ? ' ' : snap[i].text[k];
+        t_clean[k] = 0;
+        o += format((char *)log_buf + o, (unsigned)(sizeof(log_buf) - (unsigned)o),
+                    "%u|%u|%u|%d|%s|%s\n",
+                    (unsigned)snap[i].is_channel, (unsigned)snap[i].is_tx,
+                    (unsigned)snap[i].channel_idx, (int)snap[i].snr_x4,
+                    s_clean, t_clean);
+    }
+    fat_write(ic705_dir, MC_LOG_FILE, log_buf, (uint32_t)o, MC_FILE_DATE, 0);
+}
 
 void meshcore_card_poll(void)
 {
@@ -818,6 +1069,10 @@ void meshcore_card_poll(void)
             }
         }
     }
+    if (!log_loaded) {
+        log_loaded = 1;
+        load_msg_log();
+    }
     if (file_save_req) {
         file_save_req = 0;
         char host[MC_HOST_MAX];
@@ -831,6 +1086,10 @@ void meshcore_card_poll(void)
         int n = format((char *)cfg_buf, sizeof cfg_buf,
                        "HOST=%s\nPORT=%u\nAUTO=%d\n", host, (unsigned)port, auto_c);
         fat_write(ic705_dir, MC_CFG_FILE, cfg_buf, (uint32_t)n, MC_FILE_DATE, 0);
+    }
+    if (log_save_req) {
+        log_save_req = 0;
+        save_msg_log();
     }
 }
 
@@ -876,7 +1135,25 @@ void meshcore_sync(void)
 
 void meshcore_discover(void)
 {
+    uint32_t now = now_ms();
+    taskENTER_CRITICAL();
+    nearby_n = 0;
+    discover_tag = (now ^ (seq_no * 2654435761u) ^ 0x5A3C91E7u) | 1u;
+    discover_until = now + 15000u;
+    seq_no++;
+    taskEXIT_CRITICAL();
     req_discover = 1;
+}
+
+int meshcore_discover_remaining_s(void)
+{
+    uint32_t until = discover_until;
+    if (!until)
+        return 0;
+    int32_t rem = (int32_t)(until - now_ms());
+    if (rem <= 0)
+        return 0;
+    return (int)((rem + 999) / 1000);
 }
 
 int meshcore_send_channel(uint8_t ch_idx, const char *text)
@@ -900,8 +1177,18 @@ void meshcore_clear(void)
 {
     taskENTER_CRITICAL();
     msg_n = 0;
+    nearby_n = 0;
+    discover_until = 0;
+    if (st.state != MC_CONNECTED) {
+        st.self_name[0] = 0;
+        st.freq_hz = 0;
+        st.batt_mv = 0;
+        contact_n = 0;
+    }
     seq_no++;
     taskEXIT_CRITICAL();
+    if (!in_self_test)
+        log_save_req = 1;
 }
 
 int meshcore_channel_get(int idx, struct mc_channel *out)
@@ -922,6 +1209,17 @@ int meshcore_channel_count(void)
     taskENTER_CRITICAL();
     for (int i = 0; i < MC_MAX_CHANNELS; i++)
         if (channels[i].active)
+            c++;
+    taskEXIT_CRITICAL();
+    return c;
+}
+
+int meshcore_channel_msg_count(uint8_t idx)
+{
+    int c = 0;
+    taskENTER_CRITICAL();
+    for (int i = 0; i < msg_n; i++)
+        if (msgs[i].is_channel && msgs[i].channel_idx == idx)
             c++;
     taskEXIT_CRITICAL();
     return c;
@@ -972,6 +1270,19 @@ int meshcore_next_channel(void)
     return next;
 }
 
+static int find_free_channel_slot(const char *match_name)
+{
+    if (match_name) {
+        for (int i = 1; i < MC_MAX_CHANNELS; i++)
+            if (channels[i].active && strcmp(channels[i].name, match_name) == 0)
+                return i;
+    }
+    for (int i = 1; i < MC_MAX_CHANNELS; i++)
+        if (!channels[i].active)
+            return i;
+    return MC_MAX_CHANNELS - 1;
+}
+
 int meshcore_add_hashtag_channel(const char *raw_name)
 {
     if (!raw_name || !raw_name[0])
@@ -983,7 +1294,7 @@ int meshcore_add_hashtag_channel(const char *raw_name)
     for (int i = 0; raw_name[i] && o < MC_NAME_MAX - 1; i++) {
         char c = raw_name[i];
         if (c >= 'A' && c <= 'Z')
-            c = (char)(c - 'A' + 'a');  /* MeshCore #hashtag names are lowercase */
+            c = (char)(c - 'A' + 'a');
         if (c != ' ')
             norm[o++] = c;
     }
@@ -994,33 +1305,14 @@ int meshcore_add_hashtag_channel(const char *raw_name)
     uint8_t hash[32];
     sha256_short((const uint8_t *)norm, (unsigned)o, hash);
 
-    /* Find matching slot or first free slot 1..7 */
-    int slot = -1;
     taskENTER_CRITICAL();
-    for (int i = 1; i < MC_MAX_CHANNELS; i++) {
-        if (channels[i].active && strcmp(channels[i].name, norm) == 0) {
-            slot = i;
-            break;
-        }
-    }
-    if (slot < 0) {
-        for (int i = 1; i < MC_MAX_CHANNELS; i++) {
-            if (!channels[i].active) {
-                slot = i;
-                break;
-            }
-        }
-    }
-    if (slot < 0)
-        slot = MC_MAX_CHANNELS - 1;
-
+    int slot = find_free_channel_slot(norm);
     set_ch_idx = (uint8_t)slot;
     memset(set_ch_name, 0, sizeof set_ch_name);
     format(set_ch_name, sizeof set_ch_name, "%s", norm);
     memcpy(set_ch_secret, hash, 16);
     set_ch_pending = 1;
 
-    /* Optimistically populate local table & select it */
     channels[slot].idx = (uint8_t)slot;
     channels[slot].active = 1;
     format(channels[slot].name, sizeof channels[slot].name, "%s", norm);
@@ -1028,6 +1320,60 @@ int meshcore_add_hashtag_channel(const char *raw_name)
     st.active_ch = (uint8_t)slot;
     seq_no++;
     taskEXIT_CRITICAL();
+    return slot;
+}
+
+int meshcore_add_private_channel(const char *raw_name, char *hex_out, int hex_sz)
+{
+    if (!raw_name || !raw_name[0])
+        return -1;
+    char clean[MC_NAME_MAX];
+    int o = 0;
+    for (int i = 0; raw_name[i] && o < MC_NAME_MAX - 1; i++) {
+        char c = raw_name[i];
+        if (c >= 32 && c < 127)
+            clean[o++] = c;
+    }
+    clean[o] = 0;
+    if (o == 0)
+        return -1;
+
+    /* Mix runtime entropy + name through SHA-256 to derive a 128-bit secret */
+    uint8_t seed[48];
+    uint8_t hash[32];
+    memset(seed, 0, sizeof seed);
+    wr_u32(seed + 0, now_ms());
+    wr_u32(seed + 4, seq_no);
+    wr_u32(seed + 8, st.rx_frames ^ ((uint32_t)st.batt_mv << 16));
+    wr_u32(seed + 12, discover_tag ^ 0xA57C31F9u);
+    int cl = o > 32 ? 32 : o;
+    memcpy(seed + 16, clean, (size_t)cl);
+    sha256_short(seed, (unsigned)(16 + cl), hash);
+
+    taskENTER_CRITICAL();
+    int slot = find_free_channel_slot(clean);
+    set_ch_idx = (uint8_t)slot;
+    memset(set_ch_name, 0, sizeof set_ch_name);
+    format(set_ch_name, sizeof set_ch_name, "%s", clean);
+    memcpy(set_ch_secret, hash, 16);
+    set_ch_pending = 1;
+
+    channels[slot].idx = (uint8_t)slot;
+    channels[slot].active = 1;
+    format(channels[slot].name, sizeof channels[slot].name, "%s", clean);
+    memcpy(channels[slot].secret, hash, 16);
+    st.active_ch = (uint8_t)slot;
+    seq_no++;
+    taskEXIT_CRITICAL();
+
+    if (hex_out && hex_sz >= 33) {
+        static const char hx[] = "0123456789abcdef";
+        for (int k = 0; k < 16; k++) {
+            hex_out[k * 2]     = hx[hash[k] >> 4];
+            hex_out[k * 2 + 1] = hx[hash[k] & 15];
+        }
+        hex_out[32] = 0;
+    }
     return slot;
 }
 
@@ -1071,6 +1417,27 @@ int meshcore_del_channel(int idx)
     seq_no++;
     taskEXIT_CRITICAL();
     return 0;
+}
+
+int meshcore_nearby_count(void)
+{
+    int n;
+    taskENTER_CRITICAL();
+    n = nearby_n;
+    taskEXIT_CRITICAL();
+    return n;
+}
+
+int meshcore_nearby_get(int idx, struct mc_nearby *out)
+{
+    int ok = 0;
+    taskENTER_CRITICAL();
+    if (idx >= 0 && idx < nearby_n) {
+        *out = nearby[idx];
+        ok = 1;
+    }
+    taskEXIT_CRITICAL();
+    return ok;
 }
 
 int meshcore_contact_count(void)
@@ -1133,17 +1500,18 @@ int meshcore_self_test(void)
 {
     uint8_t f[160];
 
+    in_self_test = 1;
     rx_state = 0;
 
-    /* 1. Synthetic RESP_CODE_SELF_INFO */
+    /* 1. Synthetic RESP_CODE_SELF_INFO with kHz frequency (869618 = 869.618 MHz) */
     memset(f, 0, sizeof f);
     f[0] = RESP_CODE_SELF_INFO;
     f[1] = 1; f[2] = 22; f[3] = 22;
     wr_u32(f + 36, (uint32_t)47470000);
     wr_u32(f + 40, (uint32_t)550000);
-    wr_u32(f + 48, 869525000u);
-    wr_u32(f + 52, 250000u);
-    f[56] = 10; f[57] = 5;
+    wr_u32(f + 48, 869618u);            /* real MeshCore kHz format */
+    wr_u32(f + 52, 62500u);
+    f[56] = 8; f[57] = 8;
     memcpy(f + 58, "Heltec-V3", 9);
     inject_wire_frame(f, 67);
 
@@ -1181,18 +1549,30 @@ int meshcore_self_test(void)
     wr_u32(f + 140, (uint32_t)600000);
     inject_wire_frame(f, 148);
 
-    /* 5. Synthetic RESP_CODE_CHANNEL_MSG_RECV_V3 on #france (ch 1) */
+    /* 5. Synthetic PUSH_CODE_CONTROL_DATA (0x8E) 0-hop Node Discover Response */
+    memset(f, 0, sizeof f);
+    f[0] = PUSH_CODE_CONTROL_DATA;
+    f[1] = (uint8_t)(int8_t)(7 * 4);    /* RX SNR +7 dB */
+    f[2] = (uint8_t)(int8_t)(-88);      /* RSSI -88 dBm */
+    f[3] = 0;
+    f[4] = CTL_TYPE_NODE_DISCOVER_RESP | MC_TYPE_REPEATER;
+    f[5] = (uint8_t)(int8_t)(5 * 4);    /* TX SNR +5 dB */
+    wr_u32(f + 6, 0x12345678u);
+    f[10] = 0xAA; f[11] = 0xBB; f[12] = 0xCC; f[13] = 0x11; f[14] = 0x22; f[15] = 0x33;
+    inject_wire_frame(f, 42);
+
+    /* 6. Synthetic RESP_CODE_CHANNEL_MSG_RECV_V3 on #france (ch 1) */
     memset(f, 0, sizeof f);
     f[0] = RESP_CODE_CHANNEL_MSG_RECV_V3;
     f[1] = (uint8_t)(int8_t)(8 * 4);
-    f[4] = 1;                           /* #france */
+    f[4] = 1;
     f[5] = 1;
     const char *cmsg = "Seb-Mobile: Test canal #france OK!";
     int cl = (int)strlen(cmsg);
     memcpy(f + 11, cmsg, (size_t)cl);
     inject_wire_frame(f, 11 + cl);
 
-    /* 6. Synthetic RESP_CODE_CONTACT_MSG_RECV_V3 */
+    /* 7. Synthetic RESP_CODE_CONTACT_MSG_RECV_V3 */
     memset(f, 0, sizeof f);
     f[0] = RESP_CODE_CONTACT_MSG_RECV_V3;
     f[1] = (uint8_t)(int8_t)(10 * 4);
@@ -1203,11 +1583,14 @@ int meshcore_self_test(void)
     memcpy(f + 16, dmsg, (size_t)dl);
     inject_wire_frame(f, 16 + dl);
 
+    in_self_test = 0;
+
     struct mc_status s;
     meshcore_get_status(&s);
-    if (s.sf != 10 || s.freq_hz != 869525000u || s.batt_mv != 4120)
+    if (s.sf != 8 || s.freq_hz != 869618000u || s.batt_mv != 4120)
         return -1;
-    if (meshcore_channel_count() < 2 || meshcore_contact_count() < 1 || meshcore_msg_count() < 2)
+    if (meshcore_channel_count() < 2 || meshcore_contact_count() < 1 ||
+        meshcore_nearby_count() < 1 || meshcore_msg_count() < 2)
         return -2;
     struct mc_msg m;
     if (!meshcore_msg_get(0, &m) || m.is_channel != 0)
