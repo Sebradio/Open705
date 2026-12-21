@@ -10,7 +10,7 @@
 #include "sd.h"
 #include "map_sd.h"
 
-#define MAP_MAX_CLUSTERS 2048           /* up to 64 MB on 32 KB-cluster FAT32 */
+#define MAP_MAX_CLUSTERS 4096           /* up to 64 MB on 16 KB clusters / 128 MB on 32 KB clusters */
 #define MAP_CHUNK_SECS   8              /* 4 KB row chunk buffer (16 rows of 128x2 B) */
 
 struct map_hdr {

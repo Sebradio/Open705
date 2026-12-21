@@ -1,13 +1,13 @@
 {
-  "version": "v0.8.0-aprs-osm",
-  "title": "Open705 by Sebradio v0.8.0 — APRS 1200 bauds RX/TX & Carte OpenStreetMap hors-ligne",
+  "version": "v0.8.1-aprs-usb-maps",
+  "title": "Open705 by Sebradio v0.8.1 — Gros transferts USB 128K, Audio APRS, Auto-fréq APRS/POCSAG & Cartes IGN/Topo/API",
   "updated": "2026-12-21",
-  "notes": "Mode APRS 1200 bauds complet (MODE page 3, Bell 202 AFSK + AX.25) : reception et decodage des positions (non compressees, Base-91 compressees et Mic-E), emission de balises GPS via le recepteur GNSS interne de l'IC-705 (bouton BALISE ou PTT), calcul distance/azimut et liste des stations recues. Visionneuse de cartes libres OpenStreetMap hors-ligne sur l'ecran de l'IC-705 lisant les tuiles RGB565 directement depuis la carte SD (\\IC-705\\MAP.BIN, 0 Ko de cache permanent en RAM) + nouvel onglet 'Carte APRS (OSM)' dans l'interface Web USB pour selectionner une zone, generer MAP.BIN et l'envoyer par USB. Inclut aussi toutes les nouveautes v0.7.x (CTCSS FM TX/RX, Waterfall/Spectre, Analyseur SWR graphique, POCSAG alphanumerique). Mettez a jour APP.BIN et DSPPROG.BIN.",
+  "notes": "Correctif majeur transferts USB gros fichiers (MAP.BIN jusqu'a 48-64 Mo) : ecriture SD par blocs de 128 Ko au lieu de 1 Mo pour supprimer les coupures/bus resets USB Windows + MAP_MAX_CLUSTERS=4096. Zoom automatique dans la plage de MAP.BIN a l'ouverture de la carte APRS. Nouveau bouton SON (ON/OFF, respectant le squelch SQL) pour ecouter ou couper le son des trames APRS 1200 bauds. Calage automatique sur 144.800 MHz au passage en mode APRS et 173.525 MHz en mode POCSAG (librement modifiable au VFO). Interface Web USB : ajout de IGN France Plan v2 (gratuit, sans cle), OpenTopoMap Relief (gratuit, sans cle), Thunderforest / MapTiler avec champ Cle API optionnelle et rayons jusqu'a 1500 km. Mettez a jour APP.BIN (et BOOT.BIN pour le transfert 128 Ko en mode boot).",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1248880,
+      "size": 1250476,
       "default": true
     },
     {

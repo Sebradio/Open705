@@ -41,6 +41,7 @@ extern char    aprs_sym_code;           /* default '[' (portable/human) or '>' (
 extern int32_t aprs_manual_lat_e6;      /* used if no live GPS fix (0 = none) */
 extern int32_t aprs_manual_lon_e6;
 extern int     aprs_auto_min;           /* 0 = off, 5, 10, 15 min periodic beacon */
+extern volatile int aprs_audio_mon;     /* 1 = play 1200 baud APRS audio on speaker (SQL gated) */
 
 /* Thread-safe accessors (GUI / console) */
 int      aprs_station_count(void);

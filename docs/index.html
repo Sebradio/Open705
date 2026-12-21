@@ -728,13 +728,25 @@
               </select>
             </div>
             <div class="ed-field">
-              <label for="map-style">Style de carte libre</label>
+              <label for="map-style">Style de carte</label>
               <select id="map-style" class="input-select">
-                <option value="voyager" selected>CartoDB Voyager (clair, lisible)</option>
-                <option value="dark">CartoDB Dark Matter (mode nuit)</option>
-                <option value="osm">OpenStreetMap Standard</option>
+                <option value="voyager" selected>CartoDB Voyager (clair, sans clé)</option>
+                <option value="dark">CartoDB Dark Matter (nuit, sans clé)</option>
+                <option value="ign">IGN France Plan v2 (gratuit, sans clé)</option>
+                <option value="topo">OpenTopoMap Relief (gratuit, sans clé)</option>
+                <option value="osm">OpenStreetMap Standard (sans clé)</option>
+                <option value="tf_outdoors">Thunderforest Outdoors (clé API)</option>
+                <option value="tf_landscape">Thunderforest Landscape (clé API)</option>
+                <option value="mt_outdoor">MapTiler Outdoor (clé API)</option>
+                <option value="mt_sat">MapTiler Satellite (clé API)</option>
               </select>
             </div>
+          </div>
+
+          <div class="row-inline" id="map-apikey-row" style="gap:8px;margin-bottom:8px;flex-wrap:wrap">
+            <label for="map-apikey" class="field-label" style="white-space:nowrap">Clé API (optionnelle) :</label>
+            <input type="password" id="map-apikey" class="input-text mono" style="flex:1;min-width:170px" placeholder="Clé Thunderforest ou MapTiler (mémorisée localement)">
+            <button type="button" id="btn-map-key-toggle" class="btn btn-ghost btn-sm" title="Afficher / masquer la clé">👁️</button>
           </div>
 
           <div class="row-inline" style="flex-wrap:wrap;gap:12px;margin-bottom:10px">
@@ -811,6 +823,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=8"></script>
+  <script src="./app.js?v=9"></script>
 </body>
 </html>

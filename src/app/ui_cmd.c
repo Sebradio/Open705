@@ -905,6 +905,11 @@ static int cmd_aprs(int argc, char **argv)
         say("aprs beacon tx requested\n");
         return CMD_OK;
     }
+    if (argc >= 2 && same_text(argv[0], "audio")) {
+        aprs_audio_mon = (same_text(argv[1], "on") || same_text(argv[1], "1")) ? 1 : 0;
+        say("aprs audio %s\n", aprs_audio_mon ? "on" : "off");
+        return CMD_OK;
+    }
     if (argc >= 1 && same_text(argv[0], "test")) {
         int ok = voc_aprs_self_test();
         say("aprs loopback self-test: %s (rx_frames=%lu rx_pos=%lu stations=%d)\n",
@@ -949,7 +954,7 @@ const struct remote_command ui_commands[] = {
     { "station", "[call CALL] [dmr ID] [p25 ID] [nxdn ID]", 0, "read or set My Station callsign and digital IDs (SETTINGS.BIN)", cmd_station },
     { "dmr", "[lead MS|tdma on|off]", 0, "DMR repeater timing: lead-time compensation (0..180 ms), TDMA RF gating, BS downlink status", cmd_dmr },
     { "pocsag", "[clear]", 0, "POCSAG 512/1200/2400 clear alphanumeric messages and decoder stats", cmd_pocsag },
-    { "aprs", "[clear|tx|test|reload|map]", 0, "APRS 1200 baud RX/TX stations, self-test, and offline OSM MAP.BIN status", cmd_aprs },
+    { "aprs", "[clear|tx|test|reload|map|audio on|off]", 0, "APRS 1200 baud RX/TX stations, audio monitor, self-test, and offline OSM MAP.BIN", cmd_aprs },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };

@@ -2120,10 +2120,21 @@
     return { x: Math.max(0, Math.min(n - 1, x)), y: Math.max(0, Math.min(n - 1, y)) };
   }
 
+  function styleNeedsKey(style) {
+    return style.startsWith("tf_") || style.startsWith("mt_");
+  }
+
   function tileUrl(style, z, x, y) {
     const sub = ["a", "b", "c"][(x + y) % 3];
+    const key = ($("map-apikey")?.value || "").trim();
     if (style === "dark") return `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
+    if (style === "ign") return `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/png&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}`;
+    if (style === "topo") return `https://${sub}.tile.opentopomap.org/${z}/${x}/${y}.png`;
     if (style === "osm") return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+    if (style === "tf_outdoors") return `https://tile.thunderforest.com/outdoors/${z}/${x}/${y}.png?apikey=${encodeURIComponent(key)}`;
+    if (style === "tf_landscape") return `https://tile.thunderforest.com/landscape/${z}/${x}/${y}.png?apikey=${encodeURIComponent(key)}`;
+    if (style === "mt_outdoor") return `https://api.maptiler.com/maps/outdoor-v2/256/${z}/${x}/${y}.png?key=${encodeURIComponent(key)}`;
+    if (style === "mt_sat") return `https://api.maptiler.com/maps/hybrid/256/${z}/${x}/${y}.jpg?key=${encodeURIComponent(key)}`;
     return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
   }
 
@@ -2207,8 +2218,34 @@
   }
 
   if ($("btn-map-build")) {
+    try {
+      const savedKey = localStorage.getItem("open705_map_apikey");
+      if (savedKey && $("map-apikey")) $("map-apikey").value = savedKey;
+    } catch (_) {}
+
+    const syncApiKeyUi = () => {
+      const st = $("map-style").value;
+      const key = ($("map-apikey")?.value || "").trim();
+      if (styleNeedsKey(st) && !key) {
+        $("map-status").textContent = "Ce style nécessite une clé API gratuite (Thunderforest ou MapTiler) dans le champ ci-dessus — ou choisissez Voyager / IGN France / OpenTopoMap (sans clé).";
+      }
+    };
+
+    if ($("map-apikey")) {
+      $("map-apikey").addEventListener("input", () => {
+        try { localStorage.setItem("open705_map_apikey", $("map-apikey").value.trim()); } catch (_) {}
+      });
+      $("map-apikey").addEventListener("change", () => { syncApiKeyUi(); drawPreviewCenter(); });
+    }
+    if ($("btn-map-key-toggle")) {
+      $("btn-map-key-toggle").addEventListener("click", () => {
+        const inp = $("map-apikey");
+        if (inp) inp.type = inp.type === "password" ? "text" : "password";
+      });
+    }
+
     ["map-lat", "map-lon", "map-radius", "map-style"].forEach((id) => {
-      $(id).addEventListener("change", () => { updateMapEstimate(); drawPreviewCenter(); });
+      $(id).addEventListener("change", () => { updateMapEstimate(); syncApiKeyUi(); drawPreviewCenter(); });
     });
     document.querySelectorAll(".map-z").forEach((c) => c.addEventListener("change", updateMapEstimate));
 
@@ -2247,6 +2284,10 @@
       const { lat, lon, zooms, list } = computeTileList();
       if (!list.length) { $("map-status").textContent = "Sélectionnez au moins un niveau de zoom."; return; }
       const style = $("map-style").value;
+      if (styleNeedsKey(style) && !($("map-apikey")?.value || "").trim()) {
+        $("map-status").textContent = "Clé API requise pour ce style (collez votre clé Thunderforest/MapTiler ou choisissez un style sans clé : Voyager, IGN France, OpenTopoMap).";
+        return;
+      }
       const picked = list.slice(0, MAP_MAX_TILES);
       picked.sort((a, b) => (a.z - b.z) || (a.x - b.x) || (a.y - b.y));
 

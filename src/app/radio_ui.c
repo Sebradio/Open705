@@ -700,12 +700,21 @@ static const char *where_text(void)
 
 static void mode_chosen(int mode)
 {
+    uint32_t hz = tuned();
+
     if (mode == RADIO_MODES) {
         ui_popup_close();
         menu_ui_open_dvgw();
         return;
     }
-    radio_request(tuned(), mode);
+    if (mode == RADIO_APRS && tuned_mode() != RADIO_APRS) {
+        hz = 144800000u;                /* EU APRS 144.800 MHz (freely tunable afterwards) */
+        mem_clear_active();
+    } else if (mode == RADIO_POCSAG && tuned_mode() != RADIO_POCSAG) {
+        hz = 173525000u;                /* POCSAG 173.525 MHz (freely tunable afterwards) */
+        mem_clear_active();
+    }
+    radio_request(hz, mode);
     apply_vfo_ctcss(mode);
 }
 
@@ -2808,13 +2817,23 @@ static void pocsag_overlay_sync(void)
 }
 
 /* ---- Live APRS overlay over scope area (shown in RADIO_APRS) ---- */
-static lv_obj_t *aprs_box, *aprs_hdr, *aprs_row[3];
+static lv_obj_t *aprs_box, *aprs_hdr, *aprs_row[3], *aprs_son_btn, *aprs_son_lbl;
 static uint32_t aprs_seq_shown;
 
 static void on_aprs_open_map(lv_event_t *e)
 {
     (void)e;
     menu_ui_open_aprs();
+}
+
+static void on_aprs_son(lv_event_t *e)
+{
+    (void)e;
+    aprs_audio_mon = !aprs_audio_mon;
+    if (aprs_son_btn)
+        ui_tile_style(aprs_son_btn, aprs_audio_mon ? UI_TILE_CYAN : UI_TILE_NORMAL);
+    if (aprs_son_lbl)
+        lv_label_set_text(aprs_son_lbl, aprs_audio_mon ? "SON ON" : "SON");
 }
 
 static void on_aprs_tx_beacon(lv_event_t *e)
@@ -2836,20 +2855,28 @@ static void aprs_overlay_create(void)
     ui_panel_style(aprs_box, 6, 0x0A1018, 0x101A26, UI_GREEN);
     lv_obj_add_flag(aprs_box, LV_OBJ_FLAG_HIDDEN);
 
-    aprs_hdr = ui_text(aprs_box, &ui_font_semi_12, UI_GREEN, "APRS 1200 AFSK   RX:0  TX:0");
+    aprs_hdr = ui_text(aprs_box, &ui_font_semi_12, UI_GREEN, "APRS 1200   RX:0  TX:0");
     lv_obj_set_pos(aprs_hdr, 8, 5);
 
-    b1 = ui_box(aprs_box, 286, 3, 96, 22);
+    aprs_son_btn = ui_box(aprs_box, 224, 3, 62, 22);
+    ui_tile_style(aprs_son_btn, aprs_audio_mon ? UI_TILE_CYAN : UI_TILE_NORMAL);
+    lv_obj_add_flag(aprs_son_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(aprs_son_btn, 4);
+    lv_obj_add_event_cb(aprs_son_btn, on_aprs_son, LV_EVENT_CLICKED, 0);
+    aprs_son_lbl = ui_text(aprs_son_btn, &ui_font_semi_12, UI_FG, aprs_audio_mon ? "SON ON" : "SON");
+    lv_obj_center(aprs_son_lbl);
+
+    b1 = ui_box(aprs_box, 290, 3, 94, 22);
     ui_tile_style(b1, UI_TILE_CYAN);
     lv_obj_add_flag(b1, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(b1, 6);
+    lv_obj_set_ext_click_area(b1, 4);
     lv_obj_add_event_cb(b1, on_aprs_open_map, LV_EVENT_CLICKED, 0);
     lv_obj_center(ui_text(b1, &ui_font_bold_16, UI_FG, "CARTE OSM"));
 
     b2 = ui_box(aprs_box, 388, 3, 78, 22);
     ui_tile_style(b2, UI_TILE_NORMAL);
     lv_obj_add_flag(b2, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(b2, 6);
+    lv_obj_set_ext_click_area(b2, 4);
     lv_obj_add_event_cb(b2, on_aprs_tx_beacon, LV_EVENT_CLICKED, 0);
     lv_obj_center(ui_text(b2, &ui_font_bold_16, UI_FG, "BALISE"));
 
@@ -2873,6 +2900,16 @@ static void aprs_overlay_sync(void)
         return;
     }
     lv_obj_remove_flag(aprs_box, LV_OBJ_FLAG_HIDDEN);
+    {
+        static int last_son = -1;
+        if (aprs_audio_mon != last_son) {
+            last_son = aprs_audio_mon;
+            if (aprs_son_btn)
+                ui_tile_style(aprs_son_btn, aprs_audio_mon ? UI_TILE_CYAN : UI_TILE_NORMAL);
+            if (aprs_son_lbl)
+                lv_label_set_text(aprs_son_lbl, aprs_audio_mon ? "SON ON" : "SON");
+        }
+    }
     uint32_t seq = aprs_seq(), txb = aprs_stats.tx_beacons;
     if (seq == aprs_seq_shown && txb == last_tx)
         return;

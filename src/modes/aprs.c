@@ -13,6 +13,7 @@
 #include "board.h"
 #include "dsp_math.h"
 #include "gps.h"
+#include "radio.h"
 #include "settings.h"
 #include "modes.h"
 #include "aprs.h"
@@ -35,6 +36,7 @@ char    aprs_sym_code  = '[';           /* human/portable */
 int32_t aprs_manual_lat_e6;
 int32_t aprs_manual_lon_e6;
 int     aprs_auto_min;
+volatile int aprs_audio_mon;            /* 0 = silent (default), 1 = monitor AFSK audio */
 
 /* ---- thread-safe station table and packet ring ---- */
 static struct aprs_station stations[APRS_MAX_STATIONS];
@@ -267,13 +269,19 @@ static int parse_mice_pos(const uint8_t dst7[7], const char *info, int len,
     return 1;
 }
 
+static int str_eq(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
 static void upsert_station(const char *call, int has_pos, int32_t lat_e6, int32_t lon_e6,
                            char sym_t, char sym_c, const char *comment, int cmt_len)
 {
     int idx = -1;
 
     for (int i = 0; i < n_stations; i++) {
-        if (same_text(stations[i].call, call)) {
+        if (str_eq(stations[i].call, call)) {
             idx = i;
             break;
         }
@@ -485,11 +493,37 @@ static void aprs_rx_start(void)
 
 static void aprs_rx_samples(const int16_t *x, int n)
 {
+    static int16_t mon_buf[96];
+    static int mon_cnt, dec_acc, dec_n;
+    int mon = aprs_audio_mon && dv_pcm;
+    if (mon && radio.sql >= 127) {
+        int t = (radio.sql - 127) * 16383 >> 7;
+        if (radio.smeter < 0 || radio_smeter_scaled(radio.smeter) <= t)
+            mon = 0;
+    }
+
     for (int i = 0; i < n; i++) {
         float s = (float)x[i];
         rx.dc += 0.01f * (s - rx.dc);
-        rx.buf[rx.pos] = s - rx.dc;
+        float hp = s - rx.dc;
+        rx.buf[rx.pos] = hp;
         rx.pos = (rx.pos + 1) % AFSK_SPB;
+
+        if (mon) {
+            dec_acc += (int)hp;
+            if (++dec_n >= 3) {         /* 24 kHz -> 8 kHz audio */
+                int v = dec_acc / 5;    /* comfortable listening level */
+                if (v > 28000) v = 28000;
+                if (v < -28000) v = -28000;
+                mon_buf[mon_cnt++] = (int16_t)v;
+                dec_acc = 0;
+                dec_n = 0;
+                if (mon_cnt >= 80) {
+                    dv_pcm(mon_buf, mon_cnt);
+                    mon_cnt = 0;
+                }
+            }
+        }
 
         float im = 0.0f, qm = 0.0f, is = 0.0f, qs = 0.0f;
         int p = rx.pos;

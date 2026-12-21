@@ -20,7 +20,7 @@
 #define GIVE_UP  (5 * TICKS_PER_SEC)    /* no data for this long: the host left */
 #define DEFAULT_DATE 0x5B87             /* 2025-12-07, for a put without one */
 #define GR2_BASE REG32(0xFCFF770C)      /* VDC5: the frame buffer on show */
-#define PIECE    0x100000u              /* a big put: written a MB at a time */
+#define PIECE    0x20000u               /* a big put: 128 KB at a time (~100 ms SD pause, keeps USB alive) */
 
 static struct {
     int active;

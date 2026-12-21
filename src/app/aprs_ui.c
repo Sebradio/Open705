@@ -18,14 +18,14 @@
 #include "map_sd.h"
 #include "aprs_ui.h"
 
-enum { K_TX, K_ZM, K_ZP, K_GPS, K_VIEW, K_RET };
+enum { K_TX, K_ZM, K_ZP, K_GPS, K_SON, K_VIEW, K_RET };
 
 #define MINI_ROWS 3
 #define LIST_ROWS 7
 
 static struct {
     lv_obj_t *root, *canvas, *sidebar, *list_box;
-    lv_obj_t *gps_lbl, *stat_lbl, *view_lbl;
+    lv_obj_t *gps_lbl, *stat_lbl, *view_lbl, *son_btn, *son_lbl;
     lv_obj_t *mini_btn[MINI_ROWS], *mini_lbl[MINI_ROWS];
     lv_obj_t *list_lbl[LIST_ROWS];
     void (*exit_cb)(void);
@@ -35,12 +35,23 @@ static struct {
     int list_scroll;
     uint32_t last_map_seq;
     uint32_t last_aprs_seq;
+    uint16_t last_map_tiles;
     int init_done;
 } u;
 
 static void request_redraw(void)
 {
     map_sd_request(u.zoom, u.lat_e6, u.lon_e6);
+}
+
+static void clamp_zoom_to_map(const struct map_info *mi)
+{
+    if (!mi->ready)
+        return;
+    if (u.zoom < mi->min_zoom || u.zoom > mi->max_zoom) {
+        u.zoom = (mi->default_zoom >= mi->min_zoom && mi->default_zoom <= mi->max_zoom)
+                 ? mi->default_zoom : mi->min_zoom;
+    }
 }
 
 static void center_best(void)
@@ -54,13 +65,12 @@ static void center_best(void)
     } else if (mi.ready) {
         u.lat_e6 = mi.center_lat_e6;
         u.lon_e6 = mi.center_lon_e6;
-        if (mi.default_zoom >= 4 && mi.default_zoom <= 15)
-            u.zoom = mi.default_zoom;
     } else {
         /* Default center: France (47.0 N, 2.0 E) */
         u.lat_e6 = 47000000;
         u.lon_e6 = 2000000;
     }
+    clamp_zoom_to_map(&mi);
     request_redraw();
 }
 
@@ -326,6 +336,12 @@ static void on_key(lv_event_t *e)
         }
     } else if (id == K_GPS) {
         center_best();
+    } else if (id == K_SON) {
+        aprs_audio_mon = !aprs_audio_mon;
+        if (u.son_btn)
+            ui_tile_style(u.son_btn, aprs_audio_mon ? UI_TILE_CYAN : UI_TILE_NORMAL);
+        if (u.son_lbl)
+            lv_label_set_text(u.son_lbl, aprs_audio_mon ? "SON ON" : "SON");
     } else if (id == K_VIEW) {
         u.list_mode = !u.list_mode;
         sync_view_mode();
@@ -368,6 +384,9 @@ void aprs_ui_build(lv_obj_t *root, int top, void (*exit_cb)(void))
         center_best();
         u.init_done = 1;
     } else {
+        struct map_info mi;
+        map_sd_get_info(&mi);
+        clamp_zoom_to_map(&mi);
         request_redraw();
     }
 
@@ -415,11 +434,13 @@ void aprs_ui_build(lv_obj_t *root, int top, void (*exit_cb)(void))
 
     /* Bottom control bar */
     ky = h - 36;
-    make_btn(root, 4,   ky, 96, 32, K_TX,   "BALISE", UI_TILE_CYAN, 0);
-    make_btn(root, 106, ky, 48, 32, K_ZM,   "Z-",     UI_TILE_NORMAL, 0);
-    make_btn(root, 160, ky, 48, 32, K_ZP,   "Z+",     UI_TILE_NORMAL, 0);
-    make_btn(root, 214, ky, 72, 32, K_GPS,  "GPS",    UI_TILE_NORMAL, 0);
-    make_btn(root, 292, ky, 92, 32, K_VIEW, "LISTE",  UI_TILE_NORMAL, &u.view_lbl);
+    make_btn(root, 4,   ky, 80, 32, K_TX,   "BALISE", UI_TILE_CYAN, 0);
+    make_btn(root, 88,  ky, 38, 32, K_ZM,   "Z-",     UI_TILE_NORMAL, 0);
+    make_btn(root, 130, ky, 38, 32, K_ZP,   "Z+",     UI_TILE_NORMAL, 0);
+    make_btn(root, 172, ky, 52, 32, K_GPS,  "GPS",    UI_TILE_NORMAL, 0);
+    u.son_btn = make_btn(root, 228, ky, 74, 32, K_SON, aprs_audio_mon ? "SON ON" : "SON",
+                         aprs_audio_mon ? UI_TILE_CYAN : UI_TILE_NORMAL, &u.son_lbl);
+    make_btn(root, 306, ky, 72, 32, K_VIEW, "LISTE",  UI_TILE_NORMAL, &u.view_lbl);
     ui_return_icon(make_btn(root, LV_HOR_RES - 8 - UI_POPUP_RETURN_W, ky,
                             UI_POPUP_RETURN_W, 32, K_RET, "", UI_TILE_NORMAL, 0));
 
@@ -453,6 +474,13 @@ void aprs_ui_update(void)
     if (!u.root)
         return;
     map_sd_get_info(&mi);
+    if (mi.ready && mi.n_tiles != u.last_map_tiles) {
+        u.last_map_tiles = mi.n_tiles;
+        int prev_z = u.zoom;
+        clamp_zoom_to_map(&mi);
+        if (u.zoom != prev_z)
+            request_redraw();
+    }
     if (mi.rendered_seq != u.last_map_seq) {
         u.last_map_seq = mi.rendered_seq;
         if (u.canvas)
@@ -472,7 +500,7 @@ void aprs_ui_update(void)
 void aprs_ui_closed(void)
 {
     u.root = u.canvas = u.sidebar = u.list_box = 0;
-    u.gps_lbl = u.stat_lbl = u.view_lbl = 0;
+    u.gps_lbl = u.stat_lbl = u.view_lbl = u.son_btn = u.son_lbl = 0;
     for (int i = 0; i < MINI_ROWS; i++)
         u.mini_btn[i] = u.mini_lbl[i] = 0;
     for (int i = 0; i < LIST_ROWS; i++)
