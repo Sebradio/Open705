@@ -35,6 +35,8 @@ extern volatile int scope_dv_n;
  * discriminator while receiving, the transmit audio while transmitting,
  * at the rates of the 73 word (src/modes/modes.h). Handed to scope_rx_sample (from
  * scope_poll(), the radio task) if set. */
+#define SCOPE_TAG_IQ_I 0x15
+#define SCOPE_TAG_IQ_Q 0x16
 #define SCOPE_TAG_RX  0x1D
 #define SCOPE_TAG_MIC 0x1E
 extern void (*scope_rx_sample)(int tag, int16_t s);

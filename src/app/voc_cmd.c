@@ -76,14 +76,16 @@
 #include "tetra.h"
 #include "pocsag.h"
 #include "aprs.h"
+#include "acars.h"
+#include "vdl2.h"
 
 #define VOC_STACK   8192                /* words: 32 KB */
 #define BENCH_MAX   3000                /* frames: 60 s of voice */
 #define QUEUE_LEN   32                  /* jobs waiting: 0.6 s of frames */
 #define RX_KEEP     1500                /* frames kept: 30 s */
 
-enum { JOB_FRAME, JOB_BENCH, JOB_CLEAR, JOB_TEST, JOB_APRS_TEST, JOB_DMR_BURST, JOB_YSF_FRAME,
-       JOB_P25_U88, JOB_NXDN_FRAME };
+enum { JOB_FRAME, JOB_BENCH, JOB_CLEAR, JOB_TEST, JOB_APRS_TEST, JOB_ACARS_TEST, JOB_VDL2_TEST,
+       JOB_DMR_BURST, JOB_YSF_FRAME, JOB_P25_U88, JOB_NXDN_FRAME };
 
 #define FRAME_MAX   18                  /* bytes: IMBE's */
 #define JOB_MAX     120                 /* largest queued payload: YSF air frame */
@@ -102,6 +104,8 @@ static int bench_frames;
 static struct voc_bench_result bench;
 static int32_t test_sum[2];             /* "voc test": IMBE, Codec 2 */
 static volatile int aprs_test_res;
+static volatile int acars_test_res;
+static volatile int vdl2_test_res;
 
 /* the frames received */
 static struct {
@@ -166,8 +170,32 @@ static int tx_sent;                     /* the mode has sent all: 1 in this batc
 static uint32_t tx_off_at;
 
 /* scope_rx.c's hook (the dsp task) */
+static int16_t iq_hold_i;
+static int     iq_hold_ok;
+
 static void link_sample(int tag, int16_t s)
 {
+    if (tag == SCOPE_TAG_IQ_I) {
+        iq_hold_i = s;
+        iq_hold_ok = 1;
+        return;
+    }
+    if (tag == SCOPE_TAG_IQ_Q) {
+        if (!iq_hold_ok)
+            return;
+        iq_hold_ok = 0;
+        if (LINK_RING - (ring_rx.wr - ring_rx.rd) < 2) {
+            link.lost += 2;
+            return;
+        }
+        ring_rx.x[ring_rx.wr & (LINK_RING - 1)] = iq_hold_i;
+        ring_rx.x[(ring_rx.wr + 1u) & (LINK_RING - 1)] = s;
+        __asm__ volatile("" ::: "memory");
+        ring_rx.wr += 2;
+        link.rx += 2;
+        return;
+    }
+
     struct link_ring *r = tag == SCOPE_TAG_RX ? &ring_rx : &ring_mic;
 
     if (r->wr - r->rd >= LINK_RING) {
@@ -197,6 +225,8 @@ static const struct dv_mode *mode_of(int m)
     case RADIO_TETRA: return &dv_tetra;
     case RADIO_POCSAG: return &dv_pocsag;
     case RADIO_APRS: return &dv_aprs;
+    case RADIO_ACARS: return &dv_acars;
+    case RADIO_VDL2: return &dv_vdl2;
     default: return 0;
     }
 }
@@ -295,6 +325,11 @@ static void link_run(void)
     while ((n = (int)(ring_rx.wr - ring_rx.rd)) > 0) {
         if (n > 256)
             n = 256;
+        if (m == &dv_vdl2) {
+            n &= ~1;
+            if (n <= 0)
+                break;
+        }
         for (int i = 0; i < n; i++)
             x[i] = ring_rx.x[(ring_rx.rd + (uint32_t)i) & (LINK_RING - 1)];
         __asm__ volatile("" ::: "memory");
@@ -590,6 +625,14 @@ static void voc_task(void *arg)
             break;
         case JOB_APRS_TEST:
             aprs_test_res = aprs_self_test();
+            xTaskNotifyGive(voc_waiter);
+            break;
+        case JOB_ACARS_TEST:
+            acars_test_res = acars_self_test();
+            xTaskNotifyGive(voc_waiter);
+            break;
+        case JOB_VDL2_TEST:
+            vdl2_test_res = vdl2_self_test();
             xTaskNotifyGive(voc_waiter);
             break;
         }
@@ -973,6 +1016,20 @@ int voc_aprs_self_test(void)
     if (!voc_handle)
         return 0;
     return run_job(JOB_APRS_TEST) ? aprs_test_res : 0;
+}
+
+int voc_acars_self_test(void)
+{
+    if (!voc_handle)
+        return -99;
+    return run_job(JOB_ACARS_TEST) ? acars_test_res : -98;
+}
+
+int voc_vdl2_self_test(void)
+{
+    if (!voc_handle)
+        return -99;
+    return run_job(JOB_VDL2_TEST) ? vdl2_test_res : -98;
 }
 
 static int cmd_tetra(int argc, char **argv)

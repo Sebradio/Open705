@@ -101,12 +101,12 @@ MODES      := modes/m17.c modes/m17_core.c modes/m17_demod.c modes/fsk4.c modes/
               modes/tetra/libtetra/l3/tmo_mle.c modes/tetra/libtetra/util/bits.c \
               modes/tetra/openacelp/oa_bits.c modes/tetra/openacelp/oa_dec.c \
               modes/tetra/openacelp/oa_dsp.c modes/tetra/openacelp/oa_tables_tetra.c \
-              modes/pocsag.c modes/aprs.c
+              modes/pocsag.c modes/aprs.c modes/acars.c modes/vdl2.c
 # Wi-Fi: the module's port and task, and TI's host driver
-WIFI       := wifi/nwp.c wifi/wifi.c wifi/netcon.c wifi/web.c wifi/web_page.S wifi/tci.c wifi/tci_server.c wifi/dvgw.c \
+WIFI       := wifi/nwp.c wifi/wifi.c wifi/netcon.c wifi/web.c wifi/web_page.S wifi/tci.c wifi/tci_server.c wifi/dvgw.c wifi/meshcore.c \
               $(addprefix $(SL_SRC)/,device.c driver.c flowcont.c fs.c netapp.c netcfg.c netutil.c nonos.c \
                                      sl_socket.c wlan.c)
-APP_SRC    := app/main.c app/radio_ui.c app/ui_cmd.c app/dsp_files.c app/ids.c app/call_log.c app/call_ui.c app/mem.c app/scan.c app/mem_ui.c app/scan_ui.c app/meter_ui.c app/swr_ui.c app/map_sd.c app/aprs_ui.c app/dvgw_ui.c app/menu_ui.c app/gps_ui.c app/refcal.c app/refcal_ui.c app/wifi_ui.c app/battery_ui.c app/voc_cmd.c $(WIFI) $(VOCODER) $(MODES) $(GUI) $(RTOS) $(COMMON)
+APP_SRC    := app/main.c app/radio_ui.c app/ui_cmd.c app/dsp_files.c app/ids.c app/call_log.c app/call_ui.c app/mem.c app/scan.c app/mem_ui.c app/scan_ui.c app/meter_ui.c app/swr_ui.c app/map_sd.c app/aprs_ui.c app/acars_ui.c app/meshcore_ui.c app/dvgw_ui.c app/menu_ui.c app/gps_ui.c app/refcal.c app/refcal_ui.c app/wifi_ui.c app/battery_ui.c app/voc_cmd.c $(WIFI) $(VOCODER) $(MODES) $(GUI) $(RTOS) $(COMMON)
 
 # the board's link scripts and load addresses; it may change the lists above
 include board/$(BOARD)/build.mk
@@ -130,7 +130,7 @@ $(eval $(call image,BOOT.BIN,$(call objs,$(BOOT_SRC)),$(BOOT_LINK),$(BOOT_LOAD),
 $(eval $(call image,app/APP.BIN,$(call objs,$(APP_SRC)),$(APP_LINK),$(APP_LOAD),$(APP_PACK)))
 
 # others' code as it is, without our warnings
-$(OUT)/obj/third_party/%.o: CFLAGS += -w
+$(OUT)/obj/third_party/%.o: CFLAGS += -w -Wno-implicit-function-declaration
 $(OUT)/obj/modes/tetra/libtetra/%.o: CFLAGS += -w -Imodes/tetra/libtetra
 $(OUT)/obj/modes/tetra/openacelp/%.o: CFLAGS += -w -Imodes/tetra/openacelp
 # the host driver's headers, with our porting/user.h before TI's tree

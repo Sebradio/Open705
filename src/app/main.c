@@ -54,6 +54,7 @@
 #include "watchdog.h"
 #include "wifi.h"
 #include "dvgw.h"
+#include "meshcore.h"
 #include "netcon.h"
 #include "web.h"
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
@@ -496,6 +497,7 @@ static void card_poll(void)
     mem_poll();
     wifi_file_poll();
     dvgw_file_poll();
+    meshcore_card_poll();
     map_sd_poll();
 }
 

@@ -37,6 +37,8 @@
 
 #include "rx.h"
 
+#define LINK_TAG_IQ_I 0x15
+#define LINK_TAG_IQ_Q 0x16
 #define LINK_TAG_RX  0x1D
 #define LINK_TAG_MIC 0x1E
 #define LINK_TAG_AUDIO 0x1A

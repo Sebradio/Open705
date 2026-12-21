@@ -26,6 +26,7 @@
 #include "tci.h"
 #include "tci_server.h"
 #include "dvgw.h"
+#include "meshcore.h"
 #include "nwp.h"
 #include "wifi.h"
 #include <ti/drivers/net/wifi/simplelink.h>
@@ -503,6 +504,8 @@ static void wifi_task(void *arg)
         /* serving the network console: its sl_Select is the wait */
         busy = netcon_poll(st.state == WIFI_CONNECTED);
         if (dvgw_poll(st.state == WIFI_CONNECTED))
+            busy = 1;
+        if (meshcore_poll(st.state == WIFI_CONNECTED))
             busy = 1;
         if (netcon_listening() != con_listening || netcon_client() != con_client) {
             con_listening = netcon_listening();     /* for the WLAN page */

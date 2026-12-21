@@ -16,6 +16,8 @@
 #include "meter_ui.h"
 #include "swr_ui.h"
 #include "aprs_ui.h"
+#include "acars_ui.h"
+#include "meshcore_ui.h"
 #include "radio.h"
 #include "refcal_ui.h"
 #include "remote.h"
@@ -41,7 +43,7 @@
 
 enum icon {
     I_SCOPE, I_AUDIO, I_VOICE, I_METER, I_SWR, I_MEMORY, I_SCAN, I_MPAD, I_RECORD, I_SET,
-    I_DVMEM, I_CS, I_CD, I_REPLY, I_GW, I_PICTURE, I_GPS, I_DTMF, I_PRESET, I_KEYER,
+    I_DVMEM, I_CS, I_CD, I_REPLY, I_GW, I_AVIA, I_GPS, I_DTMF, I_MESH, I_KEYER,
 };
 
 static lv_layer_t *ilayer;
@@ -201,12 +203,10 @@ static void draw_icon(enum icon ic)
         arc(28, 20, 8, 270, 90, 3);
         ln(14, 28, 28, 28, 3);
         break;
-    case I_PICTURE:                     /* a frame and a hill */
-        rect(2, 2, 36, 26, 2, 0);
-        ln(6, 24, 16, 12, 2);
-        ln(16, 12, 24, 20, 2);
-        ln(24, 20, 28, 16, 2);
-        ln(28, 16, 34, 24, 2);
+    case I_AVIA:                        /* airplane silhouette */
+        ln(20, 2, 20, 28, 3);
+        ln(4, 15, 36, 15, 3);
+        ln(13, 26, 27, 26, 2);
         break;
     case I_GPS:                         /* a target */
         arc(20, 15, 11, 0, 360, 2);
@@ -221,10 +221,13 @@ static void draw_icon(enum icon ic)
             for (int c = 0; c < 3; c++)
                 rect(9 + c * 8, 1 + r * 7, 6, 5, 1, 1);
         break;
-    case I_PRESET:                      /* stacked cards */
-        rect(10, 0, 26, 18, 2, 0);
-        rect(6, 6, 26, 18, 2, 0);
-        rect(2, 12, 26, 18, 2, 1);
+    case I_MESH:                        /* 3 interconnected mesh nodes */
+        ln(20, 6, 8, 24, 2);
+        ln(20, 6, 32, 24, 2);
+        ln(8, 24, 32, 24, 2);
+        rect(16, 2, 8, 8, 4, 1);
+        rect(4, 20, 8, 8, 4, 1);
+        rect(28, 20, 8, 8, 4, 1);
         break;
     case I_KEYER:                       /* a paddle from above: two levers, a base */
         rect(4, 20, 32, 10, 2, 1);
@@ -251,7 +254,7 @@ static void on_icon_draw(lv_event_t *e)
 /* ------------------------------------------------------------ what the pages hold */
 
 enum act { A_NONE, A_SCOPE, A_SET, A_HISTORY, A_GPS, A_MYST, A_KEYER,
-           A_AUDIO, A_METER, A_SWR, A_MEMORY, A_SCAN, A_MPAD, A_DVMEM, A_GW };
+           A_AUDIO, A_METER, A_SWR, A_MEMORY, A_SCAN, A_MPAD, A_DVMEM, A_GW, A_ACARS, A_MESHCORE };
 
 struct tile_def {
     const char *name;
@@ -265,8 +268,8 @@ static const struct tile_def menu_tiles[2][10] = {
       { "SCAN", I_SCAN, A_SCAN }, { "MPAD", I_MPAD, A_MPAD }, { "RECORD", I_RECORD, A_NONE },
       { "SET", I_SET, A_SET } },
     { { "DV MEMORY", I_DVMEM, A_DVMEM }, { "CS", I_CS, A_MYST }, { "CD", I_CD, A_HISTORY },
-      { "DV A-RPLY", I_REPLY, A_NONE }, { "DV GW", I_GW, A_GW }, { "PICTURE", I_PICTURE, A_NONE },
-      { "GPS", I_GPS, A_GPS }, { "DTMF", I_DTMF, A_NONE }, { "PRESET", I_PRESET, A_NONE },
+      { "DV A-RPLY", I_REPLY, A_NONE }, { "DV GW", I_GW, A_GW }, { "ACARS/V2", I_AVIA, A_ACARS },
+      { "GPS", I_GPS, A_GPS }, { "DTMF", I_DTMF, A_NONE }, { "MESHCORE", I_MESH, A_MESHCORE },
       { "SET", I_SET, A_SET } },
 };
 /* in CW, in VOICE's place (stock's: CW has no voice memories, KEYER there) */
@@ -307,8 +310,8 @@ enum { Q_SMETER, Q_PAMP, Q_HISTORY, Q_CALL, Q_N };
 /* ------------------------------------------------------------ the pages */
 
 enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME, P_FUNC, P_REF, P_WLAN, P_BATT,
-            P_MYST, P_KEYER, P_MEM, P_DVMEM, P_SCAN, P_METER, P_SWR, P_APRS, P_AUDIO, P_MPAD, P_DISP, P_DVSET,
-            P_BT, P_SDCARD, P_DVGW, P_SCOPE };
+            P_MYST, P_KEYER, P_MEM, P_DVMEM, P_SCAN, P_METER, P_SWR, P_APRS, P_ACARS, P_MESHCORE,
+            P_AUDIO, P_MPAD, P_DISP, P_DVSET, P_BT, P_SDCARD, P_DVGW, P_SCOPE };
 /* the pages that are lists */
 #define IS_LIST(p) ((p) == P_SET || (p) == P_QUICK || (p) == P_TIME || (p) == P_FUNC || (p) == P_MYST || \
                     (p) == P_KEYER || (p) == P_AUDIO || (p) == P_MPAD || (p) == P_DISP || \
@@ -380,6 +383,8 @@ static void act(enum act a, const char *name)
     case A_SCAN: want(P_SCAN); break;
     case A_MPAD: pg.sel = pg.top = 0; want(P_MPAD); break;
     case A_GW: want(P_DVGW); break;
+    case A_ACARS: want(P_ACARS); break;
+    case A_MESHCORE: want(P_MESHCORE); break;
     default:
         lv_snprintf(t, sizeof t, "%s: not yet", name);
         menu_ui_note(t);
@@ -533,6 +538,18 @@ static void build_aprs(void)
 {
     pg.root = frame(0, "APRS CARTE (OSM)");
     aprs_ui_build(pg.root, BAR_H, close_all);
+}
+
+static void build_acars(void)
+{
+    pg.root = frame(0, "ACARS / VDL2 AVIATION");
+    acars_ui_build(pg.root, BAR_H, close_all);
+}
+
+static void build_meshcore(void)
+{
+    pg.root = frame(0, "MESHCORE WI-FI (868 MHz)");
+    meshcore_ui_build(pg.root, BAR_H, close_all);
 }
 
 static void build_menu(int second)
@@ -1405,6 +1422,16 @@ void menu_ui_open_aprs(void)
     want(P_APRS);
 }
 
+void menu_ui_open_acars(void)
+{
+    want(P_ACARS);
+}
+
+void menu_ui_open_meshcore(void)
+{
+    want(P_MESHCORE);
+}
+
 int menu_ui_is_open(void)
 {
     return pg.at != P_NONE;
@@ -1414,7 +1441,7 @@ int menu_ui_input(const struct input_event *e)
 {
     if (pg.at == P_NONE)
         return 0;
-    if (ui_popup_is_open() && pg.at == P_MYST) {        /* the entry over My Station */
+    if (ui_popup_is_open() && (pg.at == P_MYST || pg.at == P_MESHCORE)) {
         if (e->type == INPUT_KEY && e->value && e->id == KEY_EXIT)
             ui_popup_close();
         return 1;
@@ -1444,6 +1471,10 @@ int menu_ui_input(const struct input_event *e)
                 dvgw_ui_dial(counts / 4);
             else if (pg.at == P_APRS)
                 aprs_ui_dial(counts / 4);
+            else if (pg.at == P_ACARS)
+                acars_ui_dial(counts / 4);
+            else if (pg.at == P_MESHCORE)
+                meshcore_ui_dial(counts / 4);
             else if (pg.at == P_REF)
                 refcal_ui_dial(counts / 4);
             else if (IS_LIST(pg.at))
@@ -1472,6 +1503,10 @@ int menu_ui_input(const struct input_event *e)
             want(P_MENU2);
         else if (pg.at == P_DVGW) {
             if (!dvgw_ui_back())
+                close_all();
+        }
+        else if (pg.at == P_MESHCORE) {
+            if (!meshcore_ui_back())
                 close_all();
         }
         else if (pg.at == P_TIME || pg.at == P_FUNC || pg.at == P_BATT || pg.at == P_MYST ||
@@ -1537,6 +1572,10 @@ void menu_ui_update(int dv)
             swr_ui_closed();
         if (pg.at == P_APRS)
             aprs_ui_closed();
+        if (pg.at == P_ACARS)
+            acars_ui_closed();
+        if (pg.at == P_MESHCORE)
+            meshcore_ui_closed();
         if (pg.at == P_DVGW)
             dvgw_ui_closed();
         pg.root = 0;
@@ -1566,6 +1605,10 @@ void menu_ui_update(int dv)
                 build_swr();
             else if (pg.at == P_APRS)
                 build_aprs();
+            else if (pg.at == P_ACARS)
+                build_acars();
+            else if (pg.at == P_MESHCORE)
+                build_meshcore();
             else if (pg.at == P_DVGW)
                 build_dvgw();
             else
@@ -1594,6 +1637,10 @@ void menu_ui_update(int dv)
         swr_ui_update();
     if (pg.at == P_APRS)
         aprs_ui_update();
+    if (pg.at == P_ACARS)
+        acars_ui_update();
+    if (pg.at == P_MESHCORE)
+        meshcore_ui_update();
     if (pg.at == P_DVGW)
         dvgw_ui_update();
 }

@@ -25,6 +25,8 @@ void menu_ui_open_scan(void);           /* KEY_SCAN: open SCAN */
 void menu_ui_open_mpad(void);           /* KEY_MPAD: open MPAD */
 void menu_ui_open_dvgw(void);           /* MODE -> MMDVM: open dedicated MMDVM mode */
 void menu_ui_open_aprs(void);           /* Open full-screen APRS OSM map & station list */
+void menu_ui_open_acars(void);          /* Open full-screen ACARS / VDL2 monitor & map */
+void menu_ui_open_meshcore(void);       /* Open full-screen MeshCore Companion Wi-Fi UI */
 int menu_ui_is_open(void);
 /* the keys and dials while a page is open: 1 if taken */
 int menu_ui_input(const struct input_event *e);

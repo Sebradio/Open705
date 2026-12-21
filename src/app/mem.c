@@ -39,7 +39,7 @@ static uint8_t file_buf[MEM_HEADER + MEM_MAX_ZONES * sizeof(struct mem_zone) +
 
 static const char *const mode_names[RADIO_MODES] = {
     "LSB", "USB", "CW", "CW-R", "RTTY", "AM", "FM", "WFM",
-    "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "TETRA", "POCSAG", "APRS",
+    "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "TETRA", "POCSAG", "APRS", "ACARS", "VDL2",
 };
 
 const char *mem_mode_name(int mode)

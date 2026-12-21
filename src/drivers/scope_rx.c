@@ -344,7 +344,8 @@ static void word(uint32_t w, int par)
         return;
     }
 
-    if ((w >> 24) == SCOPE_TAG_RX || (w >> 24) == SCOPE_TAG_MIC) {
+    if ((w >> 24) == SCOPE_TAG_RX || (w >> 24) == SCOPE_TAG_MIC ||
+        (w >> 24) == SCOPE_TAG_IQ_I || (w >> 24) == SCOPE_TAG_IQ_Q) {
         if (scope_rx_sample)            /* a digital mode's sample (scope_rx.h) */
             scope_rx_sample((int)(w >> 24), (int16_t)(w >> 8));
         return;

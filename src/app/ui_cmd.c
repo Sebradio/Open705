@@ -36,11 +36,14 @@
 #include "watchdog.h"
 #include "wifi.h"
 #include "dvgw.h"
+#include "meshcore.h"
 #include "menu_ui.h"
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
 #include "../modes/dmr.h"
 #include "../modes/pocsag.h"
 #include "../modes/aprs.h"
+#include "../modes/acars.h"
+#include "../modes/vdl2.h"
 #include "map_sd.h"
 
 #define LAYOUT_FILE "LAYOUT.JSN"
@@ -935,6 +938,146 @@ static int cmd_aprs(int argc, char **argv)
     return CMD_OK;
 }
 
+static int cmd_acars(int argc, char **argv)
+{
+    if (argc >= 1 && same_text(argv[0], "clear")) {
+        acars_clear();
+        say("acars cleared\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "map")) {
+        menu_ui_open_acars();
+        say("ok\n");
+        return CMD_OK;
+    }
+    if (argc >= 2 && same_text(argv[0], "audio")) {
+        acars_audio_mon = (same_text(argv[1], "on") || same_text(argv[1], "1")) ? 1 : 0;
+        say("acars audio %s\n", acars_audio_mon ? "on" : "off");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "test")) {
+        int rc = voc_acars_self_test();
+        say("acars loopback self-test: %s (rc=%d rx=%lu fixed=%lu pos=%lu msgs=%d)\n",
+            rc == 0 ? "PASS" : "FAIL", rc,
+            (unsigned long)acars_stats.rx_frames, (unsigned long)acars_stats.rx_fixed,
+            (unsigned long)acars_stats.rx_pos, acars_msg_count());
+        return CMD_OK;
+    }
+    int n = acars_msg_count();
+    say("acars: rx=%lu crc_bad=%lu fixed=%lu pos=%lu craft=%d msgs=%d audio=%s\n",
+        (unsigned long)acars_stats.rx_frames, (unsigned long)acars_stats.rx_crc_bad,
+        (unsigned long)acars_stats.rx_fixed, (unsigned long)acars_stats.rx_pos,
+        acars_craft_count(), n, acars_audio_mon ? "on" : "off");
+    for (int i = 0; i < n && i < 10; i++) {
+        struct acars_msg m;
+        if (acars_msg_get(i, &m))
+            say("  #%d [%s] %s/%s (%s) pos=%d: %s\n", i + 1,
+                m.src == AV_SRC_VDL2 ? "VDL2" : (m.src == AV_SRC_GSIF ? "GSIF" : "ACARS"),
+                m.reg[0] ? m.reg : "-", m.flight[0] ? m.flight : "-",
+                m.label, m.has_pos, m.text);
+    }
+    return CMD_OK;
+}
+
+static int cmd_vdl2(int argc, char **argv)
+{
+    if (argc >= 1 && same_text(argv[0], "clear")) {
+        acars_clear();
+        say("vdl2/acars cleared\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "map")) {
+        menu_ui_open_acars();
+        say("ok\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "test")) {
+        int rc = voc_vdl2_self_test();
+        say("vdl2 loopback self-test: %s (rc=%d pre=%lu hdr=%lu rs_ok=%lu rs_fix=%lu avlc=%lu acars=%lu)\n",
+            rc == 0 ? "PASS" : "FAIL", rc,
+            (unsigned long)vdl2_stats.preambles, (unsigned long)vdl2_stats.hdr_ok,
+            (unsigned long)vdl2_stats.rs_ok, (unsigned long)vdl2_stats.rs_fixed,
+            (unsigned long)vdl2_stats.avlc_ok, (unsigned long)vdl2_stats.acars_ok);
+        return CMD_OK;
+    }
+    say("vdl2: pre=%lu hdr_ok=%lu hdr_bad=%lu rs_ok=%lu rs_fix=%lu rs_bad=%lu avlc=%lu avlc_bad=%lu acars=%lu\n",
+        (unsigned long)vdl2_stats.preambles, (unsigned long)vdl2_stats.hdr_ok,
+        (unsigned long)vdl2_stats.hdr_bad, (unsigned long)vdl2_stats.rs_ok,
+        (unsigned long)vdl2_stats.rs_fixed, (unsigned long)vdl2_stats.rs_bad,
+        (unsigned long)vdl2_stats.avlc_ok, (unsigned long)vdl2_stats.avlc_bad,
+        (unsigned long)vdl2_stats.acars_ok);
+    return CMD_OK;
+}
+
+static int cmd_meshcore(int argc, char **argv)
+{
+    if (argc >= 2 && same_text(argv[0], "host")) {
+        uint16_t port = 5000;
+        if (argc >= 3) {
+            unsigned v = 0;
+            for (const char *p = argv[2]; *p >= '0' && *p <= '9'; p++)
+                v = v * 10u + (unsigned)(*p - '0');
+            if (v > 0 && v <= 65535u) port = (uint16_t)v;
+        }
+        meshcore_set_target(argv[1], port);
+        say("meshcore target: %s:%u\n", argv[1], (unsigned)port);
+        return CMD_OK;
+    }
+    if (argc >= 1 && (same_text(argv[0], "on") || same_text(argv[0], "off"))) {
+        int on = same_text(argv[0], "on");
+        meshcore_connect(on);
+        say("meshcore %s\n", on ? "on" : "off");
+        return CMD_OK;
+    }
+    if (argc >= 2 && same_text(argv[0], "send")) {
+        char buf[MC_TEXT_MAX];
+        int o = 0;
+        for (int i = 1; i < argc && o < MC_TEXT_MAX - 2; i++) {
+            if (i > 1) buf[o++] = ' ';
+            for (const char *p = argv[i]; *p && o < MC_TEXT_MAX - 1; p++)
+                buf[o++] = *p;
+        }
+        buf[o] = 0;
+        meshcore_send_channel(0, buf);
+        say("meshcore tx queued: %s\n", buf);
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "advert")) {
+        meshcore_send_advert();
+        say("meshcore advert queued\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "sync")) {
+        meshcore_sync();
+        say("meshcore sync requested\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "clear")) {
+        meshcore_clear();
+        say("meshcore cleared\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "open")) {
+        menu_ui_open_meshcore();
+        say("ok\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "test")) {
+        int rc = meshcore_self_test();
+        say("meshcore protocol self-test: %s (rc=%d nodes=%d msgs=%d)\n",
+            rc == 0 ? "PASS" : "FAIL", rc,
+            meshcore_contact_count(), meshcore_msg_count());
+        return CMD_OK;
+    }
+    struct mc_status s;
+    meshcore_get_status(&s);
+    say("meshcore: state=%d target=%s:%u self='%s' freq=%lu SF%u nodes=%d rx=%lu tx=%lu (%s)\n",
+        (int)s.state, s.host, (unsigned)s.port, s.self_name,
+        (unsigned long)s.freq_hz, (unsigned)s.sf,
+        meshcore_contact_count(), (unsigned long)s.rx_msgs, (unsigned long)s.tx_msgs, s.info);
+    return CMD_OK;
+}
+
 const struct remote_command ui_commands[] = {
     { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|warn|touch X Y [MS]|key NAME|dial NAME N", 1,
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
@@ -955,6 +1098,9 @@ const struct remote_command ui_commands[] = {
     { "dmr", "[lead MS|tdma on|off]", 0, "DMR repeater timing: lead-time compensation (0..180 ms), TDMA RF gating, BS downlink status", cmd_dmr },
     { "pocsag", "[clear]", 0, "POCSAG 512/1200/2400 clear alphanumeric messages and decoder stats", cmd_pocsag },
     { "aprs", "[clear|tx|test|reload|map|audio on|off]", 0, "APRS 1200 baud RX/TX stations, audio monitor, self-test, and offline OSM MAP.BIN", cmd_aprs },
+    { "acars", "[clear|test|map|audio on|off]", 0, "ACARS VHF AM MSK 2400 bps RX decoder, aircraft map, and loopback self-test", cmd_acars },
+    { "vdl2", "[clear|test|map]", 0, "VDL2 D8PSK 31.5 kbps (RS+AVLC+ACARS) RX decoder and loopback self-test", cmd_vdl2 },
+    { "meshcore", "[host IP [PORT]|on|off|send MSG|advert|sync|clear|test|open]", 0, "MeshCore Companion Wi-Fi (Heltec V3 TCP 5000) RX/TX messages and OSM map", cmd_meshcore },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };

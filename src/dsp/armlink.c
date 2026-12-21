@@ -28,7 +28,10 @@ struct dec {
 };
 
 static int k_rx = 2, k_mic = 6, k_tx = 2;     /* M17's, till the ARM says */
-static struct dec d_rx, d_mic;
+static struct dec d_rx, d_rx_q, d_mic;
+static int link_kind;           /* 0 FM disc, 1 AM env (ACARS), 2 24k I/Q (VDL2) */
+static float am_e1, am_h;
+static int iq_q_word;
 static int k_audio;             /* the remote audio's factor, 0 off */
 static struct dec d_audio, d_audio_r;
 #define AQ 8                    /* the remote audio's queue, a power of 2 */
@@ -182,8 +185,10 @@ static void rates(void)
     return;
   rates_seen = w;
 
-  if (r != k_rx)
+  if (r != k_rx) {
     dec_set(&d_rx, k_rx = r);
+    dec_set(&d_rx_q, k_rx);
+  }
   if (m != k_mic)
     dec_set(&d_mic, k_mic = m);
   if (t != k_tx) {
@@ -194,37 +199,72 @@ static void rates(void)
   }
 }
 
-/* the receive machine (rx.h): 12.5 kHz wide, NXDN48's 6.25, TETRA's 25 */
+/* the receive machine (rx.h): 12.5 kHz wide, NXDN48's 6.25, TETRA/VDL2 25 */
 static void link_rx_reset(const struct rx_setup *s)
 {
   float channel_hz = s->mode == RX_NXDN48 ? 6250.0f
                    : s->mode == RX_TETRA  ? 25000.0f
+                   : s->mode == RX_VDL2   ? 22000.0f
+                   : s->mode == RX_ACARS  ? 10000.0f
                    : 12500.0f;
 
+  link_kind = s->mode == RX_ACARS ? 1 : s->mode == RX_VDL2 ? 2 : 0;
   k_disc = s->mode == RX_TETRA ? K_DISC_TETRA : K_DISC;
   rates();
-  if (d_rx.n != D_TAPS * k_rx)
+  if (d_rx.n != D_TAPS * k_rx) {
     dec_set(&d_rx, k_rx);       /* the first time */
+    dec_set(&d_rx_q, k_rx);
+  }
   lp_design(&lp_i, 0.5f * channel_hz);
   lp_copy(&lp_q, &lp_i);
-  pa = pb = pwr = 0.0f;
+  if (link_kind == 1)
+    agc_reset(0.1f);            /* fast AM AGC for ACARS bursts */
+  else if (link_kind == 2)
+    agc_reset(0.05f);           /* fast I/Q AGC for VDL2 D8PSK bursts */
+  pa = pb = pwr = am_e1 = am_h = 0.0f;
+  iq_q_word = 0;
 }
 
 static float link_rx(const struct rx_frame *f)
 {
-  float x, y, a, b, v;
+  float x, y, a, b, v, u;
 
   rates();
   rx_iq(f, &x, &y);
   a = lp_run(&lp_i, x);
   b = lp_run(&lp_q, y);
   pwr = a * a + b * b;
-  /* the frequency: the angle of (a + jb)(pa - j pb) */
-  v = atan2_(b * pa - a * pb, a * pa + b * pb) * k_disc;
-  pa = a;
-  pb = b;
-  if (dec_put(&d_rx, v, &v))
-    link_out = sample_word(LINK_TAG_RX, v);
+  if (link_kind == 1) {
+    /* ACARS: AM envelope + DC blocker + AGC -> 24 kHz audio on LINK_TAG_RX */
+    float e = sqrt_(pwr);
+
+    am_h = e - am_e1 + 0.996f * am_h;
+    am_e1 = e;
+    v = am_h * agc_gain(e) * 16384.0f;
+    if (dec_put(&d_rx, v, &v))
+      link_out = sample_word(LINK_TAG_RX, v);
+  } else if (link_kind == 2) {
+    /* VDL2: complex I/Q scaled identically by AGC -> 24 kHz (I, Q) pairs */
+    float g = agc_gain(sqrt_(pwr)) * 12288.0f;
+    int got;
+
+    got = dec_put(&d_rx, a * g, &v);
+    dec_put(&d_rx_q, b * g, &u);
+    if (got) {
+      link_out = sample_word(LINK_TAG_IQ_I, v);
+      iq_q_word = sample_word(LINK_TAG_IQ_Q, u);
+    } else if (iq_q_word) {
+      link_out = iq_q_word;
+      iq_q_word = 0;
+    }
+  } else {
+    /* the frequency: the angle of (a + jb)(pa - j pb) */
+    v = atan2_(b * pa - a * pb, a * pa + b * pb) * k_disc;
+    pa = a;
+    pb = b;
+    if (dec_put(&d_rx, v, &v))
+      link_out = sample_word(LINK_TAG_RX, v);
+  }
   return 0.0f;                  /* the sound: the ARM's (main.c play_take()) */
 }
 

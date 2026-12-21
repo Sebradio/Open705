@@ -22,5 +22,7 @@ void voc_net_tx_start(int proto, int dstar_codec);
 void voc_net_tx_stop(void);
 int  voc_tx_audio_level(void);          /* 0..18 live mic VU level while TX */
 int  voc_aprs_self_test(void);          /* run APRS AFSK loopback test inside voc_task */
+int  voc_acars_self_test(void);         /* run ACARS MSK loopback test inside voc_task */
+int  voc_vdl2_self_test(void);          /* run VDL2 D8PSK+RS loopback test inside voc_task */
 
 #endif

@@ -62,9 +62,8 @@
 static int started, sdhc;
 static uint32_t rca;
 int sd_step;                    /* how far sd_init() got, for diagnostics */
-static uint32_t polls;          /* see expired() */
 
-/* Every wait loop also counts its polls, so it ends even if ticks() stood
+/* Every wait loop also counts its own polls, so it ends even if ticks() stood
  * still. A poll is a register read, well over 50 ns: the limit is seconds. */
 #define POLL_LIMIT 100000000u
 
@@ -121,16 +120,16 @@ void sd_stop(void)
 #define STBCR12     REG8(0xFCFE0444)
 #define STBCR12_SDHI0 0x0Cu             /* MSTP123, MSTP122 */
 
-static int expired(uint32_t t0, uint32_t ms);
+static int expired(uint32_t t0, uint32_t ms, uint32_t *polls);
 
 void sd_board_on(void)
 {
-    uint32_t t0;
+    uint32_t t0, p = 0;
 
     if (!(P11 & SDPWS) || PM11 & SDPWS) {
         P11 |= SDPWS;                   /* latch high first, then drive */
         PM11 &= ~SDPWS;
-        for (t0 = ticks(); !expired(t0, 20);)
+        for (t0 = ticks(); !expired(t0, 20, &p);)
             ;                           /* the slot's 3.3 V comes up */
     }
     STBCR12 &= ~STBCR12_SDHI0;
@@ -150,9 +149,9 @@ void sd_board_on(void)
     PMC11 |= SD_PINS;
 }
 
-static int expired(uint32_t t0, uint32_t ms)
+static int expired(uint32_t t0, uint32_t ms, uint32_t *polls)
 {
-    return ticks() - t0 > ms * TICKS_PER_MS || ++polls > POLL_LIMIT;
+    return ticks() - t0 > ms * TICKS_PER_MS || ++(*polls) > POLL_LIMIT;
 }
 
 /* After the controller's reset release, the card-detect bit shows the card
@@ -160,11 +159,11 @@ static int expired(uint32_t t0, uint32_t ms)
  * 64 MHz (a real IC-705 never saw the card within 50 ms). Give it 1 s. */
 int sd_card_present(void)
 {
-    uint32_t t0;
+    uint32_t t0, p = 0;
 
     start();
     for (t0 = ticks(); !(SD_INFO1 & INFO1_CARD_IN);)
-        if (expired(t0, 1000))
+        if (expired(t0, 1000, &p))
             return 0;
     return 1;
 }
@@ -177,7 +176,7 @@ int sd_is_sdhc(void)
 /* Wait for @bit in SD_INFO1 (@info2 = 0) or SD_INFO2, then clear it. */
 static int wait(uint16_t bit, int info2, uint32_t ms)
 {
-    uint32_t t0 = ticks();
+    uint32_t t0 = ticks(), p = 0;
 
     for (;;) {
         uint16_t e = SD_INFO2 & INFO2_ERRORS;
@@ -194,17 +193,17 @@ static int wait(uint16_t bit, int info2, uint32_t ms)
                 SD_INFO1 = (uint16_t)~bit;
             return 0;
         }
-        if (expired(t0, ms))
+        if (expired(t0, ms, &p))
             return E_TIMEOUT;
     }
 }
 
 static int not_busy(uint32_t ms)
 {
-    uint32_t t0 = ticks();
+    uint32_t t0 = ticks(), p = 0;
 
     while (SD_INFO2 & INFO2_CBSY)
-        if (expired(t0, ms))
+        if (expired(t0, ms, &p))
             return E_BUSY;
     return 0;
 }
@@ -237,11 +236,10 @@ static uint32_t response(void)
 
 static int set_clock(uint16_t div)
 {
-    uint32_t t0 = ticks();
-
+    uint32_t t0 = ticks(), p = 0;
 
     while (!(SD_INFO2 & INFO2_SCLKDIVEN))
-        if (expired(t0, 100))
+        if (expired(t0, 100, &p))
             return E_BUSY;
     SD_CLK_CTRL = div;                  /* clock off while the divider changes */
     SD_CLK_CTRL = CLK_EN | div;
@@ -292,10 +290,9 @@ static void faster(void)
 
 int sd_init(void)
 {
-    uint32_t t0, ocr = 0;
+    uint32_t t0, p, ocr = 0;
     int v2, r;
 
-    polls = 0;
     sd_step = 1;                        /* 1 card detect */
     if (!sd_card_present())
         return E_NOCARD;
@@ -303,7 +300,8 @@ int sd_init(void)
     sd_step = 2;                        /* 2 identification clock */
     if ((r = set_clock(CLK_DIV256)))
         return r;
-    for (t0 = ticks(); !expired(t0, 2);)
+    p = 0;
+    for (t0 = ticks(); !expired(t0, 2, &p);)
         ;                               /* 74+ clocks before the first command */
 
     sd_step = 3;                        /* 3 CMD0 */
@@ -313,8 +311,9 @@ int sd_init(void)
     v2 = command(8, 0x1AA, 0) == 0 && (response() & 0xFFF) == 0x1AA;
 
     sd_step = 4;                        /* 4 ACMD41: power-up */
+    p = 0;
     for (t0 = ticks(); !(ocr & 0x80000000u);) {  /* until power-up is done */
-        if (expired(t0, 1000))
+        if (expired(t0, 1000, &p))
             return E_UNUSABLE;
         if ((r = command(55, 0, 0)) || (r = command(ACMD(41), v2 ? 0x40FF8000u : 0x00FF8000u, 0)))
             return r;
@@ -375,7 +374,7 @@ int sd_read(uint32_t sector, uint32_t count, void *buffer)
 /* Write the 128 words of one block when the controller asks for them. */
 static int write_block(const uint32_t *p)
 {
-    int r = wait(INFO2_BWE, 1, 500);
+    int r = wait(INFO2_BWE, 1, 2000);
 
     if (!r)
         for (int i = 0; i < 128; i++)
@@ -387,7 +386,7 @@ static int write_block(const uint32_t *p)
  * transfer state (CMD13 SEND_STATUS: READY_FOR_DATA, CURRENT_STATE 4). */
 static int card_ready(uint32_t ms)
 {
-    uint32_t t0 = ticks();
+    uint32_t t0 = ticks(), p = 0;
 
     for (;;) {
         int r = command(13, rca << 16, 0);
@@ -397,7 +396,7 @@ static int card_ready(uint32_t ms)
             return 0;
         if (!r && (s & 0xFDF90000u))    /* error bits of the card status */
             return E_CARD;
-        if (expired(t0, ms))
+        if (expired(t0, ms, &p))
             return E_TIMEOUT;
     }
 }
@@ -420,14 +419,14 @@ int sd_write(uint32_t sector, uint32_t count, const void *buffer)
         for (uint32_t b = 0; !r && b < n; b++, p += 128)
             r = write_block(p);
         if (!r)
-            r = wait(INFO1_ACCESS_END, 0, 2000);
+            r = wait(INFO1_ACCESS_END, 0, 3000);
         if (r) {
             SD_STOP = STOP_STP;
             SD_STOP = 0;
-            card_ready(1000);
+            card_ready(3000);
             return r;
         }
-        if ((r = card_ready(1000)))
+        if ((r = card_ready(3000)))
             return r;
         sector += n;
         count -= n;

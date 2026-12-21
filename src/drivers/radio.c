@@ -751,6 +751,8 @@ static const struct {
     [RADIO_TETRA]    = DV_MODE(0x27),
     [RADIO_POCSAG]   = DV_MODE(0x28),
     [RADIO_APRS]     = DV_MODE(0x29),
+    [RADIO_ACARS]    = DV_MODE(0x2A),
+    [RADIO_VDL2]     = DV_MODE(0x2B),
 #undef DV_MODE
 };
 
@@ -824,6 +826,8 @@ static const struct filter_range ranges[RADIO_MODES] = {
     [RADIO_TETRA] = { 0, 0, 0, 0, 0, 0, 0, 0, { 25000 } },
     [RADIO_POCSAG] = DV_RANGE,
     [RADIO_APRS] = DV_RANGE,
+    [RADIO_ACARS] = { 0, 0, 0, 0, 0, 0, 0, 0, { 10000 } },
+    [RADIO_VDL2]  = { 0, 0, 0, 0, 0, 0, 0, 0, { 25000 } },
 #undef DV_RANGE
 };
 
@@ -2879,8 +2883,13 @@ static int tx_poll(void)
             radio_tx_refused_band = 1;
             radio_tx_refusals++;
             LOGW("TX refused: the battery at %d mV, no DC", charger.vbat_mv);
-        } else if (want > 0 && !radio_tx.on && (radio.mode == RADIO_TETRA || radio.mode == RADIO_POCSAG)) {
-            radio_tx_refused = radio.mode == RADIO_TETRA ? "TETRA: receive only" : "POCSAG: receive only";
+        } else if (want > 0 && !radio_tx.on &&
+                   (radio.mode == RADIO_TETRA || radio.mode == RADIO_POCSAG ||
+                    radio.mode == RADIO_ACARS || radio.mode == RADIO_VDL2)) {
+            radio_tx_refused = radio.mode == RADIO_TETRA  ? "TETRA: receive only"
+                             : radio.mode == RADIO_POCSAG ? "POCSAG: receive only"
+                             : radio.mode == RADIO_ACARS  ? "ACARS: receive only"
+                             : "VDL2: receive only";
             radio_tx_refused_band = 1;
             radio_tx_refusals++;
             LOGW("TX refused: %s", radio_tx_refused);

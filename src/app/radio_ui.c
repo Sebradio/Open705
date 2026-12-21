@@ -91,6 +91,8 @@
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
 #include "../modes/pocsag.h"
 #include "../modes/aprs.h"
+#include "../modes/acars.h"
+#include "../modes/vdl2.h"
 
 #define FM_LO   76000000
 #define FM_HI   108000000
@@ -144,7 +146,7 @@ static const struct band_key {
 
 static const char *const mode_names[RADIO_MODES] = {
     "LSB", "USB", "CW", "CW-R", "RTTY", "AM", "FM", "WFM",
-    "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "TETRA", "POCSAG", "APRS",
+    "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "TETRA", "POCSAG", "APRS", "ACARS", "VDL2",
 };
 
 int radio_ui_band_key(uint32_t hz)
@@ -510,6 +512,8 @@ static const uint8_t multi_places[RADIO_MODES][UI_MULTI_PLACES] = {
     [RADIO_TETRA] = { M_NONE, M_NONE, M_NONE, M_MONITOR },
     [RADIO_POCSAG] = { M_NONE, M_NONE, M_NONE, M_MONITOR },
     [RADIO_APRS] = { M_RF_POWER, M_NONE, M_NONE, M_MONITOR },
+    [RADIO_ACARS] = { M_NONE, M_NONE, M_NONE, M_MONITOR },
+    [RADIO_VDL2] = { M_NONE, M_NONE, M_NONE, M_MONITOR },
 };
 
 static struct ui_multi_item multi[UI_MULTI_PLACES];
@@ -656,16 +660,19 @@ static void open_multi_popup(void)
 
 /* ------------------------------------------------- mode and filter popups */
 
-static struct ui_mode_item modes[RADIO_MODES + 1] = {
+static struct ui_mode_item modes[RADIO_MODES + 2] = {
     { "LSB", "SSB", false }, { "USB", "SSB", false }, { "CW", 0, false }, { "CW-R", 0, false },
     { "RTTY", "FSK", false }, { "AM", 0, false }, { "FM", 0, false }, { "WFM", "BC", false },
     /* page 2: the digital voice modes (our DSP program's) */
     { "DV", "D-STAR", false }, { "DMR", 0, false }, { "YSF", "C4FM", false }, { "P25", 0, false },
     { "M17", 0, false }, { "NXDN-N", "4800", false }, { "NXDN", "9600", false }, { "TETRA", "TMO/DMO", false },
-    /* page 3: POCSAG alphanumeric, APRS 1200 + OSM map, Wi-Fi MMDVM dedicated mode */
+    /* page 3: data, aviation & Wi-Fi companion modes */
     { "POCSAG", "ALPHANUM", false },
     { "APRS", "1200/OSM", false },
+    { "ACARS", "131.725", false },
+    { "VDL2", "136.975", false },
     { "MMDVM", "Wi-Fi", true },
+    { "MESHCORE", "LoRa 868", true },
 };
 /* "2.4k", "2.65k", "500": a filter's width */
 static const char *bw_text(int hz)
@@ -707,11 +714,22 @@ static void mode_chosen(int mode)
         menu_ui_open_dvgw();
         return;
     }
+    if (mode == RADIO_MODES + 1) {
+        ui_popup_close();
+        menu_ui_open_meshcore();
+        return;
+    }
     if (mode == RADIO_APRS && tuned_mode() != RADIO_APRS) {
         hz = 144800000u;                /* EU APRS 144.800 MHz (freely tunable afterwards) */
         mem_clear_active();
     } else if (mode == RADIO_POCSAG && tuned_mode() != RADIO_POCSAG) {
         hz = 173525000u;                /* POCSAG 173.525 MHz (freely tunable afterwards) */
+        mem_clear_active();
+    } else if (mode == RADIO_ACARS && tuned_mode() != RADIO_ACARS) {
+        hz = 131725000u;                /* EU ACARS primary 131.725 MHz */
+        mem_clear_active();
+    } else if (mode == RADIO_VDL2 && tuned_mode() != RADIO_VDL2) {
+        hz = 136975000u;                /* Global VDL2 CSC 136.975 MHz */
         mem_clear_active();
     }
     radio_request(hz, mode);
@@ -724,7 +742,8 @@ static void open_mode_popup(void)
     for (int i = 0; i < RADIO_MODES; i++)
         modes[i].enabled = radio_mode_ok(i, tuned());
     modes[RADIO_MODES].enabled = true;
-    ui_mode_popup_open(modes, RADIO_MODES + 1, tuned_mode(), where_text(), mode_chosen);
+    modes[RADIO_MODES + 1].enabled = true;
+    ui_mode_popup_open(modes, RADIO_MODES + 2, tuned_mode(), where_text(), mode_chosen);
 }
 
 /* The filter popup (ui/filter_popup.h): the filter of the mode the radio
@@ -2950,11 +2969,149 @@ static void aprs_overlay_sync(void)
     }
 }
 
+/* ---- Live ACARS / VDL2 Aviation overlay over scope area ---- */
+static lv_obj_t *avia_box, *avia_hdr, *avia_row[3], *avia_son_btn, *avia_son_lbl;
+static uint32_t avia_seq_shown;
+static int avia_af_i, avia_vf_i;
+
+static void on_avia_open_map(lv_event_t *e)
+{
+    (void)e;
+    menu_ui_open_acars();
+}
+
+static void on_avia_son(lv_event_t *e)
+{
+    (void)e;
+    if (tuned_mode() == RADIO_ACARS)
+        acars_audio_mon = !acars_audio_mon;
+}
+
+static void on_avia_freq(lv_event_t *e)
+{
+    static const uint32_t af[] = { 131725000u, 131525000u, 131825000u, 136900000u };
+    static const uint32_t vf[] = { 136975000u, 136725000u, 136775000u, 136875000u };
+    (void)e;
+    if (tuned_mode() == RADIO_VDL2) {
+        avia_vf_i = (avia_vf_i + 1) & 3;
+        radio_request(vf[avia_vf_i], RADIO_VDL2);
+    } else {
+        avia_af_i = (avia_af_i + 1) & 3;
+        radio_request(af[avia_af_i], RADIO_ACARS);
+    }
+}
+
+static void avia_overlay_create(void)
+{
+    lv_obj_t *b1, *b2;
+
+    avia_box = ui_box(screen, 4, 142, 472, 96);
+    ui_panel_style(avia_box, 6, 0x0A1018, 0x101A26, UI_CYAN);
+    lv_obj_add_flag(avia_box, LV_OBJ_FLAG_HIDDEN);
+
+    avia_hdr = ui_text(avia_box, &ui_font_semi_12, UI_CYAN, "ACARS / VDL2");
+    lv_obj_set_pos(avia_hdr, 8, 5);
+
+    avia_son_btn = ui_box(avia_box, 224, 3, 62, 22);
+    ui_tile_style(avia_son_btn, UI_TILE_NORMAL);
+    lv_obj_add_flag(avia_son_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(avia_son_btn, 4);
+    lv_obj_add_event_cb(avia_son_btn, on_avia_son, LV_EVENT_CLICKED, 0);
+    avia_son_lbl = ui_text(avia_son_btn, &ui_font_semi_12, UI_FG, "SON");
+    lv_obj_center(avia_son_lbl);
+
+    b1 = ui_box(avia_box, 290, 3, 84, 22);
+    ui_tile_style(b1, UI_TILE_NORMAL);
+    lv_obj_add_flag(b1, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(b1, 4);
+    lv_obj_add_event_cb(b1, on_avia_freq, LV_EVENT_CLICKED, 0);
+    lv_obj_center(ui_text(b1, &ui_font_semi_12, UI_FG, "FREQ EU"));
+
+    b2 = ui_box(avia_box, 378, 3, 88, 22);
+    ui_tile_style(b2, UI_TILE_CYAN);
+    lv_obj_add_flag(b2, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(b2, 4);
+    lv_obj_add_event_cb(b2, on_avia_open_map, LV_EVENT_CLICKED, 0);
+    lv_obj_center(ui_text(b2, &ui_font_semi_12, UI_FG, "CARTE/LOG"));
+
+    for (int i = 0; i < 3; i++) {
+        avia_row[i] = ui_text(avia_box, &ui_font_semi_12, i == 0 ? UI_FG : UI_DIM, "");
+        lv_obj_set_pos(avia_row[i], 8, 28 + i * 21);
+        lv_obj_set_width(avia_row[i], 456);
+        lv_label_set_long_mode(avia_row[i], LV_LABEL_LONG_CLIP);
+    }
+    avia_seq_shown = 0xFFFFFFFFu;
+}
+
+static void avia_overlay_sync(void)
+{
+    static int last_mode = -1, last_son = -1;
+    static uint32_t last_vdl;
+    int m = tuned_mode();
+
+    if (!avia_box)
+        return;
+    if (m != RADIO_ACARS && m != RADIO_VDL2) {
+        lv_obj_add_flag(avia_box, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_remove_flag(avia_box, LV_OBJ_FLAG_HIDDEN);
+    int is_vdl = (m == RADIO_VDL2);
+    if (m != last_mode || acars_audio_mon != last_son) {
+        last_mode = m;
+        last_son = acars_audio_mon;
+        int on = !is_vdl && acars_audio_mon;
+        ui_tile_style(avia_son_btn, on ? UI_TILE_CYAN : UI_TILE_NORMAL);
+        lv_label_set_text(avia_son_lbl, is_vdl ? "D8PSK" : (on ? "SON ON" : "SON"));
+        avia_seq_shown = 0xFFFFFFFFu;
+    }
+    uint32_t seq = acars_seq(), vok = vdl2_stats.avlc_ok;
+    if (seq == avia_seq_shown && vok == last_vdl)
+        return;
+    avia_seq_shown = seq;
+    last_vdl = vok;
+    if (is_vdl)
+        lv_label_set_text_fmt(avia_hdr, "VDL2 31.5k  AVLC:%lu  ACARS:%lu",
+                              (unsigned long)vok, (unsigned long)vdl2_stats.acars_ok);
+    else
+        lv_label_set_text_fmt(avia_hdr, "ACARS 2400  RX:%lu  Avions:%d",
+                              (unsigned long)acars_stats.rx_frames, acars_craft_count());
+    int nm = acars_msg_count();
+    if (nm == 0) {
+        lv_label_set_text(avia_row[0], is_vdl ?
+            "Ecoute VDL2 D8PSK (136.975 / 136.725 / 136.775 MHz EU) - FREQ EU" :
+            "Ecoute ACARS AM MSK (131.725 / 131.525 / 131.825 MHz EU) - FREQ EU");
+        lv_obj_set_style_text_color(avia_row[0], ui_c(UI_DIM), 0);
+        lv_label_set_text(avia_row[1], "");
+        lv_label_set_text(avia_row[2], "");
+    } else {
+        for (int i = 0; i < 3; i++) {
+            struct acars_msg msg;
+            if (i < nm && acars_msg_get(i, &msg)) {
+                char line[128], who[20];
+                const char *tag = msg.src == AV_SRC_VDL2 ? "V2" : (msg.src == AV_SRC_GSIF ? "GS" : "AC");
+                if (msg.reg[0] && msg.flight[0])
+                    lv_snprintf(who, sizeof who, "%s/%s", msg.reg, msg.flight);
+                else if (msg.reg[0])
+                    lv_snprintf(who, sizeof who, "%s", msg.reg);
+                else
+                    lv_snprintf(who, sizeof who, "%06lX", (unsigned long)msg.icao);
+                lv_snprintf(line, sizeof line, "[%s] %s (%s): %s", tag, who, msg.label, msg.text);
+                lv_label_set_text(avia_row[i], line);
+                lv_obj_set_style_text_color(avia_row[i], ui_c(i == 0 ? UI_AMBER : UI_FG), 0);
+            } else {
+                lv_label_set_text(avia_row[i], "");
+            }
+        }
+    }
+}
+
 static void setup_call(void)
 {
     call_ui_attach(screen);
     pocsag_overlay_create();
     aprs_overlay_create();
+    avia_overlay_create();
 }
 
 /* a few seconds of a message at the bottom of the screen */
@@ -3303,6 +3460,7 @@ void radio_ui_update(void)
     ts990_sync();
     pocsag_overlay_sync();
     aprs_overlay_sync();
+    avia_overlay_sync();
     rds_place();
     /* until the receiver is set up, the scope says how the DSP's start-up
      * goes: the step under way, or the one that failed */

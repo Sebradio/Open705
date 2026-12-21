@@ -64,6 +64,8 @@ struct rx_setup {
 #define RX_TETRA  0x27
 #define RX_POCSAG 0x28
 #define RX_APRS   0x29
+#define RX_ACARS  0x2A
+#define RX_VDL2   0x2B
 
 struct rx_machine {
   const char *name;
