@@ -38,6 +38,7 @@
 #include "dvgw.h"
 #include "menu_ui.h"
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
+#include "../modes/dmr.h"
 
 #define LAYOUT_FILE "LAYOUT.JSN"
 
@@ -828,6 +829,34 @@ static int cmd_station(int argc, char **argv)
     return CMD_OK;
 }
 
+static int cmd_dmr(int argc, char **argv)
+{
+    if (argc >= 2 && same_text(argv[0], "lead")) {
+        int ok = 1;
+        uint32_t v = parse_number(argv[1], 10, &ok);
+
+        if (!ok || v > 180u)
+            return CMD_USAGE;
+        dmr_tx_lead_ms = (int)v;
+    } else if (argc >= 2 && same_text(argv[0], "tdma")) {
+        if (same_text(argv[1], "on") || same_text(argv[1], "1"))
+            dmr_tx_tdma_gate = 1;
+        else if (same_text(argv[1], "off") || same_text(argv[1], "0"))
+            dmr_tx_tdma_gate = 0;
+        else
+            return CMD_USAGE;
+    } else if (argc != 0) {
+        return CMD_USAGE;
+    }
+    uint32_t age = dmr_bs_age_ms();
+    say("dmr: lead=%d ms tdma=%s ts=TS%d tx_cc=%d bs_run=%lu bs_cc=%d bs_age=%lu ms\n",
+        dmr_tx_lead_ms, dmr_tx_tdma_gate ? "on" : "off",
+        dmr_tx_timeslot() + 1, dmr_tx_cc(),
+        (unsigned long)dmr_bs_run(), dmr_bs_cc(),
+        (unsigned long)(age == 0xFFFFFFFFu ? 999999u : age));
+    return CMD_OK;
+}
+
 const struct remote_command ui_commands[] = {
     { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|warn|touch X Y [MS]|key NAME|dial NAME N", 1,
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
@@ -845,6 +874,7 @@ const struct remote_command ui_commands[] = {
     { "wifi", "[on|off|scan|join SSID [PW]|console on|off|pass [PW]|powersave on|off|tci on|off]", 0, "Wi-Fi: its state; on or off, a scan, a network to join; the command line on TCP port 7050, its password; 802.11 power save; receive-only TCI on port 40001 (wifi/wifi.c)", cmd_wifi },
     { "dvgw", "[list|connect N|tg NUM|mod A..Z|tx on|off|stop|status|reload|save]", 0, "Wi-Fi MMDVM/Pi-Star RX+TX (0W RF): DMR, YSF, D-STAR, M17, P25, NXDN (\\IC-705\\DVGW.TXT)", cmd_dvgw },
     { "station", "[call CALL] [dmr ID] [p25 ID] [nxdn ID]", 0, "read or set My Station callsign and digital IDs (SETTINGS.BIN)", cmd_station },
+    { "dmr", "[lead MS|tdma on|off]", 0, "DMR repeater timing: lead-time compensation (0..180 ms), TDMA RF gating, BS downlink status", cmd_dmr },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };

@@ -1,13 +1,13 @@
 {
-  "version": "v0.6.8-dmr-repeater",
-  "title": "Open705 by Sebradio v0.6.8 — Mode Relais DMR universel (CSBK 0x38 + TDMA 30/30 ms + TS1/TS2)",
+  "version": "v0.6.9-dmr-rmo-mode-ui",
+  "title": "Open705 by Sebradio v0.6.9 — Relais DMR RMO (OpenDMR) + Gros boutons pages MODE (1/2/3)",
   "updated": "2026-12-21",
-  "notes": "Vrai mode Relais DMR Tier II universel (compatible Motorola DR3000/SLR, Hytera RD985, Tait, Retevis RT97, MMDVM duplex) activé automatiquement dès que DUP- / DUP+ / SPLIT est actif : réveil relais ETSI CSBK BS Outbound Activation (0x38) + écoute brève et verrouillage de l'horloge CACH descendante + vrai découpage TDMA 30 ms ON / 30 ms OFF dans le DSP SHARC (rampe douce 1,5 ms, 0 W sur le slot inactif) + sélecteur TS1/TS2 dans FUNCTION et dans les mémoires. Inclut aussi tous les ajouts v0.6.7 (décalage relais VFO tous modes, TG VFO, Motorola Basic Privacy par canal DMR RF, anti-craquement VFO/Scan, correctif chargeur DC 13,8 V / 100 % et correctif redémarrage à chaud). Mettez à jour APP.BIN et DSPPROG.BIN.",
+  "notes": "Refonte complète du mode Relais DMR (RMO) inspirée d'OpenDMR (dmr_soft.c) et sécurités PTT de DM32-nxdn-p25 : réveil sur 1 seule salve ETSI CSBK 0x38 (jusqu'à 3 tentatives espacées de 600 ms), validation stricte du relais (>= 4 salves BS consécutives + vérification du Color Code ; refus d'émettre avec bandeau 'Relais DMR sans reponse' ou 'Relais DMR: CC X != Y' si le relais ne répond pas), 1 seul header voix en mode relais (ETSI §5.1.2.2), fenêtre TDMA compensée du délai de groupe RRC (+4 symboles), calage temporel de précision (<1 ms) + commande console 'dmr [lead MS | tdma on|off]'. Ergonomie UI : boutons de pages 1 / 2 / 3 agrandis à 56x34 px (~3,5x plus grands) dans la fenêtre MODE, et suppression du chevauchement DUP- / DUP -7.60M.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1204512,
+      "size": 1206924,
       "default": true
     },
     {

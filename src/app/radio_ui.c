@@ -1908,7 +1908,8 @@ static void get(int bind, struct ui_value *v)
         case B_TAG_ATT:  v->text = hf && !radio_band_is_vuhf() && radio.preamp == RADIO_ATT ? "ATT" : ""; break;
         case B_TAG_AGC:  v->text = radio.rx && radio_func_ok(RADIO_FUNC_AGC, radio.mode)
                                    ? agc_tags[agc_now()] : ""; break;
-        default:         v->text = radio.dup == RADIO_DUP_MINUS ? "DUP-"
+        default:         v->text = !rit_on_now() ? ""
+                                 : radio.dup == RADIO_DUP_MINUS ? "DUP-"
                                  : radio.dup == RADIO_DUP_PLUS  ? "DUP+"
                                  : radio.dup == RADIO_DUP_SPLIT ? "SPLIT" : ""; break;
         }

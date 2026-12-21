@@ -11,7 +11,7 @@
 #define W 464
 #define BOTTOM 268                      /* the cards' bottom edge */
 #define TILES_END (W - 10 - UI_POPUP_RETURN_W - 6)
-#define MODE_H 132                      /* title, two rows of 44 */
+#define MODE_H 148                      /* title + big page tabs, two rows of 44 */
 _Static_assert(14 + 3 * 88 + 82 <= TILES_END, "mode tiles under the return key");
 
 static void (*chosen_cb)(int i);       /* the open popup's: the mode touched */
@@ -87,7 +87,7 @@ static void where_label(lv_obj_t *card, const char *where)
 
     if (where) {
         l = ui_text(card, &ui_font_semi_14, UI_DIM, where);
-        lv_obj_align(l, LV_ALIGN_TOP_RIGHT, -12, 8);
+        lv_obj_align(l, LV_ALIGN_TOP_RIGHT, -12, 14);
     }
 }
 
@@ -105,7 +105,7 @@ static void show_page(int p)
     for (int i = 0; i < nmd; i++) {
         int m = p * UI_MODE_PAGE + i;
         const struct ui_mode_item *it = &md_items[m];
-        lv_obj_t *t = tile(md_card, 14 + i % 4 * 88, 30 + i / 4 * 50, 82, 44, m);
+        lv_obj_t *t = tile(md_card, 14 + i % 4 * 88, 46 + i / 4 * 50, 82, 44, m);
 
         md[i].tile = t;
         md[i].enabled = it->enabled;
@@ -151,9 +151,9 @@ void ui_mode_popup_open(const struct ui_mode_item *modes, int n, int current,
     if (ntabs < 2)
         ntabs = 0;
     for (int i = 0; i < ntabs; i++) {
-        lv_obj_t *t = ui_box(card, 86 + i * 32, 5, 26, 21), *l;     /* clear of the title */
+        lv_obj_t *t = ui_box(card, 80 + i * 64, 6, 56, 34), *l;     /* large touch targets beside title */
 
-        lv_obj_set_ext_click_area(t, 4);
+        lv_obj_set_ext_click_area(t, 6);
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(t, on_tab, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         static const char *const tab_lbl[3] = { "1", "2", "3" };

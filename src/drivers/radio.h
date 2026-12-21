@@ -174,9 +174,10 @@ extern volatile int radio_tx_hold, radio_tx_end, radio_tx_finished;
 /* DMR repeater TX hooks (registered by voc_cmd.c; NULL in BOOT.BIN) */
 struct radio_dmr_repeater_ops {
     void     (*set_mode)(int rep_mode);         /* 0 simplex, 1 TDMA voice, 2 CSBK 0x38 wakeup */
-    int      (*bs_recent)(uint32_t max_age_ms);
-    uint32_t (*bs_seq)(void);
-    uint32_t (*slot_wait_ms)(void);
+    int      (*downlink_ok)(uint32_t max_age_ms, int min_run);
+    int      (*bs_cc)(void);                    /* observed BS colour code, or -1 */
+    int      (*tx_cc)(void);                    /* configured TX colour code 0..15 */
+    uint32_t (*slot_wait_ticks)(void);          /* exact ticks until synchronized TX key-up */
 };
 extern const struct radio_dmr_repeater_ops *radio_dmr_rep;
 extern int radio_tx_drive, radio_tx_power;

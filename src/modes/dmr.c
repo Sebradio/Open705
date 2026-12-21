@@ -65,20 +65,48 @@ static int phase;               /* the timeslot of burst n: (n + phase) & 1 */
 static uint32_t burst_n;
 static uint32_t now;            /* samples since the start */
 
-/* Repeater downlink TDMA clock tracking (locked from BS_VOICE / BS_DATA CACH) */
+/* Repeater downlink TDMA clock tracking (locked from BS_VOICE / BS_DATA CACH,
+ * validated with OpenDMR's consecutive BS burst run + Color Code check) */
 static volatile struct {
     uint32_t ts1_ticks;         /* hardware ticks() when a TS1 BS burst finished */
     uint32_t seen_ticks;        /* hardware ticks() of last BS burst */
     uint32_t seq;               /* incremented on every BS burst */
-} dmr_bs;
+    uint32_t run;               /* consecutive BS bursts since last gap / reset */
+    int      cc;                /* observed BS colour code 0..15, or -1 */
+} dmr_bs = { 0, 0, 0, 0, -1 };
 
-int dmr_bs_recent(uint32_t max_age_ms)
+int dmr_bs_downlink_ok(uint32_t max_age_ms, int want_cc, int min_run)
 {
     uint32_t s = dmr_bs.seq;
 
-    if (!s)
+    if (!s || dmr_bs.run < (uint32_t)min_run)
         return 0;
-    return (ticks() - dmr_bs.seen_ticks) <= max_age_ms * TICKS_PER_MS;
+    if ((ticks() - dmr_bs.seen_ticks) > max_age_ms * TICKS_PER_MS)
+        return 0;
+    if (want_cc >= 0 && dmr_bs.cc >= 0 && dmr_bs.cc != want_cc)
+        return 0;
+    return 1;
+}
+
+int dmr_bs_cc(void)
+{
+    if (!dmr_bs.seq || (ticks() - dmr_bs.seen_ticks) > 1000u * TICKS_PER_MS)
+        return -1;
+    return dmr_bs.cc;
+}
+
+uint32_t dmr_bs_run(void)
+{
+    if (!dmr_bs.seq || (ticks() - dmr_bs.seen_ticks) > 450u * TICKS_PER_MS)
+        return 0;
+    return dmr_bs.run;
+}
+
+uint32_t dmr_bs_age_ms(void)
+{
+    if (!dmr_bs.seq)
+        return 0xFFFFFFFFu;
+    return (ticks() - dmr_bs.seen_ticks) / TICKS_PER_MS;
 }
 
 uint32_t dmr_bs_seq(void)
@@ -86,17 +114,18 @@ uint32_t dmr_bs_seq(void)
     return dmr_bs.seq;
 }
 
-uint32_t dmr_bs_slot_wait_ms(int want_ts, int tx_lead_ms)
+/* Exact ticks to wait from now() until tx_on() should fire so that our uplink
+ * burst (after TX+RX pipeline latency tx_lead_ms) lands on want_ts (0=TS1, 1=TS2). */
+uint32_t dmr_bs_slot_wait_ticks(int want_ts, int tx_lead_ms)
 {
     uint32_t period = 60u * TICKS_PER_MS;
     uint32_t elapsed = (ticks() - dmr_bs.ts1_ticks) % period;
-    int32_t target_ms = (want_ts ? 30 : 0) + 18 - tx_lead_ms;
+    int32_t target_ms = (want_ts ? 30 : 0) - tx_lead_ms;
 
     while (target_ms < 0)
         target_ms += 60;
     uint32_t target = (uint32_t)(target_ms % 60) * TICKS_PER_MS;
-    uint32_t wait_ticks = (target + period - elapsed) % period;
-    return wait_ticks / TICKS_PER_MS;
+    return (target + period - elapsed) % period;
 }
 
 static void call_end(int ts)
@@ -171,10 +200,22 @@ static void on_burst(void *ctx, const dmr_burst_t *b)
     ts = (int)((n + (uint32_t)phase) & 1);
     if (DMR_SYNC_IS_BS(b->sync)) {
         uint32_t t = ticks();
+        uint8_t bcc, bdt;
 
+        if (!dmr_bs.seq || (t - dmr_bs.seen_ticks) > 450u * TICKS_PER_MS) {
+            dmr_bs.run = 1;
+            dmr_bs.cc = -1;
+        } else if (dmr_bs.run < 1000u) {
+            dmr_bs.run++;
+        }
+        if (DMR_SYNC_IS_DATA(b->sync) && dmr_slot_type(b->bits, &bcc, &bdt))
+            dmr_bs.cc = (int)bcc;
         dmr_bs.ts1_ticks = ts == 0 ? t : (t - 30u * TICKS_PER_MS);
         dmr_bs.seen_ticks = t;
         dmr_bs.seq++;
+    } else if (b->sync != DMR_SYNC_NONE) {
+        dmr_bs.run = 0;                 /* MS / direct mode sync, not a repeater */
+        dmr_bs.cc = -1;
     }
     s = &slots[ts];
 
@@ -216,6 +257,8 @@ static void on_burst(void *ctx, const dmr_burst_t *b)
         if (dmr_emb(b->bits, &cc, &pi, &lcss) && (s->cc < 0 || cc == s->cc)) {
             s->bad_emb = 0;
             s->cc = cc;
+            if (dmr_bs.run > 0)
+                dmr_bs.cc = (int)cc;
             dmr_embedded(b->bits, frag);
             if (dmr_emb_lc_add(&s->emb, lcss, frag, lc)) {
                 call_start(ts);
@@ -256,6 +299,8 @@ static void dmr_rx_start(void)
     phase = 0;
     burst_n = 0;
     now = 0;
+    dmr_bs.run = 0;
+    dmr_bs.cc = -1;
 }
 
 static void dmr_rx_samples(const int16_t *x, int n)
@@ -284,7 +329,8 @@ static uint8_t  tx_bp;           /* active TX Basic Privacy key (0 = clear) */
 static int      tx_rep;          /* snapshot of dmr_tx_repeater at tx_start */
 
 volatile int dmr_tx_repeater;    /* 0 simplex, 1 TDMA repeater voice, 2 CSBK 0x38 wake-up */
-int dmr_tx_lead_ms = 65;         /* TX turn-on + SHARC ring lead compensation (ms) */
+int dmr_tx_lead_ms = 93;         /* total RX+TX pipeline lead compensation (ms) */
+int dmr_tx_tdma_gate = 1;        /* 1: 30/30 ms RF gating on repeater TX */
 
 /* Active memory channel override (0 = VFO mode; BP is strictly channel-only) */
 static volatile uint8_t  mem_ovr;
@@ -325,13 +371,23 @@ int dmr_tx_timeslot(void)
     return s.dmr_tx_ts ? 1 : 0;
 }
 
+int dmr_tx_cc(void)
+{
+    if (mem_ovr)
+        return (int)(mem_cc & 15u);
+    struct settings s;
+    settings_get(&s);
+    return (int)(s.dmr_tx_cc ? (s.dmr_tx_cc - 1) & 15 : 1);
+}
+
 #define TX_SRC  tx_src
 #define TX_DST  tx_dst
 #define TX_CC   tx_cc
-#define WAKEUP_BURSTS 4
-#define VOICE_HEADERS 3
+#define WAKEUP_BURSTS 1                 /* OpenDMR RMO: 1 single CSBK 0x38 burst per wake attempt */
+#define VOICE_HEADERS 3                 /* simplex DMO headers; repeater uses 1 (ETSI §5.1.2.2) */
 #define PERIOD 288              /* symbols: two slots, 60 ms */
-#define GUARD  12               /* before the burst: the CACH's place */
+#define GUARD  12               /* simplex: 12 symbols before burst */
+#define REP_GUARD 6             /* repeater: 6 + 132 + 6 = 144 symbols (30 ms slot, ETSI §10.2.3.1) */
 #define QN 12                   /* AMBE frames queued at most */
 
 static struct txmod mod;
@@ -385,7 +441,9 @@ static void make_burst(void)
         dmr_stats.tx_bursts++;
         return;
     }
-    if (ending && seq >= VOICE_HEADERS && (seq - VOICE_HEADERS) % 6 == 0 && !q_n) {
+    int hdrs = tx_rep == 1 ? 1 : VOICE_HEADERS;
+
+    if (ending && seq >= hdrs && (seq - hdrs) % 6 == 0 && !q_n) {
         uint8_t full[12];               /* a superframe over, nothing queued: the end */
 
         dmr_full_lc_make(lc, DMR_MASK_TERMINATOR_LC, full);
@@ -393,14 +451,14 @@ static void make_burst(void)
         term = 1;
         return;
     }
-    if (seq < VOICE_HEADERS) {
+    if (seq < hdrs) {
         uint8_t full[12];
 
         dmr_full_lc_make(lc, DMR_MASK_VOICE_LC_HEADER, full);
         dmr_burst_data(burst, full, TX_CC, DMR_DT_VOICE_LC_HEADER, DMR_SYNC_MS_DATA);
     } else {
         uint8_t ambe[3][DMR_AMBE_BYTES];
-        int v = (seq - VOICE_HEADERS) % 6;
+        int v = (seq - hdrs) % 6;
 
         for (int f = 0; f < 3; f++)
             queue_next(ambe[f]);
@@ -425,13 +483,18 @@ static void make_burst(void)
 static float next_symbol(void)
 {
     static const float level[4] = { 1.0f, 3.0f, -1.0f, -3.0f };
-    int i = sym_i, k = i - GUARD;
+    int guard = tx_rep ? REP_GUARD : GUARD;
+    int i = sym_i, k = i - guard;
 
     if (done)
         return 0.0f;
     if (++sym_i == PERIOD) {
         sym_i = 0;
         make_burst();
+    } else if (tx_rep == 2 && seq >= WAKEUP_BURSTS && sym_i >= 156) {
+        /* CSBK wake-up: finish right after the 1.5 ms SHARC ramp-down (sym 143..150)
+         * so the radio switches back to RX fast to catch the repeater's first BS burst */
+        done = 1;
     }
     if (k < 0 || k >= 132)
         return 0.0f;
@@ -509,7 +572,11 @@ static int dmr_tx_sample(int16_t mic, int16_t out[LINK_TX_PER])
     if (!ending && tx_rep != 2)         /* wake-up CSBK or post-stop: no voice encoding */
         encode(mic);
     for (int i = 0; i < LINK_TX_PER; i++) {
-        int active_slot = !tx_rep || (sym_i >= GUARD - 4 && sym_i < GUARD + 132 + 4);
+        /* RRC TXMOD_SPAN=8 adds +4 symbol group delay: symbols 0..131 fed at
+         * sym_i 6..137 emerge centered at sym_i 10..141. Gate ON at sym_i 3
+         * (1.5 ms SHARC ramp finishes at sym 10.2) and OFF at sym_i 143
+         * (ramp finishes at sym 150.2, well clear of the other timeslot). */
+        int active_slot = !tx_rep || !dmr_tx_tdma_gate || (!done && sym_i >= 3 && sym_i < 143);
         float hz = txmod_sample(&mod, next_symbol);
 
         if (!active_slot) {

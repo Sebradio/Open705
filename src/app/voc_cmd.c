@@ -740,16 +740,22 @@ static void dmr_rep_set_mode(int rep_mode)
     dmr_tx_repeater = rep_mode;
 }
 
-static uint32_t dmr_rep_slot_wait_ms(void)
+static int dmr_rep_downlink_ok(uint32_t max_age_ms, int min_run)
 {
-    return dmr_bs_slot_wait_ms(dmr_tx_timeslot(), dmr_tx_lead_ms);
+    return dmr_bs_downlink_ok(max_age_ms, dmr_tx_cc(), min_run);
+}
+
+static uint32_t dmr_rep_slot_wait_ticks(void)
+{
+    return dmr_bs_slot_wait_ticks(dmr_tx_timeslot(), dmr_tx_lead_ms);
 }
 
 static const struct radio_dmr_repeater_ops dmr_rep_ops = {
     dmr_rep_set_mode,
-    dmr_bs_recent,
-    dmr_bs_seq,
-    dmr_rep_slot_wait_ms,
+    dmr_rep_downlink_ok,
+    dmr_bs_cc,
+    dmr_tx_cc,
+    dmr_rep_slot_wait_ticks,
 };
 
 void voc_start(void)

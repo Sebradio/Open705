@@ -2685,14 +2685,18 @@ static int tx_poll(void)
     uint32_t now = ticks();
     int ptt = ptt_poll(now), stop;
     static int by_ptt, by_key;
-    /* DMR repeater state machine (when radio.mode == RADIO_DMR && radio.dup != OFF):
-     *   0 = idle, 1 = sending CSBK 0x38 wake-up, 2 = listening for BS CACH,
-     *   3 = waiting for TS1/TS2 slot edge before keying synchronized TDMA voice */
-    static int rep_st;
-    static uint32_t rep_bs_seq, rep_t0, rep_target;
+    /* DMR repeater state machine (OpenDMR RMO + DM32-nxdn-p25 PTT safety):
+     *   0 = idle, 1 = sending 1x CSBK 0x38 wake-up, 2 = listening for >=4 BS bursts + CC match,
+     *   3 = precision waiting for TS1/TS2 slot edge before keying synchronized TDMA voice */
+    static int rep_st, rep_tries;
+    static uint32_t rep_t0, rep_target, ptt_rel_t0;
+    static int ptt_rel_armed;
+    static char rep_err[32];
 
     if (radio_net_tx_hook) {
         rep_st = 0;
+        rep_tries = 0;
+        ptt_rel_armed = 0;
         if (ptt == 1) {
             ptt_src = (PPR(5) & P5_MICPTT) ? 0 : 2;
             bt_audio_words();
@@ -2711,22 +2715,24 @@ static int tx_poll(void)
 
     if (ptt == 1 && want < 0 && !radio_tx.on && rep_st == 0) {
         by_ptt = 1;
+        ptt_rel_armed = 0;
         ptt_src = (PPR(5) & P5_MICPTT) ? 0 : 2; /* whose PTT: whose audio */
         bt_audio_words();
         if (radio.mode == RADIO_DMR && radio.dup != RADIO_DUP_OFF && radio_dmr_rep) {
-            if (radio_dmr_rep->bs_recent(1500)) {
-                uint32_t wms = radio_dmr_rep->slot_wait_ms();
+            if (radio_dmr_rep->downlink_ok(400, 4)) {
+                uint32_t wt = radio_dmr_rep->slot_wait_ticks();
 
                 radio_dmr_rep->set_mode(1);
-                rep_target = now + wms * TICKS_PER_MS;
+                rep_target = now + wt;
                 rep_st = 3;
-                LOGI("PTT pressed (DMR repeater synced, align %lu ms)", (unsigned long)wms);
+                LOGI("PTT pressed (DMR repeater synced CC %d, align %lu ms)",
+                     radio_dmr_rep->bs_cc(), (unsigned long)(wt / TICKS_PER_MS));
             } else {
-                rep_bs_seq = radio_dmr_rep->bs_seq();
-                radio_dmr_rep->set_mode(2);     /* 4x ETSI CSBK 0x38 wake-up */
+                rep_tries = 1;
+                radio_dmr_rep->set_mode(2);     /* 1x ETSI CSBK 0x38 wake-up */
                 rep_st = 1;
-                want = 2;                       /* short safety cap for wake-up bursts */
-                LOGI("PTT pressed (DMR repeater CSBK 0x38 wake-up)");
+                want = 2;                       /* short safety cap for wake-up burst */
+                LOGI("PTT pressed (DMR repeater CSBK 0x38 wake-up 1/3)");
             }
         } else {
             if (radio_dmr_rep)
@@ -2742,39 +2748,76 @@ static int tx_poll(void)
         want = 0;
         by_ptt = 0;
         ptt_src = -1;
+        ptt_rel_armed = 1;
+        ptt_rel_t0 = now;
         if (rep_st != 0) {
             rep_st = 0;
+            rep_tries = 0;
             if (radio_dmr_rep)
                 radio_dmr_rep->set_mode(0);
         }
         LOGI("PTT released");
     }
 
-    /* DMR repeater wake-up -> CACH listen -> TS1/TS2 slot-aligned voice TX */
+    /* DMR repeater wake-up -> 4x BS burst + CC check -> precision TS1/TS2 slot-aligned TX */
     if (rep_st == 2 && !radio_tx.on) {
         if (!by_ptt || radio.mode != RADIO_DMR || !radio_dmr_rep) {
             rep_st = 0;
-        } else if (radio_dmr_rep->bs_seq() != rep_bs_seq) {
-            uint32_t wms = radio_dmr_rep->slot_wait_ms();
+            rep_tries = 0;
+        } else if (radio_dmr_rep->downlink_ok(150, 4)) {
+            uint32_t wt = radio_dmr_rep->slot_wait_ticks();
 
-            LOGI("DMR repeater awake (CACH locked in %lu ms, align %lu ms)",
-                 (unsigned long)((now - rep_t0) / TICKS_PER_MS), (unsigned long)wms);
+            LOGI("DMR repeater awake (4x BS locked in %lu ms, CC %d, align %lu ms)",
+                 (unsigned long)((now - rep_t0) / TICKS_PER_MS),
+                 radio_dmr_rep->bs_cc(), (unsigned long)(wt / TICKS_PER_MS));
             radio_dmr_rep->set_mode(1);
-            rep_target = now + wms * TICKS_PER_MS;
+            rep_target = now + wt;
             rep_st = 3;
-        } else if (now - rep_t0 >= 350u * TICKS_PER_MS) {
-            LOGI("DMR repeater wake-up fallback TX (no CACH in 350 ms)");
-            radio_dmr_rep->set_mode(1);
-            rep_target = now;
-            rep_st = 3;
+        } else if (now - rep_t0 >= 600u * TICKS_PER_MS) {
+            int bcc = radio_dmr_rep->bs_cc(), tcc = radio_dmr_rep->tx_cc();
+
+            if (bcc >= 0 && bcc != tcc) {
+                format(rep_err, sizeof rep_err, "Relais DMR: CC %d != %d", bcc, tcc);
+                radio_tx_refused = rep_err;
+                radio_tx_refused_band = 1;
+                radio_tx_refusals++;
+                LOGW("DMR repeater CC mismatch: BS CC %d != TX CC %d", bcc, tcc);
+                radio_dmr_rep->set_mode(0);
+                rep_st = 0;
+                rep_tries = 0;
+            } else if (rep_tries < 3) {
+                rep_tries++;
+                radio_dmr_rep->set_mode(2);
+                rep_st = 1;
+                want = 2;
+                LOGI("DMR repeater wake-up retry %d/3", rep_tries);
+            } else {
+                radio_tx_refused = "Relais DMR sans reponse";
+                radio_tx_refused_band = 1;
+                radio_tx_refusals++;
+                LOGW("DMR repeater did not answer after 3 wake-up tries");
+                radio_dmr_rep->set_mode(0);
+                rep_st = 0;
+                rep_tries = 0;
+            }
         }
     }
     if (rep_st == 3 && !radio_tx.on) {
         if (!by_ptt || radio.mode != RADIO_DMR || !radio_dmr_rep) {
             rep_st = 0;
-        } else if ((int32_t)(now - rep_target) >= 0) {
-            rep_st = 0;
-            want = PTT_MAX_S;
+            rep_tries = 0;
+        } else {
+            int32_t rem = (int32_t)(rep_target - ticks());
+
+            if (rem <= 12 * (int32_t)TICKS_PER_MS) {
+                /* Precision spin-wait (<12 ms) eliminates 10 ms radio_poll() jitter */
+                while ((int32_t)(rep_target - ticks()) > 0)
+                    ;
+                now = ticks();
+                rep_st = 0;
+                rep_tries = 0;
+                want = PTT_MAX_S;
+            }
         }
     }
 
@@ -2837,6 +2880,10 @@ static int tx_poll(void)
         } else if (want == 0 && radio_tx.on) {
             radio_tx.until = now;
         }
+        if (want > 0 && !radio_tx.on) {
+            rep_st = 0;
+            rep_tries = 0;
+        }
     }
     if (!radio_tx.on) {
         static uint32_t vd_at;
@@ -2858,6 +2905,10 @@ static int tx_poll(void)
         comp_word();                    /* COMP switched or turned meanwhile */
     if (radio_status_on)
         status_words();                 /* what the DSP says meanwhile (radio_words) */
+    if (ptt_rel_armed && (now - ptt_rel_t0) >= 1500u * TICKS_PER_MS) {
+        LOGW("TX safety deadline: forced TX off 1500 ms after PTT release");
+        stop = 1;
+    }
     if ((radio_tx_end && !radio_tx_hold) || (rep_st == 1 && radio_tx_finished))
         radio_tx.until = now;           /* the terminator or CSBK wake-up sent */
     /* BK-IN: off once the keyer has been idle for the delay; and if our
@@ -2873,6 +2924,7 @@ static int tx_poll(void)
         return 1;
     }
     radio_tx_end = 0;
+    ptt_rel_armed = 0;
     memcpy(radio_tx.sub_tx, sublink_regs() + 0x20, sizeof radio_tx.sub_tx);
     tx_off();
     radio_tx.on = 0;
