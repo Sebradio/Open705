@@ -205,13 +205,13 @@
 
         <div class="mem-toolbar">
           <div class="row-inline">
-            <button type="button" id="btn-mem-read" class="btn btn-primary" disabled>Lire depuis IC-705 (USB)</button>
-            <button type="button" id="btn-mem-write" class="btn btn-warn" disabled>Envoyer vers IC-705 (USB)</button>
+            <button type="button" id="btn-mem-read" class="btn btn-primary">📥 Lire mémoires (IC-705)</button>
+            <button type="button" id="btn-mem-write" class="btn btn-warn" disabled>📤 Envoyer vers IC-705 (USB)</button>
             <button type="button" id="btn-mem-new" class="btn btn-ghost">+ Nouveau canal</button>
           </div>
           <div class="row-inline">
             <input type="file" id="mem-import-input" accept=".json,.csv,.bin" hidden>
-            <button type="button" id="btn-mem-import" class="btn btn-ghost btn-sm">Importer (JSON/CSV/BIN)</button>
+            <button type="button" id="btn-mem-import" class="btn btn-ghost btn-sm">Importer (JSON/CSV/CHIRP/BIN)</button>
             <button type="button" id="btn-mem-exp-json" class="btn btn-ghost btn-sm">Export JSON</button>
             <button type="button" id="btn-mem-exp-csv" class="btn btn-ghost btn-sm">Export CSV</button>
             <button type="button" id="btn-mem-exp-bin" class="btn btn-ghost btn-sm">Télécharger MEMORY.BIN</button>
@@ -433,8 +433,18 @@
       </article>
 
       <!-- Channel List Table -->
-      <article class="card">
+      <article id="mem-list-card" class="card">
         <div class="card-head">
+          <div>
+            <h2>Mémoires enregistrées <span id="mem-list-count" class="muted small">(0 canal)</span></h2>
+            <p class="muted small">Cliquez sur un canal ou sur <strong>Éditer</strong> pour modifier ses paramètres (dont <strong>Motorola Basic Priv</strong> en DMR) juste au-dessus.</p>
+          </div>
+          <div class="row-inline">
+            <button type="button" id="btn-mem-read-list" class="btn btn-primary btn-sm">📥 Lire mémoires</button>
+            <button type="button" id="btn-mem-write-list" class="btn btn-warn btn-sm" disabled>📤 Envoyer au 705</button>
+          </div>
+        </div>
+        <div class="card-head" style="margin-top: 8px;">
           <div class="row-inline">
             <input type="text" id="mem-search" class="input-text" placeholder="Rechercher nom, fréquence…">
             <select id="mem-filter-mode" class="input-select" style="min-width: 140px;">
@@ -478,7 +488,7 @@
               </tr>
             </thead>
             <tbody id="mem-tbody">
-              <tr><td colspan="9" class="muted">Aucun canal. Cliquez sur <strong>Lire depuis IC-705</strong>, <strong>+ Nouveau canal</strong> ou <strong>+ Exemples FR</strong>.</td></tr>
+              <tr><td colspan="9" class="muted">Aucune mémoire chargée. Cliquez sur <strong>📥 Lire mémoires (IC-705)</strong> (connecte automatiquement l'USB si besoin), <strong>+ Nouveau canal</strong> ou <strong>+ Exemples FR</strong>.</td></tr>
             </tbody>
           </table>
         </div>
@@ -706,6 +716,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=5"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>

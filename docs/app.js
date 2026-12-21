@@ -496,7 +496,7 @@
     const controls = [
       elRestart, elRun, elBtnLs, elTermIn, elTermSend, elBtnTune,
       elBtnTetraPoll, elBtnFollow, elBtnDmo, elBtnTetraReset, elBtnShot,
-      $("btn-mem-read"), $("btn-mem-write"),
+      $("btn-mem-write"), $("btn-mem-write-list"),
     ];
     controls.forEach((c) => { if (c) c.disabled = !on; });
     document.querySelectorAll(".quick-cmd, .gw-usb").forEach((b) => { b.disabled = !on; });
@@ -528,6 +528,7 @@
       } catch (_) {}
       setUiConnected(true, `${banner}${card}`);
       await refreshSdList();
+      await readMemoriesFromRadio(true);
       await pollTetraOnce();
     } catch (err) {
       await radio.disconnect();
@@ -1277,6 +1278,8 @@
     const base = `${memChans.length}/${MEM_MAX_CHANS} canaux • ${memZones.length} zone${memZones.length > 1 ? "s" : ""}`;
     el.textContent = note ? `${base} • ${note}` : (memDirty ? `${base} • Non envoyé` : base);
     el.className = `status-pill ${memDirty ? "status-warn" : "status-ok"}`;
+    const elCnt = $("mem-list-count");
+    if (elCnt) elCnt.textContent = `(${memChans.length} ${memChans.length > 1 ? "canaux" : "canal"})`;
   }
 
   function renderZones() {
@@ -1638,9 +1641,16 @@
   });
 
   /* USB Read / Write MEMORY.BIN */
-  $("btn-mem-read").addEventListener("click", async () => {
-    const btn = $("btn-mem-read");
-    btn.disabled = true;
+  async function readMemoriesFromRadio(silent = false) {
+    const b1 = $("btn-mem-read");
+    const b2 = $("btn-mem-read-list");
+    if (!radio.connected) {
+      if (silent) return;
+      await doConnect(false);
+      if (!radio.connected) return;
+    }
+    if (b1) b1.disabled = true;
+    if (b2) b2.disabled = true;
     updateMemStatus("Lecture USB…");
     try {
       const raw = await radio.getFile("MEMORY.BIN");
@@ -1652,23 +1662,32 @@
       memDirty = false;
       renderMemAll("Lu depuis IC-705");
       appendTerm(`[MEM] MEMORY.BIN lu (${raw.length} o : ${memZones.length} zones, ${memChans.length} canaux)\n`);
+      if (!silent) {
+        const card = $("mem-list-card");
+        if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
     } catch (err) {
       appendTerm(`[ERREUR MEM] ${err.message}\n`);
       if (/no file|E_NOFILE/i.test(err.message)) {
         updateMemStatus("Aucun MEMORY.BIN sur la SD");
-        alert("Aucun fichier MEMORY.BIN sur la carte SD pour l'instant.\nCréez vos canaux ici puis cliquez sur « Envoyer vers IC-705 ».");
+        if (!silent) {
+          alert("Aucun fichier MEMORY.BIN sur la carte SD pour l'instant.\nCréez vos canaux ici (ou cliquez « + Exemples FR ») puis cliquez sur « Envoyer vers IC-705 ».");
+        }
       } else {
         updateMemStatus("Erreur lecture");
-        alert(`Erreur lecture MEMORY.BIN : ${err.message}`);
+        if (!silent) alert(`Erreur lecture MEMORY.BIN : ${err.message}`);
       }
     } finally {
-      btn.disabled = !radio.connected;
+      if (b1) b1.disabled = false;
+      if (b2) b2.disabled = false;
     }
-  });
+  }
 
-  $("btn-mem-write").addEventListener("click", async () => {
-    const btn = $("btn-mem-write");
-    btn.disabled = true;
+  async function writeMemoriesToRadio() {
+    const b1 = $("btn-mem-write");
+    const b2 = $("btn-mem-write-list");
+    if (b1) b1.disabled = true;
+    if (b2) b2.disabled = true;
     updateMemStatus("Envoi USB…");
     try {
       const bin = encodeMemoryBin(memZones, memChans);
@@ -1684,9 +1703,15 @@
       updateMemStatus("Erreur envoi");
       alert(`Erreur envoi MEMORY.BIN : ${err.message}`);
     } finally {
-      btn.disabled = !radio.connected;
+      if (b1) b1.disabled = !radio.connected;
+      if (b2) b2.disabled = !radio.connected;
     }
-  });
+  }
+
+  $("btn-mem-read").addEventListener("click", () => readMemoriesFromRadio(false));
+  if ($("btn-mem-read-list")) $("btn-mem-read-list").addEventListener("click", () => readMemoriesFromRadio(false));
+  $("btn-mem-write").addEventListener("click", () => writeMemoriesToRadio());
+  if ($("btn-mem-write-list")) $("btn-mem-write-list").addEventListener("click", () => writeMemoriesToRadio());
 
   /* Import / Export (JSON, CSV, BIN) & Starter Presets */
   $("btn-mem-exp-json").addEventListener("click", () => {
@@ -1695,7 +1720,7 @@
   });
 
   $("btn-mem-exp-csv").addEventListener("click", () => {
-    const hdr = "name,zone,rx_mhz,tx_mhz,mode,dup,ctcss_tx,ctcss_rx,dm_cc,dm_ts,tg,p25_nac,dstar_ur,dstar_rpt1,dstar_rpt2,filter_hz,preamp,tx_power,flags";
+    const hdr = "name,zone,rx_mhz,tx_mhz,mode,dup,ctcss_tx,ctcss_rx,dm_cc,dm_ts,tg,p25_nac,dstar_ur,dstar_rpt1,dstar_rpt2,filter_hz,preamp,tx_power,flags,dmr_bp_key";
     const lines = memChans.map((c) => [
       `"${(c.name || "").replace(/"/g, "\"\"")}"`,
       `"${(memZones[c.zone] || "General").replace(/"/g, "\"\"")}"`,
@@ -1716,6 +1741,7 @@
       c.preamp || 0,
       c.tx_power || 0,
       c.flags || 0,
+      c.dmr_bp_key || 0,
     ].join(","));
     downloadBlob(new Blob([[hdr, ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" }), "ic705-memories.csv");
   });
@@ -1753,9 +1779,38 @@
           if (idx < 0 && zones.length < MEM_MAX_ZONES) { idx = zones.length; zones.push(clean); }
           return idx >= 0 ? idx : 0;
         };
+        const hdrLower = rows[0].toLowerCase();
+        const isChirp = hdrLower.includes("location") && hdrLower.includes("frequency");
         const chans = [];
         for (let r = 1; r < rows.length && chans.length < MEM_MAX_CHANS; r++) {
           const cols = rows[r].split(",").map((s) => s.replace(/^"|"$/g, "").trim());
+          if (isChirp) {
+            const rx_hz = parseMhz(cols[2]);
+            if (!rx_hz) continue;
+            const dStr = (cols[3] || "").trim();
+            const offHz = parseMhz(cols[4]);
+            let dup = 0, tx_hz = 0;
+            if (dStr === "-") { dup = 1; tx_hz = Math.max(0, rx_hz - offHz); }
+            else if (dStr === "+") { dup = 2; tx_hz = rx_hz + offHz; }
+            else if (dStr === "split" && offHz) { dup = 3; tx_hz = offHz; }
+            const modeStr = (cols[10] || "FM").toUpperCase().replace("NFM", "FM");
+            const mIdx = MODE_NAMES.indexOf(modeStr);
+            const toneMode = (cols[5] || "").toLowerCase();
+            const rTone = cols[6] ? Math.round(parseFloat(cols[6]) * 10) : 0;
+            const cTone = cols[7] ? Math.round(parseFloat(cols[7]) * 10) : 0;
+            chans.push({
+              name: (cols[1] || `CH${cols[0] || r}`).slice(0, 15),
+              zone: zoneOf("CHIRP"),
+              rx_hz, tx_hz, mode: mIdx >= 0 ? mIdx : 6, dup,
+              ctcss_tx: (toneMode === "tone" || toneMode === "tsql") ? rTone : 0,
+              ctcss_rx: toneMode === "tsql" ? (cTone || rTone) : 0,
+              dm_cc: 1, dm_ts: 1, dmr_bp_key: 0, tg: 0, p25_nac: 0,
+              dstar_ur: "", dstar_rpt1: "", dstar_rpt2: "",
+              filter_hz: 0, step_idx: 0, preamp: 0, tx_power: 0,
+              flags: (cols[13] === "S" ? MEM_F_SKIP : 0) | (dStr === "off" ? MEM_F_RX_ONLY : 0),
+            });
+            continue;
+          }
           const rx_hz = parseMhz(cols[2]);
           if (!rx_hz) continue;
           const mIdx = MODE_NAMES.indexOf((cols[4] || "FM").toUpperCase());
@@ -1770,6 +1825,7 @@
             ctcss_rx: cols[7] ? Math.round(parseFloat(cols[7]) * 10) : 0,
             dm_cc: parseInt(cols[8], 10) || 0,
             dm_ts: parseInt(cols[9], 10) || 0,
+            dmr_bp_key: Math.max(0, Math.min(255, parseInt(cols[19], 10) || 0)),
             tg: parseInt(cols[10], 10) || 0,
             p25_nac: cols[11] ? parseInt(cols[11], 16) || 0 : 0,
             dstar_ur: (cols[12] || "").slice(0, 8),
