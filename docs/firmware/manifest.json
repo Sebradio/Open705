@@ -1,13 +1,13 @@
 {
-  "version": "v0.6.10-scres-fix",
-  "title": "Open705 by Sebradio v0.6.10 — Correctif définitif RX/TX après redémarrage (Reset matériel SCRES du STM32)",
+  "version": "v0.6.11-dmr-ui-batt-fix",
+  "title": "Open705 by Sebradio v0.6.11 — Anti faux BATTERY LOW en TX + Réveil Relais DMR fluide",
   "updated": "2026-12-21",
-  "notes": "Correctif définitif de la surdité RX (S-meter 001) et de l'absence d'émission RF (0 W / IDL au repos) après un redémarrage Wi-Fi ou un arrêt court : sublink_start() applique désormais la séquence exacte de reset matériel SCRES (P10_7 bas 10 ms) du firmware Icom d'origine + temps de stabilisation avant d'initialiser le STM32 (RESPL, PLL LMX2571, FP_* et lignes TXS/VTXS/UTXS). Inclut aussi la refonte Relais DMR RMO (v0.6.9) et les gros boutons 1/2/3 de la fenêtre MODE. Mettez à jour APP.BIN (et BOOT.BIN recommandé).",
+  "notes": "Correctif batterie en émission (gel du % sur la tension au repos RX quand le courant de décharge dépasse 1 A en TX + validation sur 3 s consécutives en RX : fini les fausses alertes BATTERY LOW à 37 % ou refus TX pendant la chute de tension en charge). Lissage visuel et LED du réveil relais DMR : suppression du clignotement TX/RX pendant les 0,45 s du CSBK 0x38, affichage propre 'REVEIL RELAIS...' puis passage franc en TX rouge (façon Talk Permit) dès que le relais est verrouillé. Inclut aussi le reset matériel SCRES du STM32 (v0.6.10), les gros boutons MODE 1/2/3 et la refonte Relais DMR RMO.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1207548,
+      "size": 1208308,
       "default": true
     },
     {

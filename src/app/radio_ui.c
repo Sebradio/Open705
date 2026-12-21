@@ -1759,7 +1759,8 @@ static void open_span_popup(void)
  * (radio.c), the supply always; -1 what is not known (COMP) */
 static struct ui_meter meter_now(void)
 {
-    struct ui_meter m = { radio_tx.on != 0, UI_METER_S_NONE, -1, -1, -1, -1, -1, radio_vd_mv, -1 };
+    int tx_now = radio_tx.on && !radio_tx_waking;
+    struct ui_meter m = { tx_now, UI_METER_S_NONE, -1, -1, -1, -1, -1, radio_vd_mv, -1 };
 
     if (m.tx) {
         m.po_mw = radio_tx_po_mw(radio.band, radio_tx.now[0]);
@@ -1826,6 +1827,7 @@ static void battery_state(struct ui_status *st)
 static void battery_notes(void)
 {
     static int power = -1, warned;      /* warned: 15 or 5, the last note's */
+    static int low_run, empty_run;      /* consecutive RX polls under threshold */
     static unsigned polls;
     int p = charger_percent(), pw = charger_power();
     char t[40];
@@ -1837,19 +1839,32 @@ static void battery_notes(void)
         menu_ui_note(pw == CHARGER_ON_DC ? "DC POWER" : pw == CHARGER_ON_USB ? "USB POWER" : "ON BATTERY");
     power = pw;
     if (p < 0 || charger.charging || pw == CHARGER_ON_DC) {
+        low_run = empty_run = 0;
         if (p > 20)
             warned = 0;
         return;
     }
-    if (p <= 5 && warned != 5) {
-        warned = 5;
-        menu_ui_note_in("BATTERY EMPTY: charge it", UI_RED);
-    } else if (p <= 15 && !warned) {
-        warned = 15;
-        lv_snprintf(t, sizeof t, "BATTERY LOW  %d%%", p);
-        menu_ui_note_in(t, UI_AMBER);
-    } else if (p > 20) {
-        warned = 0;
+    /* Never trigger LOW/EMPTY banners from momentary TX load sag */
+    if (radio_tx.on || radio_tx_waking || charger.idchg_ma >= 1024)
+        return;
+    if (p <= 5) {
+        if (++empty_run >= 3 && warned != 5) {
+            warned = 5;
+            menu_ui_note_in("BATTERY EMPTY: charge it", UI_RED);
+        }
+    } else {
+        empty_run = 0;
+    }
+    if (p <= 15) {
+        if (++low_run >= 3 && !warned) {
+            warned = 15;
+            lv_snprintf(t, sizeof t, "BATTERY LOW  %d%%", p);
+            menu_ui_note_in(t, UI_AMBER);
+        }
+    } else {
+        low_run = 0;
+        if (p > 20)
+            warned = 0;
     }
 }
 
@@ -1886,7 +1901,7 @@ static void get(int bind, struct ui_value *v)
     switch (bind) {
     case B_STATUS:
         status = (struct ui_status){
-            .tx = radio_tx.on != 0,
+            .tx = radio_tx.on && !radio_tx_waking,
             .tx_ok = radio_tx_possible() != 0,
             .minutes = local_minutes(),
         };
@@ -1936,7 +1951,7 @@ static void get(int bind, struct ui_value *v)
         break;
     case B_MODE_NAME: v->text = mode_names[tuned_mode()]; break;
     case B_FREQ_TEXT: {                 /* the one-line frequency (EXPD): "438.500.00" */
-        uint32_t hz = radio_tx.on && radio_tx.tx_hz ? radio_tx.tx_hz : tuned();
+        uint32_t hz = (radio_tx.on && !radio_tx_waking) && radio_tx.tx_hz ? radio_tx.tx_hz : tuned();
 
         lv_snprintf(text, sizeof text, "%lu.%03lu.%02lu", (unsigned long)(hz / 1000000),
                     (unsigned long)(hz / 1000 % 1000), (unsigned long)(hz % 1000 / 10));
@@ -1997,7 +2012,7 @@ static void get(int bind, struct ui_value *v)
     }
     case B_SMETER:   v->num = radio.rx && radio.smeter >= 0 ? radio_smeter_db(radio.smeter) : UI_SMETER_NONE;
                      break;
-    case B_FREQ:     v->num = radio_tx.on && radio_tx.tx_hz ? radio_tx.tx_hz : tuned();
+    case B_FREQ:     v->num = (radio_tx.on && !radio_tx_waking) && radio_tx.tx_hz ? radio_tx.tx_hz : tuned();
                      v->num2 = step_of(tuned_mode()); break;
     case B_BAND_MODE: {
         int m = tuned_mode();
@@ -2081,8 +2096,10 @@ static void get(int bind, struct ui_value *v)
     }
     case B_KEY_SPAN: v->text = span_khz() ? span_text(span_khz()) : "-", v->enabled = radio.rx; break;
     case B_KEY_VFO:  v->text = "A", v->enabled = false; break;
-    case B_RIT:                         /* "RIT +0.02", or repeater offset when RIT is off */
-        if (rit_on_now()) {
+    case B_RIT:                         /* "RIT +0.02", DMR wake status, or repeater offset */
+        if (radio_tx_waking) {
+            v->text = "REVEIL RELAIS...";
+        } else if (rit_on_now()) {
             int r = rit_now(), a = r < 0 ? -r : r;
 
             lv_snprintf(text, sizeof text, "RIT %c%d.%02d", r < 0 ? '-' : '+', a / 1000, a % 1000 / 10);
@@ -2114,7 +2131,7 @@ static void get(int bind, struct ui_value *v)
         v->ptr = &m;
         break;
     }
-    case B_TX_ROW:   v->enabled = radio_tx.on != 0; break;     /* the meters in figures: transmitting */
+    case B_TX_ROW:   v->enabled = radio_tx.on && !radio_tx_waking; break;     /* the meters in figures: transmitting */
     case B_M_PO: case B_M_SWR: case B_M_ID: case B_M_VD: case B_M_ALC: {
         struct ui_meter m = meter_now();
 
@@ -2255,14 +2272,17 @@ static void ts990_sync(void)
         ui_ts990_meter_set_style(ts_compact_meter, theme, needle);
         ui_ts990_meter_set(ts_compact_meter, &m);
 
-        uint32_t hz = radio_tx.on && radio_tx.tx_hz ? radio_tx.tx_hz : tuned();
+        uint32_t hz = (radio_tx.on && !radio_tx_waking) && radio_tx.tx_hz ? radio_tx.tx_hz : tuned();
         char t[48];
         lv_snprintf(t, sizeof t, "%lu.%03lu.%02lu",
                     (unsigned long)(hz / 1000000u), (unsigned long)(hz / 1000u % 1000u),
                     (unsigned long)(hz % 1000u / 10u));
         lv_label_set_text(ts_compact_freq, t);
 
-        if (radio_tx.on) {
+        if (radio_tx_waking) {
+            lv_snprintf(t, sizeof t, "REVEIL RELAIS DMR...");
+            lv_obj_set_style_text_color(ts_compact_sub, ui_c(UI_AMBER), 0);
+        } else if (radio_tx.on) {
             int po = m.po_mw >= 0 ? m.po_mw : 0;
             lv_snprintf(t, sizeof t, "TX %d.%02dW  SWR %d.%d",
                         po / 1000, po % 1000 / 10,

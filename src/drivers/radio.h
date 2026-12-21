@@ -171,6 +171,8 @@ extern volatile int radio_hold, radio_held;
  * radio.c sets radio_tx_end and keeps the transmitter on until the task
  * clears radio_tx_hold (all sent), TX_TAIL_MAX_MS at most. */
 extern volatile int radio_tx_hold, radio_tx_end, radio_tx_finished;
+/* 1 while DMR repeater CSBK 0x38 wake-up / CACH lock handshake is running (hides TX/RX flicker) */
+extern volatile int radio_tx_waking;
 /* DMR repeater TX hooks (registered by voc_cmd.c; NULL in BOOT.BIN) */
 struct radio_dmr_repeater_ops {
     void     (*set_mode)(int rep_mode);         /* 0 simplex, 1 TDMA voice, 2 CSBK 0x38 wakeup */

@@ -105,6 +105,8 @@ void charger_switch_off(void)
     led(0);
 }
 
+static int vbat_idle_mv;                /* RX / low-load battery voltage (immune to TX sag) */
+
 void charger_poll(void)
 {
     uint16_t st, v;
@@ -129,6 +131,9 @@ void charger_poll(void)
     if (!charger_reg(0x2C, &v)) {
         charger.vbat_mv = (v & 0xFF) * 64 + 2880;
         charger.vsys_mv = (v >> 8) * 64 + 2880;
+        /* Ignore temporary TX voltage sag (idchg >= 1024 mA) unless critical (< 6.2 V) */
+        if (!vbat_idle_mv || charger.idchg_ma < 1024 || charger.vbat_mv < 6200)
+            vbat_idle_mv = charger.vbat_mv;
     }
     if (!charger_reg(0x26, &v))
         charger.vbus_mv = (v >> 8) ? (v >> 8) * 64 + 3200 : 0;
@@ -195,7 +200,8 @@ static const struct { uint16_t mv; uint8_t pct; } CELL[] = {
 
 int charger_percent(void)
 {
-    int mv = charger.vbat_mv / 2, n = (int)(sizeof CELL / sizeof CELL[0]);
+    int src_mv = vbat_idle_mv ? vbat_idle_mv : charger.vbat_mv;
+    int mv = src_mv / 2, n = (int)(sizeof CELL / sizeof CELL[0]);
 
     if (!charger.ok || charger.polls < 2 || charger_no_battery())
         return -1;

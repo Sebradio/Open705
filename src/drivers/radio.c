@@ -1111,7 +1111,7 @@ static volatile int sub_tx, sub_tx_sent;   /* transmit, to the sub-CPU: asked, d
  * looked at is the value sent. */
 int radio_rx_led(void)
 {
-    if (sub_tx_sent || !radio.rx)
+    if (sub_tx_sent || radio_tx_waking || !radio.rx)
         return 0;
     return RADIO_MODE_DV(radio.mode) ? call_rx_active() : radio.squelch_open;
 }
@@ -1123,7 +1123,7 @@ void radio_sub2_send(void)
     uint8_t r2;
 
     sublink_lock();
-    r2 = (uint8_t)(0x04 | (sub_tx_sent ? 0x02 : 0) | radio_rx_led() | radio_sub2_bt);
+    r2 = (uint8_t)(0x04 | ((sub_tx_sent && !radio_tx_waking) ? 0x02 : 0) | radio_rx_led() | radio_sub2_bt);
     if (sublink_stats()->blocks != blocks) {
         blocks = sublink_stats()->blocks;
         sent = -1;
@@ -2337,6 +2337,7 @@ static void tx_bias_of(int band, uint8_t *f, uint8_t *d)
 }
 volatile int radio_want_tx = -1;        /* seconds to transmit, 0 stop; -1 nothing asked */
 volatile int radio_tx_hold, radio_tx_end, radio_tx_finished;
+volatile int radio_tx_waking;
 const struct radio_dmr_repeater_ops *radio_dmr_rep;       /* radio.h: a digital mode's terminator */
 #define TX_TAIL_MAX_MS 800              /* its time at most (P25: up to two LDUs, 360 ms, and a TDU) */
 volatile int radio_want_dsp_flash;      /* 1: boot the SHARC from its flash (stock's program) */
@@ -2696,6 +2697,7 @@ static int tx_poll(void)
     if (radio_net_tx_hook) {
         rep_st = 0;
         rep_tries = 0;
+        radio_tx_waking = 0;
         ptt_rel_armed = 0;
         if (ptt == 1) {
             ptt_src = (PPR(5) & P5_MICPTT) ? 0 : 2;
@@ -2731,6 +2733,7 @@ static int tx_poll(void)
                 rep_tries = 1;
                 radio_dmr_rep->set_mode(2);     /* 1x ETSI CSBK 0x38 wake-up */
                 rep_st = 1;
+                radio_tx_waking = 1;
                 want = 2;                       /* short safety cap for wake-up burst */
                 LOGI("PTT pressed (DMR repeater CSBK 0x38 wake-up 1/3)");
             }
@@ -2753,6 +2756,7 @@ static int tx_poll(void)
         if (rep_st != 0) {
             rep_st = 0;
             rep_tries = 0;
+            radio_tx_waking = 0;
             if (radio_dmr_rep)
                 radio_dmr_rep->set_mode(0);
         }
@@ -2764,6 +2768,7 @@ static int tx_poll(void)
         if (!by_ptt || radio.mode != RADIO_DMR || !radio_dmr_rep) {
             rep_st = 0;
             rep_tries = 0;
+            radio_tx_waking = 0;
         } else if (radio_dmr_rep->downlink_ok(150, 4)) {
             uint32_t wt = radio_dmr_rep->slot_wait_ticks();
 
@@ -2785,6 +2790,7 @@ static int tx_poll(void)
                 radio_dmr_rep->set_mode(0);
                 rep_st = 0;
                 rep_tries = 0;
+                radio_tx_waking = 0;
             } else if (rep_tries < 3) {
                 rep_tries++;
                 radio_dmr_rep->set_mode(2);
@@ -2799,6 +2805,7 @@ static int tx_poll(void)
                 radio_dmr_rep->set_mode(0);
                 rep_st = 0;
                 rep_tries = 0;
+                radio_tx_waking = 0;
             }
         }
     }
@@ -2806,6 +2813,7 @@ static int tx_poll(void)
         if (!by_ptt || radio.mode != RADIO_DMR || !radio_dmr_rep) {
             rep_st = 0;
             rep_tries = 0;
+            radio_tx_waking = 0;
         } else {
             int32_t rem = (int32_t)(rep_target - ticks());
 
@@ -2816,6 +2824,7 @@ static int tx_poll(void)
                 now = ticks();
                 rep_st = 0;
                 rep_tries = 0;
+                radio_tx_waking = 0;
                 want = PTT_MAX_S;
             }
         }
@@ -2883,6 +2892,7 @@ static int tx_poll(void)
         if (want > 0 && !radio_tx.on) {
             rep_st = 0;
             rep_tries = 0;
+            radio_tx_waking = 0;
         }
     }
     if (!radio_tx.on) {
