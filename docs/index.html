@@ -719,9 +719,12 @@
               <label for="map-radius">Rayon autour du centre</label>
               <select id="map-radius" class="input-select">
                 <option value="25">25 km (compact)</option>
-                <option value="50" selected>50 km (recommandé)</option>
+                <option value="50" selected>50 km (local)</option>
                 <option value="100">100 km (département)</option>
-                <option value="160">160 km (région)</option>
+                <option value="250">250 km (région)</option>
+                <option value="500">500 km (grand quart)</option>
+                <option value="1000">1000 km (France entière)</option>
+                <option value="1500">1500 km (Europe Ouest)</option>
               </select>
             </div>
             <div class="ed-field">
@@ -736,8 +739,10 @@
 
           <div class="row-inline" style="flex-wrap:wrap;gap:12px;margin-bottom:10px">
             <span class="field-label">Niveaux de zoom :</span>
+            <label class="check-inline"><input type="checkbox" class="map-z" value="6" checked><span>Z6 (Pays)</span></label>
+            <label class="check-inline"><input type="checkbox" class="map-z" value="7" checked><span>Z7 (Gr. régions)</span></label>
             <label class="check-inline"><input type="checkbox" class="map-z" value="8" checked><span>Z8 (Région)</span></label>
-            <label class="check-inline"><input type="checkbox" class="map-z" value="10" checked><span>Z10 (Département)</span></label>
+            <label class="check-inline"><input type="checkbox" class="map-z" value="10" checked><span>Z10 (Dépt)</span></label>
             <label class="check-inline"><input type="checkbox" class="map-z" value="12" checked><span>Z12 (Ville)</span></label>
           </div>
 
@@ -806,6 +811,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=7"></script>
+  <script src="./app.js?v=8"></script>
 </body>
 </html>

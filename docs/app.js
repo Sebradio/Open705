@@ -2100,8 +2100,17 @@
 
   /* ---- Offline OpenStreetMap MAP.BIN Generator & APRS Control ---- */
   const MAP_TILE_SZ = 128;
-  const MAP_MAX_TILES = 512;
+  const MAP_MAX_TILES = 1500;
   let generatedMapBin = null;
+
+  function previewZoomFor(radKm) {
+    if (radKm >= 1200) return 5;
+    if (radKm >= 700) return 6;
+    if (radKm >= 350) return 7;
+    if (radKm >= 150) return 8;
+    if (radKm >= 80) return 9;
+    return 10;
+  }
 
   function latLonToTile(lat, lon, z) {
     const n = Math.pow(2, z);
@@ -2123,14 +2132,15 @@
     const lon = parseFloat($("map-lon")?.value) || -0.5542;
     const radKm = parseFloat($("map-radius")?.value) || 50;
     const zooms = Array.from(document.querySelectorAll(".map-z:checked")).map((c) => parseInt(c.value, 10)).sort((a, b) => a - b);
-    const dLat = radKm / 111.0;
-    const dLon = radKm / (111.0 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
     const list = [];
     for (const z of zooms) {
-      // Keep Z12 radius compact (~1/3 of full radius) so total stays crisp & fast
-      const scale = z >= 12 ? 0.35 : 1.0;
-      const t0 = latLonToTile(lat + dLat * scale, lon - dLon * scale, z);
-      const t1 = latLonToTile(lat - dLat * scale, lon + dLon * scale, z);
+      // Smart radius cap per zoom so 1000-1500 km maps cover whole Europe at Z6/Z7
+      // while keeping Z8 (<=600 km), Z10 (<=100 km) and Z12 (<=25 km) crisp and fast.
+      const effRad = z <= 7 ? radKm : z === 8 ? Math.min(radKm, 600) : z <= 10 ? Math.min(radKm, 100) : Math.min(radKm, 25);
+      const effDLat = effRad / 111.0;
+      const effDLon = effRad / (111.0 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+      const t0 = latLonToTile(Math.min(84, lat + effDLat), Math.max(-179.9, lon - effDLon), z);
+      const t1 = latLonToTile(Math.max(-84, lat - effDLat), Math.min(179.9, lon + effDLon), z);
       const x0 = Math.min(t0.x, t1.x), x1 = Math.max(t0.x, t1.x);
       const y0 = Math.min(t0.y, t1.y), y1 = Math.max(t0.y, t1.y);
       for (let x = x0; x <= x1; x++) {
@@ -2166,8 +2176,9 @@
     const ctx = cvs.getContext("2d");
     const lat = parseFloat($("map-lat").value) || 47.4736;
     const lon = parseFloat($("map-lon").value) || -0.5542;
+    const radKm = parseFloat($("map-radius")?.value) || 50;
     const style = $("map-style").value;
-    const z = 10;
+    const z = previewZoomFor(radKm);
     const n = Math.pow(2, z);
     const fx = ((lon + 180) / 360) * n * MAP_TILE_SZ;
     const rad = (lat * Math.PI) / 180;
@@ -2207,7 +2218,9 @@
       const dy = ((ev.clientY - rect.top) / rect.height) * 180 - 90;
       const lat = parseFloat($("map-lat").value) || 47.4736;
       const lon = parseFloat($("map-lon").value) || -0.5542;
-      const degPerPx = 360 / (Math.pow(2, 10) * MAP_TILE_SZ);
+      const radKm = parseFloat($("map-radius")?.value) || 50;
+      const pz = previewZoomFor(radKm);
+      const degPerPx = 360 / (Math.pow(2, pz) * MAP_TILE_SZ);
       $("map-lon").value = (lon + dx * degPerPx).toFixed(4);
       $("map-lat").value = Math.max(-80, Math.min(80, lat - dy * degPerPx * Math.cos((lat * Math.PI) / 180))).toFixed(4);
       updateMapEstimate();
@@ -2279,9 +2292,10 @@
       dv.setUint16(10, tilesOk.length, true);
       dv.setInt32(12, Math.round(lat * 1e6), true);
       dv.setInt32(16, Math.round(lon * 1e6), true);
+      const radKm = parseFloat($("map-radius")?.value) || 50;
       out[20] = zooms[0];
       out[21] = zooms[zooms.length - 1];
-      out[22] = zooms.includes(10) ? 10 : zooms[0];
+      out[22] = (radKm >= 500 && zooms.includes(7)) ? 7 : zooms.includes(8) && radKm >= 250 ? 8 : zooms.includes(10) ? 10 : zooms[0];
       out[23] = 0;
       dv.setUint32(24, indexOff, true);
       dv.setUint32(28, dataOff, true);
