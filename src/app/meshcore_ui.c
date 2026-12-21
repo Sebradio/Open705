@@ -1,20 +1,22 @@
-/* Full-screen MeshCore Companion Wi-Fi Monitor, OSM Map & TX UI (meshcore_ui.h).
+/* Full-screen MeshCore Companion Wi-Fi Monitor, OSM Map & AZERTY TX UI (meshcore_ui.h).
  *
  * Views (cycled via VUE button):
- *   0: MESSAGES  - live Public & direct messages with sender, SNR, hops
- *   1: CARTE OSM - MAP.BIN tiles with Heltec V3 + MeshCore nodes plotted
- *   2: NOEUDS    - discovered contacts / repeaters / rooms with distance
+ *   0: MSGS    - live multi-channel & direct messages with real channel names + SNR
+ *   1: CARTE   - MAP.BIN tiles with Heltec V3 + MeshCore nodes + tactile '-' / '+' zoom
+ *   2: NOEUDS  - discovered contacts / repeaters / rooms with distance & GPS
  *
  * Bottom actions:
- *   CNX/OFF  : connect / disconnect TCP port 5000
- *   IP       : edit Heltec V3 IP address via touchscreen keyboard (saved to SD)
- *   ENVOYER  : compose & send Public channel message via touchscreen keyboard
- *   ADVERT   : trigger MeshCore flood self-advertisement
- *   VUE      : cycle MESSAGES / CARTE / NOEUDS
- *   Retour   : return to MENU */
+ *   ON/OFF  : connect / disconnect TCP port 5000
+ *   IP      : edit Heltec V3 IP address (saved to \IC-705\MESHCORE.CFG)
+ *   CANAL   : tap = cycle active channels (0..7); long-press = add #hashtag channel (AZERTY)
+ *   ENVOI   : compose & send message on active channel via French AZERTY keyboard
+ *   DECOUV  : discover nearby nodes (0-hop + flood advert + full contacts/channels/batt sync)
+ *   CARTE   : cycle MSGS / CARTE / NOEUDS
+ *   Retour  : exit MeshCore screen */
 #include <stdint.h>
 #include "FreeRTOS.h"
 #include "task.h"
+#include "entry.h"
 #include "gps.h"
 #include "lib.h"
 #include "menu_ui.h"
@@ -24,7 +26,7 @@
 #include "map_sd.h"
 #include "meshcore_ui.h"
 
-enum { K_CNX, K_IP, K_SEND, K_ADV, K_VIEW, K_RET };
+enum { K_CNX, K_IP, K_CH, K_SEND, K_DISC, K_VIEW, K_RET, K_ZM, K_ZP };
 enum { V_MSGS = 0, V_MAP = 1, V_NODES = 2 };
 
 #define LIST_ROWS 6
@@ -32,11 +34,13 @@ enum { V_MSGS = 0, V_MAP = 1, V_NODES = 2 };
 
 static struct {
     lv_obj_t *root, *bar_lbl, *list_box, *canvas, *sidebar;
-    lv_obj_t *cnx_btn, *cnx_lbl, *view_lbl;
+    lv_obj_t *cnx_btn, *cnx_lbl, *ch_lbl, *view_lbl;
+    lv_obj_t *zm_btn, *zp_btn;
     lv_obj_t *list_lbl[LIST_ROWS];
     lv_obj_t *side_hdr, *mini_btn[MINI_ROWS], *mini_lbl[MINI_ROWS];
     lv_obj_t *kbd_panel, *kbd_ta;
-    int kbd_mode;                       /* 1 = IP, 2 = MSG */
+    int kbd_mode;                       /* 1 = IP, 2 = MSG, 3 = ADD #CHANNEL */
+    int ch_long_fired;
     int top;
     void (*exit_cb)(void);
     int view;
@@ -107,7 +111,7 @@ static void draw_pin(lv_layer_t *layer, int px, int py, uint32_t col, const char
         if (lx + lw > MAP_VIEW_W - 2) lx = px - lw - 7;
         if (lx < 2) lx = 2;
         if (ly < 2) ly = 2;
-        if (ly > MAP_VIEW_H - 16) ly = MAP_VIEW_H - 16;
+        if (ly > 164 - 16) ly = 164 - 16;
 
         lv_draw_rect_dsc_init(&rd);
         rd.radius = 3;
@@ -148,7 +152,7 @@ static void on_map_draw(lv_event_t *e)
         int32_t sx, sy;
         map_latlon_to_world(u.zoom, 128, c.lat_e6, c.lon_e6, &sx, &sy);
         int px = (int)(sx - wx0), py = (int)(sy - wy0);
-        if (px >= 4 && px < MAP_VIEW_W - 4 && py >= 4 && py < MAP_VIEW_H - 4) {
+        if (px >= 4 && px < MAP_VIEW_W - 4 && py >= 4 && py < 162) {
             uint32_t col = c.type == MC_TYPE_REPEATER ? UI_AMBER : UI_GREEN;
             draw_pin(layer, a.x1 + px, a.y1 + py, col, c.name);
         }
@@ -161,7 +165,7 @@ static void on_map_draw(lv_event_t *e)
         int32_t gx, gy;
         map_latlon_to_world(u.zoom, 128, la, lo, &gx, &gy);
         int px = (int)(gx - wx0), py = (int)(gy - wy0);
-        if (px >= 4 && px < MAP_VIEW_W - 4 && py >= 4 && py < MAP_VIEW_H - 4)
+        if (px >= 4 && px < MAP_VIEW_W - 4 && py >= 4 && py < 162)
             draw_pin(layer, a.x1 + px, a.y1 + py, UI_CYAN, s.self_name[0] ? s.self_name : "HELTEC");
     }
 
@@ -177,7 +181,7 @@ static void on_map_draw(lv_event_t *e)
     rd.radius = 3;
     rd.bg_opa = LV_OPA_80;
     rd.bg_color = ui_c(0x06090E);
-    lv_area_t bg = { a.x1 + 4, a.y1 + 4, a.x1 + 172, a.y1 + 20 };
+    lv_area_t bg = { a.x1 + 4, a.y1 + 4, a.x1 + 170, a.y1 + 20 };
     lv_draw_rect(layer, &rd, &bg);
 
     lv_draw_label_dsc_t td;
@@ -185,7 +189,7 @@ static void on_map_draw(lv_event_t *e)
     td.font = &ui_font_semi_12;
     td.color = ui_c(UI_CYAN);
     td.text = tag;
-    lv_area_t ta = { a.x1 + 8, a.y1 + 5, a.x1 + 170, a.y1 + 19 };
+    lv_area_t ta = { a.x1 + 8, a.y1 + 5, a.x1 + 168, a.y1 + 19 };
     lv_draw_label(layer, &td, &ta);
 }
 
@@ -201,7 +205,7 @@ static void on_map_click(lv_event_t *e)
     lv_indev_get_point(ind, &pt);
     lv_obj_get_coords(lv_event_get_target(e), &a);
     int dx = (pt.x - a.x1) - MAP_VIEW_W / 2;
-    int dy = (pt.y - a.y1) - MAP_VIEW_H / 2;
+    int dy = (pt.y - a.y1) - 83;
     map_latlon_to_world(u.zoom, 128, u.lat_e6, u.lon_e6, &cx, &cy);
     map_world_to_latlon(u.zoom, 128, cx + dx, cy + dy, &u.lat_e6, &u.lon_e6);
     request_redraw();
@@ -225,11 +229,15 @@ static void apply_view(void)
         lv_obj_add_flag(u.list_box, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(u.canvas, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(u.sidebar, LV_OBJ_FLAG_HIDDEN);
+        if (u.zm_btn) lv_obj_remove_flag(u.zm_btn, LV_OBJ_FLAG_HIDDEN);
+        if (u.zp_btn) lv_obj_remove_flag(u.zp_btn, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(u.view_lbl, "NOEUDS");
         request_redraw();
     } else {
         lv_obj_add_flag(u.canvas, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(u.sidebar, LV_OBJ_FLAG_HIDDEN);
+        if (u.zm_btn) lv_obj_add_flag(u.zm_btn, LV_OBJ_FLAG_HIDDEN);
+        if (u.zp_btn) lv_obj_add_flag(u.zp_btn, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(u.list_box, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(u.view_lbl, u.view == V_MSGS ? "CARTE" : "MSGS");
     }
@@ -238,7 +246,10 @@ static void apply_view(void)
 static void refresh_all(void)
 {
     struct mc_status s;
+    char cname[MC_NAME_MAX];
+
     meshcore_get_status(&s);
+    meshcore_channel_name(s.active_ch, cname, sizeof cname);
 
     if (u.bar_lbl) {
         const char *st_txt = s.state == MC_CONNECTED ? "OK" :
@@ -247,13 +258,21 @@ static void refresh_all(void)
         uint32_t col = s.state == MC_CONNECTED ? UI_GREEN :
                        s.state == MC_ERROR ? UI_RED : UI_AMBER;
         lv_obj_set_style_text_color(u.bar_lbl, ui_c(col), 0);
-        if (s.freq_hz)
-            lv_label_set_text_fmt(u.bar_lbl, "[%s] %s:%u  %s  %lu.%03lu MHz SF%u  N:%d",
+        if (s.freq_hz && s.batt_mv)
+            lv_label_set_text_fmt(u.bar_lbl, "[%s] %s  %lu.%03lu SF%u  %u.%02uV  Ch:%d N:%d",
+                                  st_txt, s.self_name[0] ? s.self_name : s.host,
+                                  (unsigned long)(s.freq_hz / 1000000u),
+                                  (unsigned long)((s.freq_hz / 1000u) % 1000u),
+                                  (unsigned)s.sf,
+                                  (unsigned)(s.batt_mv / 1000u), (unsigned)((s.batt_mv / 10u) % 100u),
+                                  meshcore_channel_count(), meshcore_contact_count());
+        else if (s.freq_hz)
+            lv_label_set_text_fmt(u.bar_lbl, "[%s] %s:%u  %s  %lu.%03lu SF%u  Ch:%d N:%d",
                                   st_txt, s.host, (unsigned)s.port,
                                   s.self_name[0] ? s.self_name : "Heltec",
                                   (unsigned long)(s.freq_hz / 1000000u),
                                   (unsigned long)((s.freq_hz / 1000u) % 1000u),
-                                  (unsigned)s.sf, meshcore_contact_count());
+                                  (unsigned)s.sf, meshcore_channel_count(), meshcore_contact_count());
         else
             lv_label_set_text_fmt(u.bar_lbl, "[%s] %s:%u  %s",
                                   st_txt, s.host, (unsigned)s.port, s.info);
@@ -265,9 +284,15 @@ static void refresh_all(void)
         lv_label_set_text(u.cnx_lbl, active ? "ON" : "OFF");
     }
 
+    if (u.ch_lbl) {
+        char short_ch[14];
+        lv_snprintf(short_ch, sizeof short_ch, "%.10s", cname);
+        lv_label_set_text(u.ch_lbl, short_ch);
+    }
+
     if (u.side_hdr)
-        lv_label_set_text_fmt(u.side_hdr, "Noeuds: %d  Msg:%lu",
-                              meshcore_contact_count(), (unsigned long)s.rx_msgs);
+        lv_label_set_text_fmt(u.side_hdr, "Noeuds:%d  Ch:%d",
+                              meshcore_contact_count(), meshcore_channel_count());
 
     int nc = meshcore_contact_count();
     for (int i = 0; i < MINI_ROWS; i++) {
@@ -299,13 +324,14 @@ static void refresh_all(void)
         for (int i = 0; i < LIST_ROWS; i++) {
             struct mc_msg m;
             if (i < nm && meshcore_msg_get(i, &m)) {
-                char line[144];
+                char line[144], mch[MC_NAME_MAX];
+                meshcore_channel_name(m.channel_idx, mch, sizeof mch);
                 if (m.is_tx) {
-                    lv_snprintf(line, sizeof line, "[TX #Pub] %s", m.text);
+                    lv_snprintf(line, sizeof line, "[TX %s] %s", mch, m.text);
                     lv_obj_set_style_text_color(u.list_lbl[i], ui_c(UI_CYAN), 0);
                 } else if (m.is_channel) {
-                    lv_snprintf(line, sizeof line, "[#Ch%u %+ddB] %s: %s",
-                                (unsigned)m.channel_idx, (int)(m.snr_x4 / 4), m.sender, m.text);
+                    lv_snprintf(line, sizeof line, "[%s %+ddB] %s: %s",
+                                mch, (int)(m.snr_x4 / 4), m.sender, m.text);
                     lv_obj_set_style_text_color(u.list_lbl[i], ui_c(i == 0 ? UI_AMBER : UI_FG), 0);
                 } else {
                     lv_snprintf(line, sizeof line, "[DM %+ddB] %s: %s",
@@ -315,7 +341,7 @@ static void refresh_all(void)
                 lv_label_set_text(u.list_lbl[i], line);
             } else {
                 lv_label_set_text(u.list_lbl[i],
-                                  i == 0 ? "MeshCore Wi-Fi (TCP 5000) - Regle l'IP du Heltec V3 puis ON" : "");
+                                  i == 0 ? "Appui long sur CANAL pour ajouter un #canal - DECOUV pour scanner" : "");
                 lv_obj_set_style_text_color(u.list_lbl[i], ui_c(UI_DIM), 0);
             }
         }
@@ -328,7 +354,7 @@ static void refresh_all(void)
                                 c.type == MC_TYPE_SENSOR ? "CAPTEUR" : "CHAT";
                 char line[128];
                 if (c.has_pos)
-                    lv_snprintf(line, sizeof line, "[%s] %-16s  %d.%03d%c %d.%03d%c",
+                    lv_snprintf(line, sizeof line, "[%s] %.16s  %d.%03d%c %d.%03d%c",
                                 t, c.name,
                                 (int)((c.lat_e6 < 0 ? -c.lat_e6 : c.lat_e6) / 1000000),
                                 (int)((c.lat_e6 < 0 ? -c.lat_e6 : c.lat_e6) / 1000 % 1000),
@@ -343,7 +369,7 @@ static void refresh_all(void)
                 lv_obj_set_style_text_color(u.list_lbl[i],
                                             ui_c(c.type == MC_TYPE_REPEATER ? UI_AMBER : UI_FG), 0);
             } else {
-                lv_label_set_text(u.list_lbl[i], i == 0 ? "Aucun noeud MeshCore recu." : "");
+                lv_label_set_text(u.list_lbl[i], i == 0 ? "Aucun noeud - appuie sur DECOUV pour decouvrir" : "");
                 lv_obj_set_style_text_color(u.list_lbl[i], ui_c(UI_DIM), 0);
             }
         }
@@ -370,8 +396,20 @@ static void on_kbd(lv_event_t *e)
                 meshcore_set_target(txt, 5000);
                 menu_ui_note("IP MeshCore enregistree");
             } else if (u.kbd_mode == 2) {
-                meshcore_send_channel(0, txt);
-                menu_ui_note("Message envoye (#Public)");
+                char cname[MC_NAME_MAX], note[64];
+                int ch = meshcore_active_channel();
+                meshcore_channel_name((uint8_t)ch, cname, sizeof cname);
+                meshcore_send_channel((uint8_t)ch, txt);
+                lv_snprintf(note, sizeof note, "Envoye sur %s", cname);
+                menu_ui_note(note);
+            } else if (u.kbd_mode == 3) {
+                int slot = meshcore_add_hashtag_channel(txt);
+                if (slot >= 0) {
+                    char cname[MC_NAME_MAX], note[64];
+                    meshcore_channel_name((uint8_t)slot, cname, sizeof cname);
+                    lv_snprintf(note, sizeof note, "Canal %s ajoute (slot %d)", cname, slot);
+                    menu_ui_note(note);
+                }
             }
         }
         close_kbd();
@@ -407,11 +445,19 @@ static void open_kbd(int mode, const char *title, const char *initial, int max_l
     lv_obj_t *kb = lv_keyboard_create(u.kbd_panel);
     lv_obj_set_size(kb, LV_HOR_RES, ph - 60);
     lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+    ui_azerty_keyboard(kb);
     if (mode == 1)
         lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_NUMBER);
     lv_keyboard_set_textarea(kb, u.kbd_ta);
     lv_obj_add_event_cb(kb, on_kbd, LV_EVENT_READY, 0);
     lv_obj_add_event_cb(kb, on_kbd, LV_EVENT_CANCEL, 0);
+}
+
+static void on_ch_long(lv_event_t *e)
+{
+    (void)e;
+    u.ch_long_fired = 1;
+    open_kbd(3, "Ajouter canal #hashtag (AZERTY)", "#", 24);
 }
 
 static void on_btn(lv_event_t *e)
@@ -422,6 +468,14 @@ static void on_btn(lv_event_t *e)
     if (k == K_RET) {
         if (u.exit_cb)
             u.exit_cb();
+        return;
+    }
+    if (k == K_ZM) {
+        if (u.zoom > 4) { u.zoom--; request_redraw(); }
+        return;
+    }
+    if (k == K_ZP) {
+        if (u.zoom < 14) { u.zoom++; request_redraw(); }
         return;
     }
     meshcore_get_status(&s);
@@ -435,21 +489,37 @@ static void on_btn(lv_event_t *e)
         open_kbd(1, "IP Heltec V3 (port 5000)", s.host, MC_HOST_MAX - 1);
         return;
     }
+    if (k == K_CH) {
+        if (u.ch_long_fired) {
+            u.ch_long_fired = 0;
+            return;
+        }
+        int next = meshcore_next_channel();
+        char cname[MC_NAME_MAX], note[64];
+        meshcore_channel_name((uint8_t)next, cname, sizeof cname);
+        lv_snprintf(note, sizeof note, "Canal actif: %s (%d/%d)", cname, next, meshcore_channel_count());
+        menu_ui_note(note);
+        refresh_all();
+        return;
+    }
     if (k == K_SEND) {
         if (s.state != MC_CONNECTED) {
             menu_ui_note_in("Connecter Heltec V3 d'abord", UI_AMBER);
             return;
         }
-        open_kbd(2, "Message MeshCore (#Public)", "", 96);
+        char cname[MC_NAME_MAX], title[64];
+        meshcore_channel_name(s.active_ch, cname, sizeof cname);
+        lv_snprintf(title, sizeof title, "Message sur %s (AZERTY)", cname);
+        open_kbd(2, title, "", 96);
         return;
     }
-    if (k == K_ADV) {
+    if (k == K_DISC) {
         if (s.state != MC_CONNECTED) {
             menu_ui_note_in("Connecter Heltec V3 d'abord", UI_AMBER);
             return;
         }
-        meshcore_send_advert();
-        menu_ui_note("Balise Advert MeshCore envoyee");
+        meshcore_discover();
+        menu_ui_note("Decouverte noeuds proches...");
         return;
     }
     if (k == K_VIEW) {
@@ -483,6 +553,7 @@ void meshcore_ui_build(lv_obj_t *root, int top, void (*exit_cb)(void))
     u.kbd_panel = 0;
     u.kbd_ta = 0;
     u.kbd_mode = 0;
+    u.ch_long_fired = 0;
     u.exit_cb = exit_cb;
     u.view = V_MSGS;
     map_sd_get_info(&mi);
@@ -526,11 +597,17 @@ void meshcore_ui_build(lv_obj_t *root, int top, void (*exit_cb)(void))
     lv_obj_add_event_cb(u.canvas, on_map_draw, LV_EVENT_DRAW_POST, 0);
     lv_obj_add_event_cb(u.canvas, on_map_click, LV_EVENT_CLICKED, 0);
 
+    /* Tactile '-' / '+' zoom buttons floating in top-right corner of the map */
+    u.zm_btn = make_btn(root, 4 + MAP_VIEW_W - 68, body_y + 4, 30, 26, "-", K_ZM, UI_TILE_NORMAL, 0);
+    u.zp_btn = make_btn(root, 4 + MAP_VIEW_W - 34, body_y + 4, 30, 26, "+", K_ZP, UI_TILE_CYAN,   0);
+    lv_obj_add_flag(u.zm_btn, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(u.zp_btn, LV_OBJ_FLAG_HIDDEN);
+
     u.sidebar = ui_box(root, 328, body_y, 148, body_h);
     ui_panel_style(u.sidebar, 6, UI_PANEL, UI_PANEL_HI, UI_EDGE);
     lv_obj_add_flag(u.sidebar, LV_OBJ_FLAG_HIDDEN);
 
-    u.side_hdr = ui_text(u.sidebar, &ui_font_semi_12, UI_CYAN, "Noeuds: 0");
+    u.side_hdr = ui_text(u.sidebar, &ui_font_semi_12, UI_CYAN, "Noeuds:0");
     lv_obj_set_pos(u.side_hdr, 6, 4);
     for (int i = 0; i < MINI_ROWS; i++) {
         u.mini_btn[i] = ui_box(u.sidebar, 4, 24 + i * 46, 140, 42);
@@ -543,14 +620,16 @@ void meshcore_ui_build(lv_obj_t *root, int top, void (*exit_cb)(void))
         lv_label_set_long_mode(u.mini_lbl[i], LV_LABEL_LONG_CLIP);
     }
 
-    /* Bottom bar (472 px across) */
+    /* Bottom bar (472 px across: OFF | IP | CANAL | ENVOI | DECOUV | CARTE | Retour) */
     int by = top + 188;
-    u.cnx_btn = make_btn(root, 4, by, 54, 32, "OFF", K_CNX, UI_TILE_NORMAL, &u.cnx_lbl);
-    make_btn(root,  62, by, 56, 32, "IP",      K_IP,   UI_TILE_NORMAL, 0);
-    make_btn(root, 122, by, 92, 32, "ENVOYER", K_SEND, UI_TILE_CYAN,   0);
-    make_btn(root, 218, by, 72, 32, "ADVERT",  K_ADV,  UI_TILE_NORMAL, 0);
-    make_btn(root, 294, by, 88, 32, "CARTE",   K_VIEW, UI_TILE_CYAN,   &u.view_lbl);
-    make_btn(root, 386, by, 90, 32, "Retour",  K_RET,  UI_TILE_NORMAL, 0);
+    u.cnx_btn = make_btn(root,   4, by, 42, 32, "OFF",    K_CNX,  UI_TILE_NORMAL, &u.cnx_lbl);
+    make_btn(root,              50, by, 36, 32, "IP",     K_IP,   UI_TILE_NORMAL, 0);
+    lv_obj_t *chb = make_btn(root, 90, by, 82, 32, "Public", K_CH, UI_TILE_NORMAL, &u.ch_lbl);
+    lv_obj_add_event_cb(chb, on_ch_long, LV_EVENT_LONG_PRESSED, 0);
+    make_btn(root,             176, by, 68, 32, "ENVOI",  K_SEND, UI_TILE_CYAN,   0);
+    make_btn(root,             248, by, 72, 32, "DECOUV", K_DISC, UI_TILE_NORMAL, 0);
+    make_btn(root,             324, by, 76, 32, "CARTE",  K_VIEW, UI_TILE_CYAN,   &u.view_lbl);
+    make_btn(root,             404, by, 72, 32, "Retour", K_RET,  UI_TILE_NORMAL, 0);
 
     u.last_mc_seq = 0xFFFFFFFFu;
     u.last_map_seq = 0xFFFFFFFFu;
@@ -606,7 +685,8 @@ int meshcore_ui_back(void)
 void meshcore_ui_closed(void)
 {
     u.root = u.bar_lbl = u.list_box = u.canvas = u.sidebar = 0;
-    u.cnx_btn = u.cnx_lbl = u.view_lbl = u.side_hdr = 0;
+    u.cnx_btn = u.cnx_lbl = u.ch_lbl = u.view_lbl = u.side_hdr = 0;
+    u.zm_btn = u.zp_btn = 0;
     u.kbd_panel = u.kbd_ta = 0;
     u.kbd_mode = 0;
 }

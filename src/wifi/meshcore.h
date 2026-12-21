@@ -1,9 +1,9 @@
 /* MeshCore Companion Wi-Fi Client (TCP port 5000, binary protocol v3) (meshcore.c).
  *
  * Connects to a MeshCore Companion Wi-Fi node (e.g. Heltec V3 ESP32-S3 LoRa 868 MHz)
- * over the IC-705 Wi-Fi link, syncs contacts (with GPS coordinates for MAP.BIN),
- * receives direct & channel messages in real time, and sends channel messages /
- * self-adverts from the IC-705 touchscreen or console. */
+ * over the IC-705 Wi-Fi link, syncs all channels (0..7) & contacts (with GPS for
+ * MAP.BIN), discovers nearby nodes, monitors battery voltage, receives direct &
+ * multi-channel messages in real time, and sends messages / adverts / new #channels. */
 #ifndef WIFI_MESHCORE_H
 #define WIFI_MESHCORE_H
 
@@ -11,6 +11,7 @@
 
 #define MC_MAX_CONTACTS 32
 #define MC_MAX_MSGS     32
+#define MC_MAX_CHANNELS 8
 #define MC_HOST_MAX     48
 #define MC_NAME_MAX     32
 #define MC_TEXT_MAX     112
@@ -27,6 +28,13 @@ enum mc_node_type {
     MC_TYPE_REPEATER = 2,
     MC_TYPE_ROOM     = 3,
     MC_TYPE_SENSOR   = 4,
+};
+
+struct mc_channel {
+    uint8_t idx;
+    uint8_t active;
+    char    name[MC_NAME_MAX];
+    uint8_t secret[16];
 };
 
 struct mc_contact {
@@ -61,6 +69,10 @@ struct mc_status {
     uint32_t freq_hz;                   /* e.g. 869525000 */
     uint32_t bw_hz;                     /* e.g. 250000 */
     uint8_t  sf, cr, tx_dbm;
+    uint16_t batt_mv;                   /* Heltec V3 battery voltage in mV */
+    uint32_t storage_used_kb;
+    uint32_t storage_total_kb;
+    uint8_t  active_ch;                 /* selected channel 0..7 for TX */
     uint32_t rx_msgs, tx_msgs, rx_frames;
     char     info[64];
 };
@@ -74,9 +86,21 @@ void     meshcore_get_status(struct mc_status *out);
 void     meshcore_set_target(const char *host, uint16_t port);
 void     meshcore_connect(int on);
 void     meshcore_sync(void);
+void     meshcore_discover(void);       /* 0-hop + flood advert + full contacts/channels/batt sync */
 int      meshcore_send_channel(uint8_t ch_idx, const char *text);
 void     meshcore_send_advert(void);
 void     meshcore_clear(void);
+
+/* Multi-channel management (0..7) */
+int      meshcore_channel_get(int idx, struct mc_channel *out);
+int      meshcore_channel_count(void);
+void     meshcore_channel_name(uint8_t idx, char *out, int sz);
+int      meshcore_active_channel(void);
+void     meshcore_set_active_channel(int idx);
+int      meshcore_next_channel(void);   /* cycles among active channels */
+int      meshcore_add_hashtag_channel(const char *name); /* derives SHA-256("#name")[0..15] */
+int      meshcore_set_channel(int idx, const char *name, const uint8_t secret[16]);
+int      meshcore_del_channel(int idx);
 
 int      meshcore_contact_count(void);
 int      meshcore_contact_get(int idx, struct mc_contact *out);

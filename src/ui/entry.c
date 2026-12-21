@@ -61,6 +61,42 @@ static void on_key(lv_event_t *e)
     show();
 }
 
+/* French AZERTY keymaps for LVGL lv_keyboard (TEXT_LOWER & TEXT_UPPER) */
+static const char *const azerty_lc_map[] = {
+    "1#", "a", "z", "e", "r", "t", "y", "u", "i", "o", "p", LV_SYMBOL_BACKSPACE, "\n",
+    "ABC", "q", "s", "d", "f", "g", "h", "j", "k", "l", "m", LV_SYMBOL_NEW_LINE, "\n",
+    "#", "-", "w", "x", "c", "v", "b", "n", ".", ",", ":", "?", "\n",
+    LV_SYMBOL_KEYBOARD, LV_SYMBOL_LEFT, " ", LV_SYMBOL_RIGHT, LV_SYMBOL_OK, ""
+};
+
+static const lv_buttonmatrix_ctrl_t azerty_lc_ctrl[] = {
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS | 5, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, LV_BUTTONMATRIX_CTRL_CHECKED | 7,
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS | 6, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, LV_BUTTONMATRIX_CTRL_CHECKED | 6,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2, LV_BUTTONMATRIX_CTRL_CHECKED | 2, 6, LV_BUTTONMATRIX_CTRL_CHECKED | 2, LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2
+};
+
+static const char *const azerty_uc_map[] = {
+    "1#", "A", "Z", "E", "R", "T", "Y", "U", "I", "O", "P", LV_SYMBOL_BACKSPACE, "\n",
+    "abc", "Q", "S", "D", "F", "G", "H", "J", "K", "L", "M", LV_SYMBOL_NEW_LINE, "\n",
+    "#", "_", "W", "X", "C", "V", "B", "N", ".", ",", "/", "!", "\n",
+    LV_SYMBOL_KEYBOARD, LV_SYMBOL_LEFT, " ", LV_SYMBOL_RIGHT, LV_SYMBOL_OK, ""
+};
+
+static const lv_buttonmatrix_ctrl_t azerty_uc_ctrl[] = {
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS | 5, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, LV_BUTTONMATRIX_CTRL_CHECKED | 7,
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS | 6, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, LV_BUTTONMATRIX_CTRL_CHECKED | 6,
+    4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2, LV_BUTTONMATRIX_CTRL_CHECKED | 2, 6, LV_BUTTONMATRIX_CTRL_CHECKED | 2, LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2
+};
+
+void ui_azerty_keyboard(lv_obj_t *kb)
+{
+    lv_keyboard_set_map(kb, LV_KEYBOARD_MODE_TEXT_LOWER, azerty_lc_map, azerty_lc_ctrl);
+    lv_keyboard_set_map(kb, LV_KEYBOARD_MODE_TEXT_UPPER, azerty_uc_map, azerty_uc_ctrl);
+    lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+}
+
 /* a key at x, y (in keys), @w keys wide, @label on it, @k what it types */
 static void key(lv_obj_t *card, int x, int y, int w, int h, const char *label, int k, bool hi)
 {
@@ -76,7 +112,7 @@ static void key(lv_obj_t *card, int x, int y, int w, int h, const char *label, i
 void ui_entry_open(const char *title, enum ui_entry_kind kind, const char *initial, int max,
                    void (*done)(const char *text))
 {
-    static const char *const rows[4] = { "1234567890", "QWERTYUIOP", "ASDFGHJKL/", "ZXCVBNM-" };
+    static const char *const rows[4] = { "1234567890", "AZERTYUIOP", "QSDFGHJKLM", "WXCVBN/-" };
     lv_obj_t *card, *box;
     char b[2] = { 0, 0 };
 

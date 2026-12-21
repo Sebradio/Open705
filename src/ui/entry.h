@@ -27,4 +27,7 @@ enum ui_entry_kind { UI_ENTRY_CALL, UI_ENTRY_DIGITS };
 void ui_entry_open(const char *title, enum ui_entry_kind kind, const char *initial, int max,
                    void (*done)(const char *text));
 
+/* Apply French AZERTY lower/upper keymaps to an LVGL keyboard widget */
+void ui_azerty_keyboard(lv_obj_t *kb);
+
 #endif

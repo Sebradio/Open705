@@ -801,7 +801,7 @@
         <article class="card">
           <div class="card-head">
             <div>
-              <h2>1. Flasher le Heltec V3 — MeshCore Open705 by F4JGF</h2>
+              <h2>1. Flasher le Heltec V3 — MeshCore Open705 by Sebradio</h2>
               <p class="muted">Firmware <strong>MeshCore v1.19.0 Open705</strong> (ESP32-S3) : <strong>BLE + Wi-Fi double mode AP+STA</strong> (box maison + point d'accès direct <code>MeshCore-705</code> / <code>192.168.4.1:5000</code>), portail web intégré (port 80) et console USB permanente.</p>
             </div>
           </div>
@@ -839,33 +839,90 @@
           </details>
         </article>
 
-        <!-- Card 2: Configure Wi-Fi on Heltec V3 over USB -->
+        <!-- Card 2: Full Heltec V3 USB Administration (Wi-Fi, Identity, BLE, LoRa 868) -->
         <article class="card">
           <div class="card-head">
             <div>
-              <h2>2. Configurer le Wi-Fi du Heltec V3 (USB)</h2>
-              <p class="muted">Envoie votre réseau Wi-Fi box (2,4 GHz) au Heltec V3 par USB — <strong>stocké uniquement dans votre carte</strong>. Le point d'accès direct <code>MeshCore-705</code> (mdp <code>open705mesh</code>, <code>http://192.168.4.1/</code>) reste actif en parallèle.</p>
+              <h2>2. Administration Heltec V3 (USB direct)</h2>
+              <p class="muted">Réglez le <strong>Wi-Fi</strong>, le <strong>nom du nœud</strong>, le <strong>BLE</strong> et la <strong>radio LoRa 868 MHz</strong> par USB (CP2102 115200 bauds). Stocké uniquement dans votre carte.</p>
+            </div>
+            <div class="row-inline" style="gap:6px">
+              <button type="button" id="btn-mc-usb-connect" class="btn btn-primary btn-sm">Connecter Heltec V3</button>
+              <button type="button" id="btn-mc-usb-info" class="btn btn-ghost btn-sm mc-heltec" disabled>Tout lire</button>
+              <button type="button" id="btn-mc-usb-reboot" class="btn btn-ghost btn-sm mc-heltec" disabled>Redémarrer</button>
+              <button type="button" id="btn-mc-usb-disconnect" class="btn btn-danger btn-sm" hidden>Déconnecter</button>
             </div>
           </div>
 
-          <div class="ed-grid" style="grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+          <!-- Wi-Fi AP+STA -->
+          <div class="ed-grid" style="grid-template-columns:1fr 1fr auto;gap:8px;align-items:end;margin-bottom:8px">
             <div class="ed-field">
               <label for="mc-wifi-ssid">SSID Wi-Fi Box (2,4 GHz)</label>
-              <input type="text" id="mc-wifi-ssid" class="input-text" placeholder="ex. Bbox-XXXX ou Livebox-XXXX">
+              <input type="text" id="mc-wifi-ssid" class="input-text" placeholder="ex. Bbox-XXXX">
             </div>
             <div class="ed-field">
               <label for="mc-wifi-pwd">Mot de passe Wi-Fi</label>
-              <input type="password" id="mc-wifi-pwd" class="input-text" placeholder="Mot de passe de votre box">
+              <input type="password" id="mc-wifi-pwd" class="input-text" placeholder="Mot de passe box">
             </div>
+            <button type="button" id="btn-mc-usb-save" class="btn btn-warn btn-sm mc-heltec" disabled>Enregistrer Wi-Fi</button>
           </div>
 
-          <div class="row-inline" style="flex-wrap:wrap;gap:8px;margin-bottom:8px">
-            <button type="button" id="btn-mc-usb-connect" class="btn btn-primary btn-sm">Connecter Heltec V3 (USB)</button>
-            <button type="button" id="btn-mc-usb-info" class="btn btn-ghost btn-sm" disabled>Lire statut Wi-Fi / IP</button>
-            <button type="button" id="btn-mc-usb-save" class="btn btn-warn btn-sm" disabled>Enregistrer Wi-Fi &amp; Redémarrer</button>
-            <button type="button" id="btn-mc-usb-disconnect" class="btn btn-danger btn-sm" hidden>Déconnecter Heltec</button>
+          <!-- Node Name & BLE -->
+          <div class="ed-grid" style="grid-template-columns:1fr 1fr 110px auto;gap:8px;align-items:end;margin-bottom:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08)">
+            <div class="ed-field">
+              <label for="mc-node-name">Nom du nœud LoRa</label>
+              <input type="text" id="mc-node-name" class="input-text" maxlength="31" placeholder="ex. Open705-Portable">
+            </div>
+            <div class="ed-field">
+              <label for="mc-ble-name">Nom Bluetooth (optionnel)</label>
+              <input type="text" id="mc-ble-name" class="input-text" maxlength="31" placeholder="MeshCore-...">
+            </div>
+            <div class="ed-field">
+              <label for="mc-ble-pin">PIN BLE (6 ch.)</label>
+              <input type="text" id="mc-ble-pin" class="input-text mono" maxlength="6" placeholder="123456">
+            </div>
+            <button type="button" id="btn-mc-id-save" class="btn btn-primary btn-sm mc-heltec" disabled>Enregistrer Nom</button>
           </div>
-          <pre id="mc-usb-log" class="terminal mono" style="min-height:92px;max-height:150px">Branchez le Heltec V3 en USB (CP2102 10c4:ea60) puis cliquez sur « Connecter Heltec V3 (USB) » ou flashez-le à gauche.</pre>
+
+          <!-- LoRa 868 Radio Parameters -->
+          <div class="ed-grid" style="grid-template-columns:1.5fr 1fr 0.9fr 0.7fr 0.7fr 0.8fr;gap:6px;align-items:end;margin-bottom:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08)">
+            <div class="ed-field">
+              <label for="mc-radio-preset">Preset LoRa 868</label>
+              <select id="mc-radio-preset" class="input-select">
+                <option value="eu_narrow" selected>EU/UK Narrow (869.618 • 62.5 • SF8 • CR8)</option>
+                <option value="eu_long">EU/UK Long (869.525 • 250 • SF11 • CR5)</option>
+                <option value="eu_med">EU/UK Medium (869.525 • 125 • SF9 • CR5)</option>
+                <option value="custom">Personnalisé</option>
+              </select>
+            </div>
+            <div class="ed-field">
+              <label for="mc-radio-freq">Fréq (MHz)</label>
+              <input type="text" id="mc-radio-freq" class="input-text mono" value="869.618">
+            </div>
+            <div class="ed-field">
+              <label for="mc-radio-bw">BW (kHz)</label>
+              <input type="text" id="mc-radio-bw" class="input-text mono" value="62.5">
+            </div>
+            <div class="ed-field">
+              <label for="mc-radio-sf">SF</label>
+              <input type="number" id="mc-radio-sf" class="input-text mono" min="5" max="12" value="8">
+            </div>
+            <div class="ed-field">
+              <label for="mc-radio-cr">CR</label>
+              <input type="number" id="mc-radio-cr" class="input-text mono" min="5" max="8" value="8">
+            </div>
+            <div class="ed-field">
+              <label for="mc-radio-tx">TX (dBm)</label>
+              <input type="number" id="mc-radio-tx" class="input-text mono" min="0" max="22" value="22">
+            </div>
+          </div>
+          <div class="row-inline" style="flex-wrap:wrap;gap:8px;margin-bottom:8px">
+            <label class="check-inline"><input type="checkbox" id="mc-radio-rxboost" checked><span>RX Boost LNA (on)</span></label>
+            <button type="button" id="btn-mc-radio-save" class="btn btn-warn btn-sm mc-heltec" disabled>Appliquer Radio &amp; Redémarrer</button>
+            <input type="text" id="mc-cli-in" class="input-text mono" style="flex:1;min-width:140px" placeholder="Commande CLI Heltec (ex: get radio, board, ver)">
+            <button type="button" id="btn-mc-cli-send" class="btn btn-ghost btn-sm mc-heltec" disabled>Envoyer</button>
+          </div>
+          <pre id="mc-usb-log" class="terminal mono" style="min-height:84px;max-height:140px">Branchez le Heltec V3 en USB (CP2102 10c4:ea60) puis cliquez sur « Connecter Heltec V3 » ou flashez-le à gauche.</pre>
         </article>
       </div>
 
@@ -874,7 +931,7 @@
         <div class="card-head">
           <div>
             <h2>3. Relier votre Icom IC-705 (Open705) au Heltec V3</h2>
-            <p class="muted"><strong>Maison (via box) :</strong> gardez l'IC-705 et le Heltec sur la box pour utiliser MeshCore, DVGW et la page web en simultané. <strong>Portable (direct sans box) :</strong> connectez l'IC-705 directement au Wi-Fi <code>MeshCore-705</code> → <code>192.168.4.1:5000</code>.</p>
+            <p class="muted"><strong>Maison (via box) :</strong> gardez l'IC-705 et le Heltec sur la box pour utiliser MeshCore, DVGW et la page web en simultané. <strong>Portable (direct sans box) :</strong> connectez l'IC-705 directement au Wi-Fi <code>MeshCore-705</code> &rarr; <code>192.168.4.1:5000</code>.</p>
           </div>
         </div>
 
@@ -883,14 +940,111 @@
           <input type="text" id="mc-ic-ip" class="input-text mono" style="width:170px" value="192.168.4.1" placeholder="192.168.1.xxx">
           <label for="mc-ic-port" class="field-label">Port :</label>
           <input type="text" id="mc-ic-port" class="input-text mono" style="width:78px" value="5000">
-          <button type="button" id="btn-mc-ic-apply" class="btn btn-primary btn-sm gw-usb" disabled>Connecter IC-705 → Heltec</button>
+          <button type="button" id="btn-mc-ic-apply" class="btn btn-primary btn-sm gw-usb" disabled>Connecter IC-705 &rarr; Heltec</button>
           <button type="button" id="btn-mc-ic-direct" class="btn btn-warn btn-sm gw-usb" disabled title="Connecte l'IC-705 directement au Wi-Fi MeshCore-705 (192.168.4.1:5000)">Mode Direct Terrain (MeshCore-705)</button>
-          <button type="button" id="btn-mc-ic-status" class="btn btn-ghost btn-sm gw-usb" disabled>Statut IC-705</button>
+          <button type="button" id="btn-mc-ic-status" class="btn btn-ghost btn-sm gw-usb" disabled>Statut &amp; Batterie</button>
           <button type="button" id="btn-mc-ic-open" class="btn btn-ghost btn-sm gw-usb" disabled>Ouvrir écran MeshCore</button>
+          <button type="button" id="btn-mc-ic-discover" class="btn btn-primary btn-sm gw-usb" disabled>Découvrir nœuds proches</button>
           <button type="button" id="btn-mc-ic-adv" class="btn btn-ghost btn-sm gw-usb" disabled>Advert LoRa</button>
         </div>
-        <pre id="mc-ic-out" class="terminal mono" style="min-height:68px;max-height:120px">Connectez l'IC-705 en USB (barre du haut) pour configurer automatiquement MESHCORE.CFG.</pre>
+        <pre id="mc-ic-out" class="terminal mono" style="min-height:60px;max-height:110px">Connectez l'IC-705 en USB (barre du haut) pour configurer MESHCORE.CFG, gérer les canaux 0..7 et découvrir les nœuds.</pre>
       </article>
+
+      <!-- Card 4 & 5: Full Channel Manager (0..7) + Nearby Nodes & Messages via IC-705 -->
+      <div class="grid-2" style="margin-top:16px">
+        <!-- Channels Manager -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>4. Gestion des Canaux MeshCore (0 à 7)</h2>
+              <p class="muted">Ajoutez des canaux publics <code>#hashtag</code> (clé SHA-256 automatique) ou privés (clé 128 bits hex) directement sur le Heltec V3 via l'IC-705.</p>
+            </div>
+            <button type="button" id="btn-mc-ch-refresh" class="btn btn-ghost btn-sm gw-usb" disabled>Lire canaux</button>
+          </div>
+
+          <div class="row-inline" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
+            <input type="text" id="mc-ch-hash" class="input-text mono" style="flex:1;min-width:140px" maxlength="30" placeholder="#france, #bretagne, #test…">
+            <button type="button" id="btn-mc-ch-add-hash" class="btn btn-primary btn-sm gw-usb" disabled>+ Ajouter canal #hashtag</button>
+          </div>
+
+          <details class="small" style="margin-bottom:10px">
+            <summary style="cursor:pointer" class="muted">Ajouter / modifier un canal privé (slot 1..7 + clé 128 bits)</summary>
+            <div class="ed-grid" style="grid-template-columns:68px 1fr 1.6fr;gap:6px;margin-top:8px">
+              <div class="ed-field">
+                <label for="mc-ch-slot">Slot</label>
+                <select id="mc-ch-slot" class="input-select">
+                  <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+                  <option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option>
+                </select>
+              </div>
+              <div class="ed-field">
+                <label for="mc-ch-priv-name">Nom du canal</label>
+                <input type="text" id="mc-ch-priv-name" class="input-text" maxlength="31" placeholder="Club-Local">
+              </div>
+              <div class="ed-field">
+                <label for="mc-ch-priv-key">Clé 128 bits (32 hex)</label>
+                <input type="text" id="mc-ch-priv-key" class="input-text mono" maxlength="32" placeholder="32 caractères hexadécimaux">
+              </div>
+            </div>
+            <div class="row-inline" style="gap:8px;margin-top:6px">
+              <button type="button" id="btn-mc-ch-genkey" class="btn btn-ghost btn-sm">Générer clé aléatoire</button>
+              <button type="button" id="btn-mc-ch-set-priv" class="btn btn-warn btn-sm gw-usb" disabled>Enregistrer canal privé</button>
+            </div>
+          </details>
+
+          <div class="table-wrap">
+            <table class="sd-table">
+              <thead>
+                <tr>
+                  <th>Slot</th>
+                  <th>Nom</th>
+                  <th>Clé (aperçu)</th>
+                  <th class="act">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="mc-ch-tbody">
+                <tr><td colspan="4" class="muted">Connectez l'IC-705 (USB) puis cliquez sur <strong>Lire canaux</strong>.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <!-- Discovery, Nodes & Quick Messages -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>5. Nœuds à proximité &amp; Messagerie</h2>
+              <p class="muted">Lancez une découverte 0-hop + Flood, consultez les relais/stations reçus et envoyez un message sur le canal actif.</p>
+            </div>
+            <div class="row-inline" style="gap:6px">
+              <button type="button" id="btn-mc-nodes-refresh" class="btn btn-ghost btn-sm gw-usb" disabled>Nœuds</button>
+              <button type="button" id="btn-mc-msgs-refresh" class="btn btn-ghost btn-sm gw-usb" disabled>Messages</button>
+            </div>
+          </div>
+
+          <div class="table-wrap" style="max-height:170px;overflow:auto;margin-bottom:10px">
+            <table class="sd-table">
+              <thead>
+                <tr>
+                  <th>Nom</th>
+                  <th>Type</th>
+                  <th>Sauts</th>
+                  <th>GPS</th>
+                </tr>
+              </thead>
+              <tbody id="mc-nodes-tbody">
+                <tr><td colspan="4" class="muted">Cliquez sur <strong>Découvrir nœuds proches</strong> ou <strong>Nœuds</strong>.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="row-inline" style="gap:6px;margin-bottom:8px">
+            <input type="text" id="mc-msg-in" class="input-text" style="flex:1" maxlength="100" placeholder="Message à envoyer sur le canal actif…">
+            <button type="button" id="btn-mc-msg-send" class="btn btn-primary btn-sm gw-usb" disabled>Envoyer</button>
+          </div>
+          <pre id="mc-msgs-out" class="terminal mono" style="min-height:84px;max-height:130px">Aucun message chargé.</pre>
+        </article>
+      </div>
     </section>
 
     <!-- TAB 3: USB CONSOLE -->

@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include "lib.h"
+#include "entry.h"
 #include "menu_ui.h"
 #include "popup.h"
 #include "theme.h"
@@ -250,6 +251,7 @@ static void open_keyboard(enum kbd_for what, const char *title)
     kb = lv_keyboard_create(w.kbd_panel);
     lv_obj_set_size(kb, LV_HOR_RES, ph - 66);
     lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+    ui_azerty_keyboard(kb);
     lv_keyboard_set_textarea(kb, w.kbd_ta);
     lv_obj_add_event_cb(kb, on_kbd, LV_EVENT_READY, 0);
     lv_obj_add_event_cb(kb, on_kbd, LV_EVENT_CANCEL, 0);

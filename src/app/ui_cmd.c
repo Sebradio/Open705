@@ -1038,8 +1038,107 @@ static int cmd_meshcore(int argc, char **argv)
                 buf[o++] = *p;
         }
         buf[o] = 0;
-        meshcore_send_channel(0, buf);
-        say("meshcore tx queued: %s\n", buf);
+        meshcore_send_channel((uint8_t)meshcore_active_channel(), buf);
+        say("meshcore tx queued (ch %d): %s\n", meshcore_active_channel(), buf);
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "discover")) {
+        meshcore_discover();
+        say("meshcore nearby discovery started (0-hop + flood + contacts)\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "ch")) {
+        if (argc >= 3 && same_text(argv[1], "add")) {
+            int slot = meshcore_add_hashtag_channel(argv[2]);
+            say("meshcore channel added at slot %d\n", slot);
+            return CMD_OK;
+        }
+        if (argc >= 5 && same_text(argv[1], "set")) {
+            int idx = argv[2][0] - '0';
+            const char *name = argv[3];
+            const char *hex = argv[4];
+            uint8_t sec[16];
+            int ok = (idx >= 0 && idx < MC_MAX_CHANNELS);
+            for (int i = 0; i < 16 && ok; i++) {
+                char a = hex[i * 2], b = hex[i * 2 + 1];
+                int ha = (a >= '0' && a <= '9') ? (a - '0') :
+                         (a >= 'a' && a <= 'f') ? (a - 'a' + 10) :
+                         (a >= 'A' && a <= 'F') ? (a - 'A' + 10) : -1;
+                int hb = (b >= '0' && b <= '9') ? (b - '0') :
+                         (b >= 'a' && b <= 'f') ? (b - 'a' + 10) :
+                         (b >= 'A' && b <= 'F') ? (b - 'A' + 10) : -1;
+                if (ha < 0 || hb < 0) ok = 0;
+                else sec[i] = (uint8_t)((ha << 4) | hb);
+            }
+            if (!ok) {
+                say("usage: meshcore ch set 0..7 NAME 32HEXCHARS\n");
+                return CMD_USAGE;
+            }
+            meshcore_set_channel(idx, name, sec);
+            say("meshcore channel %d set: %s\n", idx, name);
+            return CMD_OK;
+        }
+        if (argc >= 3 && same_text(argv[1], "del")) {
+            int idx = argv[2][0] - '0';
+            if (meshcore_del_channel(idx) == 0)
+                say("meshcore channel %d cleared\n", idx);
+            else
+                say("cannot delete channel %d (valid 1..7)\n", idx);
+            return CMD_OK;
+        }
+        if (argc >= 2) {
+            int idx = argv[1][0] - '0';
+            if (idx >= 0 && idx < MC_MAX_CHANNELS) {
+                meshcore_set_active_channel(idx);
+                char cname[MC_NAME_MAX];
+                meshcore_channel_name((uint8_t)idx, cname, sizeof cname);
+                say("meshcore active channel: [%d] %s\n", idx, cname);
+                return CMD_OK;
+            }
+        }
+        for (int i = 0; i < MC_MAX_CHANNELS; i++) {
+            struct mc_channel ch;
+            if (meshcore_channel_get(i, &ch) && ch.active) {
+                char hex[33];
+                static const char hx[] = "0123456789abcdef";
+                for (int k = 0; k < 16; k++) {
+                    hex[k * 2]     = hx[ch.secret[k] >> 4];
+                    hex[k * 2 + 1] = hx[ch.secret[k] & 15];
+                }
+                hex[32] = 0;
+                say("  ch %d%s: %s [%s]\n", i, i == meshcore_active_channel() ? " *" : "", ch.name, hex);
+            }
+        }
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "nodes")) {
+        int n = meshcore_contact_count();
+        say("meshcore nodes: %d\n", n);
+        for (int i = 0; i < n; i++) {
+            struct mc_contact c;
+            if (!meshcore_contact_get(i, &c)) continue;
+            const char *tk = c.type == MC_TYPE_REPEATER ? "RELAIS" :
+                             c.type == MC_TYPE_ROOM ? "SALON" :
+                             c.type == MC_TYPE_SENSOR ? "CAPTEUR" : "CHAT";
+            if (c.has_pos)
+                say("  %d: %s | %s | hops=%u | %ld,%ld\n", i, c.name, tk,
+                    (unsigned)c.path_len, (long)c.lat_e6, (long)c.lon_e6);
+            else
+                say("  %d: %s | %s | hops=%u\n", i, c.name, tk, (unsigned)c.path_len);
+        }
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "msgs")) {
+        int n = meshcore_msg_count();
+        say("meshcore msgs: %d\n", n);
+        for (int i = 0; i < n && i < 16; i++) {
+            struct mc_msg m;
+            if (!meshcore_msg_get(i, &m)) continue;
+            char cname[MC_NAME_MAX];
+            if (m.is_channel) meshcore_channel_name(m.channel_idx, cname, sizeof cname);
+            else format(cname, sizeof cname, "DM");
+            say("  [%s %ddB] %s: %s\n", cname, (int)(m.snr_x4 / 4), m.sender, m.text);
+        }
         return CMD_OK;
     }
     if (argc >= 1 && same_text(argv[0], "advert")) {
@@ -1064,16 +1163,17 @@ static int cmd_meshcore(int argc, char **argv)
     }
     if (argc >= 1 && same_text(argv[0], "test")) {
         int rc = meshcore_self_test();
-        say("meshcore protocol self-test: %s (rc=%d nodes=%d msgs=%d)\n",
-            rc == 0 ? "PASS" : "FAIL", rc,
+        say("meshcore protocol self-test: %s (rc=%d ch=%d nodes=%d msgs=%d)\n",
+            rc == 0 ? "PASS" : "FAIL", rc, meshcore_channel_count(),
             meshcore_contact_count(), meshcore_msg_count());
         return CMD_OK;
     }
     struct mc_status s;
     meshcore_get_status(&s);
-    say("meshcore: state=%d target=%s:%u self='%s' freq=%lu SF%u nodes=%d rx=%lu tx=%lu (%s)\n",
+    say("meshcore: state=%d target=%s:%u self='%s' freq=%lu SF%u batt=%umV ch=%d/%d nodes=%d rx=%lu tx=%lu (%s)\n",
         (int)s.state, s.host, (unsigned)s.port, s.self_name,
-        (unsigned long)s.freq_hz, (unsigned)s.sf,
+        (unsigned long)s.freq_hz, (unsigned)s.sf, (unsigned)s.batt_mv,
+        (int)s.active_ch, meshcore_channel_count(),
         meshcore_contact_count(), (unsigned long)s.rx_msgs, (unsigned long)s.tx_msgs, s.info);
     return CMD_OK;
 }
@@ -1100,7 +1200,7 @@ const struct remote_command ui_commands[] = {
     { "aprs", "[clear|tx|test|reload|map|audio on|off]", 0, "APRS 1200 baud RX/TX stations, audio monitor, self-test, and offline OSM MAP.BIN", cmd_aprs },
     { "acars", "[clear|test|map|audio on|off]", 0, "ACARS VHF AM MSK 2400 bps RX decoder, aircraft map, and loopback self-test", cmd_acars },
     { "vdl2", "[clear|test|map]", 0, "VDL2 D8PSK 31.5 kbps (RS+AVLC+ACARS) RX decoder and loopback self-test", cmd_vdl2 },
-    { "meshcore", "[host IP [PORT]|on|off|send MSG|advert|sync|clear|test|open]", 0, "MeshCore Companion Wi-Fi (Heltec V3 TCP 5000) RX/TX messages and OSM map", cmd_meshcore },
+    { "meshcore", "[host IP [PORT]|on|off|ch [N|add #NOM]|send MSG|discover|advert|sync|clear|test|open]", 0, "MeshCore Companion Wi-Fi (Heltec V3 TCP 5000) multi-channel RX/TX, discovery and OSM map", cmd_meshcore },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };

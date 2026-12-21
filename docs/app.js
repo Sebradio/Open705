@@ -26,7 +26,8 @@
     "IDS.BIN": "Base d'identifiants DMR/Ham",
     "WIFI.TXT": "Configuration Wi-Fi",
     "DVGW.TXT": "Passerelles MMDVM / Pi-Star",
-    "MAP.BIN": "Carte hors-ligne APRS (OSM)",
+    "MAP.BIN": "Carte hors-ligne APRS/MeshCore (OSM)",
+    "MESHCORE.CFG": "Configuration MeshCore Wi-Fi (Heltec V3)",
     "SETTINGS.BIN": "Réglages sauvegardés",
     "SETTINGS.BAK": "Sauvegarde réglages",
     "TETRAIDS.BIN": "Base d'IDs TETRA",
@@ -2403,7 +2404,7 @@
   }
 
   /* =====================================================================
-   * TAB: MESHCORE HELTEC V3 (ESP32-S3 Flasher + Wi-Fi USB Config + IC-705 Link)
+   * TAB: MESHCORE HELTEC V3 (Flasher + Full USB Admin + IC-705 Channels & Discovery)
    * ===================================================================== */
   if ($("panel-meshcore")) {
     let mcPort = null;
@@ -2414,11 +2415,30 @@
     const mcEnc = new TextEncoder();
     const mcDec = new TextDecoder("utf-8", { fatal: false });
 
+    const MC_RADIO_PRESETS = {
+      eu_narrow: { freq: "869.618", bw: "62.5", sf: "8",  cr: "8" },
+      eu_long:   { freq: "869.525", bw: "250",  sf: "11", cr: "5" },
+      eu_med:    { freq: "869.525", bw: "125",  sf: "9",  cr: "5" },
+    };
+
+    function mcSetHeltecUi(connected) {
+      document.querySelectorAll(".mc-heltec").forEach((b) => { b.disabled = !connected; });
+      $("btn-mc-usb-disconnect").hidden = !connected;
+      $("btn-mc-usb-connect").disabled = connected;
+    }
+
     function mcLog(line) {
       const el = $("mc-usb-log");
       if (!el) return;
       el.textContent += (el.textContent && !el.textContent.endsWith("\n") ? "\n" : "") + line;
       el.scrollTop = el.scrollHeight;
+    }
+
+    function mcCleanReply(raw, sentCmd) {
+      const lines = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      const filtered = lines.filter((l) => l !== sentCmd);
+      const line = filtered.find((l) => l.startsWith(">")) || filtered[filtered.length - 1] || "";
+      return line.replace(/^>\s*/, "").trim();
     }
 
     function bytesToBinStr(u8) {
@@ -2436,10 +2456,7 @@
       try { if (mcWriter) { mcWriter.releaseLock(); } } catch (_) {}
       try { if (mcPort) { await mcPort.close(); } } catch (_) {}
       mcPort = null; mcReader = null; mcWriter = null;
-      $("btn-mc-usb-info").disabled = true;
-      $("btn-mc-usb-save").disabled = true;
-      $("btn-mc-usb-disconnect").hidden = true;
-      $("btn-mc-usb-connect").disabled = false;
+      mcSetHeltecUi(false);
     }
 
     async function mcUsbReadLoop() {
@@ -2463,7 +2480,7 @@
       return mcReadBuf.trim();
     }
 
-    async function mcQueryWifiInfo() {
+    async function mcQueryAllHeltec() {
       const out = await mcUsbCmd("get wifi.info", 550);
       const m = out.match(/\{[^\r\n]+\}/);
       if (m) {
@@ -2471,15 +2488,60 @@
           const j = JSON.parse(m[0]);
           mcLog(`AP Direct : ${j.ap_ssid} -> ${j.ap_ip}:${j.port}`);
           mcLog(`Box Wi-Fi : ${j.sta_ssid || "(non configuré)"} | ${j.sta_ok ? "CONNECTÉ -> " + j.sta_ip + ":" + j.port : "non connecté"}`);
-          if (j.sta_ssid && !$("mc-wifi-ssid").value) $("mc-wifi-ssid").value = j.sta_ssid;
+          if (j.sta_ssid) $("mc-wifi-ssid").value = j.sta_ssid;
           if (j.sta_ok && j.sta_ip) $("mc-ic-ip").value = j.sta_ip;
           else if (j.ap_ip) $("mc-ic-ip").value = j.ap_ip;
-          return j;
         } catch (_) {}
+      } else {
+        mcLog(out || "(aucune réponse — vérifiez que le firmware MeshCore Open705 est flashé)");
       }
-      mcLog(out || "(aucune réponse — vérifiez que le firmware MeshCore Open705 est flashé)");
-      return null;
+
+      const nm = mcCleanReply(await mcUsbCmd("get name", 350), "get name");
+      if (nm) {
+        $("mc-node-name").value = nm;
+        mcLog(`Nœud : ${nm}`);
+      }
+      const bn = mcCleanReply(await mcUsbCmd("get ble.name", 350), "get ble.name");
+      if (bn) $("mc-ble-name").value = bn;
+
+      const rad = mcCleanReply(await mcUsbCmd("get radio", 350), "get radio");
+      const rm = rad.match(/([\d.]+)\s*,\s*([\d.]+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+      if (rm) {
+        $("mc-radio-freq").value = rm[1];
+        $("mc-radio-bw").value = rm[2];
+        $("mc-radio-sf").value = rm[3];
+        $("mc-radio-cr").value = rm[4];
+        const presetSel = $("mc-radio-preset");
+        let matched = "custom";
+        for (const [k, p] of Object.entries(MC_RADIO_PRESETS)) {
+          if (Math.abs(parseFloat(p.freq) - parseFloat(rm[1])) < 0.002 &&
+              Math.abs(parseFloat(p.bw) - parseFloat(rm[2])) < 0.5 &&
+              p.sf === rm[3] && p.cr === rm[4]) {
+            matched = k;
+            break;
+          }
+        }
+        presetSel.value = matched;
+        mcLog(`Radio LoRa : ${rm[1]} MHz | BW ${rm[2]} kHz | SF${rm[3]} | CR4/${rm[4]}`);
+      }
+
+      const tx = mcCleanReply(await mcUsbCmd("get tx", 300), "get tx");
+      if (/^-?\d+$/.test(tx)) {
+        $("mc-radio-tx").value = tx;
+        mcLog(`Puissance TX : ${tx} dBm`);
+      }
+      const rxg = mcCleanReply(await mcUsbCmd("get radio.rxgain", 300), "get radio.rxgain");
+      if (rxg) $("mc-radio-rxboost").checked = rxg.toLowerCase().includes("on");
     }
+
+    $("mc-radio-preset").addEventListener("change", () => {
+      const p = MC_RADIO_PRESETS[$("mc-radio-preset").value];
+      if (!p) return;
+      $("mc-radio-freq").value = p.freq;
+      $("mc-radio-bw").value = p.bw;
+      $("mc-radio-sf").value = p.sf;
+      $("mc-radio-cr").value = p.cr;
+    });
 
     $("btn-mc-usb-connect").addEventListener("click", async () => {
       if (!("serial" in navigator)) { mcLog("Web Serial non supporté (utilisez Chrome / Edge)."); return; }
@@ -2493,14 +2555,11 @@
         mcWriter = mcPort.writable.getWriter();
         mcReader = mcPort.readable.getReader();
         mcUsbReadLoop();
-        $("btn-mc-usb-info").disabled = false;
-        $("btn-mc-usb-save").disabled = false;
-        $("btn-mc-usb-disconnect").hidden = false;
-        $("btn-mc-usb-connect").disabled = true;
+        mcSetHeltecUi(true);
         $("mc-usb-log").textContent = "Connecté au Heltec V3 (115200 bauds).\n";
-        const ver = await mcUsbCmd("ver", 450);
-        if (ver) mcLog("Firmware : " + ver.replace(/\r?\n/g, " ").trim());
-        await mcQueryWifiInfo();
+        const ver = mcCleanReply(await mcUsbCmd("ver", 450), "ver");
+        if (ver) mcLog("Firmware : " + ver);
+        await mcQueryAllHeltec();
       } catch (err) {
         mcLog("Connexion annulée / erreur : " + err.message);
         await mcUsbDisconnect();
@@ -2513,8 +2572,17 @@
     });
 
     $("btn-mc-usb-info").addEventListener("click", async () => {
-      try { await mcQueryWifiInfo(); }
+      try { await mcQueryAllHeltec(); }
       catch (err) { mcLog("Erreur : " + err.message); }
+    });
+
+    $("btn-mc-usb-reboot").addEventListener("click", async () => {
+      try {
+        mcLog("Redémarrage du Heltec V3…");
+        await mcUsbCmd("reboot", 300);
+        await new Promise((r) => setTimeout(r, 5000));
+        await mcQueryAllHeltec();
+      } catch (err) { mcLog("Erreur : " + err.message); }
     });
 
     $("btn-mc-usb-save").addEventListener("click", async () => {
@@ -2532,10 +2600,54 @@
         mcLog("Redémarrage du Heltec V3 et attente de l'adresse IP (8 s)…");
         await mcUsbCmd("reboot", 300);
         await new Promise((r) => setTimeout(r, 8000));
-        await mcQueryWifiInfo();
+        await mcQueryAllHeltec();
       } catch (err) {
         mcLog("Erreur configuration Wi-Fi : " + err.message);
       }
+    });
+
+    $("btn-mc-id-save").addEventListener("click", async () => {
+      const nm = ($("mc-node-name").value || "").trim();
+      const bn = ($("mc-ble-name").value || "").trim();
+      const pin = ($("mc-ble-pin").value || "").trim();
+      try {
+        if (nm) mcLog("Nom nœud : " + mcCleanReply(await mcUsbCmd(`set name ${nm}`, 400), `set name ${nm}`));
+        if (bn) mcLog("Nom BLE : " + mcCleanReply(await mcUsbCmd(`set ble.name ${bn}`, 400), `set ble.name ${bn}`));
+        if (/^\d{6}$/.test(pin)) mcLog("PIN BLE : " + mcCleanReply(await mcUsbCmd(`set pin ${pin}`, 400), `set pin ${pin}`));
+      } catch (err) { mcLog("Erreur identité : " + err.message); }
+    });
+
+    $("btn-mc-radio-save").addEventListener("click", async () => {
+      const freq = ($("mc-radio-freq").value || "").trim();
+      const bw = ($("mc-radio-bw").value || "").trim();
+      const sf = ($("mc-radio-sf").value || "").trim();
+      const cr = ($("mc-radio-cr").value || "").trim();
+      const tx = ($("mc-radio-tx").value || "").trim();
+      const rxg = $("mc-radio-rxboost").checked ? "on" : "off";
+      try {
+        const r1 = mcCleanReply(await mcUsbCmd(`set radio ${freq},${bw},${sf},${cr}`, 450), "");
+        const r2 = mcCleanReply(await mcUsbCmd(`set tx ${tx}`, 350), "");
+        const r3 = mcCleanReply(await mcUsbCmd(`set radio.rxgain ${rxg}`, 350), "");
+        mcLog(`Radio : ${r1} | TX : ${r2} | RX Boost : ${r3}`);
+        mcLog("Redémarrage du Heltec V3 pour appliquer la radio (5 s)…");
+        await mcUsbCmd("reboot", 300);
+        await new Promise((r) => setTimeout(r, 5000));
+        await mcQueryAllHeltec();
+      } catch (err) { mcLog("Erreur radio : " + err.message); }
+    });
+
+    $("btn-mc-cli-send").addEventListener("click", async () => {
+      const cmd = ($("mc-cli-in").value || "").trim();
+      if (!cmd) return;
+      try {
+        mcLog(`> ${cmd}`);
+        const out = await mcUsbCmd(cmd, 500);
+        mcLog(out || "(pas de réponse)");
+        $("mc-cli-in").value = "";
+      } catch (err) { mcLog("Erreur CLI : " + err.message); }
+    });
+    $("mc-cli-in").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); $("btn-mc-cli-send").click(); }
     });
 
     /* WebSerial ESP32-S3 Flasher (esptool-js) */
@@ -2608,7 +2720,7 @@
         } catch (_) {}
         try { await transport.disconnect(); } catch (_) {}
         progBar.style.width = "100%";
-        statusEl.textContent = "Flashage terminé ! Le Heltec V3 redémarre (MeshCore by F4JGF). Cliquez à droite sur « Connecter Heltec V3 » pour régler le Wi-Fi.";
+        statusEl.textContent = "Flashage terminé ! Le Heltec V3 redémarre (MeshCore Open705). Cliquez à droite sur « Connecter Heltec V3 » pour régler le Wi-Fi et la radio.";
         mcLog("OK — Flashage terminé et redémarré.");
       } catch (err) {
         statusEl.textContent = `Erreur flashage : ${err.message} (essayez 115200 bauds, maintenez BOOT+RST, ou utilisez esptool local ci-dessous).`;
@@ -2619,7 +2731,96 @@
       }
     });
 
-    /* IC-705 Open705 MeshCore link buttons */
+    /* IC-705 Open705 MeshCore link, channel manager (0..7), discovery & messages */
+    async function refreshMcChannels() {
+      const tb = $("mc-ch-tbody");
+      if (!radio.connected) return;
+      try {
+        const out = await radio.command("meshcore ch", 3000);
+        const rows = [];
+        for (const line of out.split(/\r?\n/)) {
+          const m = line.match(/ch\s+(\d+)(\s*\*)?:\s+(.+?)\s+\[([0-9a-fA-F]{32})\]/);
+          if (m) {
+            rows.push({ idx: parseInt(m[1], 10), active: !!m[2], name: m[3].trim(), key: m[4] });
+          }
+        }
+        if (!rows.length) {
+          tb.innerHTML = '<tr><td colspan="4" class="muted">Aucun canal actif reçu (vérifiez que l\'IC-705 est connecté au Heltec V3).</td></tr>';
+          return;
+        }
+        tb.innerHTML = rows.map((r) => {
+          const badge = r.active ? ' <span class="status-pill status-ok" style="padding:1px 6px;font-size:11px">ACTIF</span>' : "";
+          const delBtn = r.idx > 0 ? `<button type="button" class="btn btn-danger btn-sm mc-ch-del" data-idx="${r.idx}">Suppr.</button>` : "";
+          return `<tr>
+            <td class="mono">${r.idx}</td>
+            <td><strong>${escapeHtml(r.name)}</strong>${badge}</td>
+            <td class="mono small muted" title="${r.key}">${r.key.slice(0, 8)}…${r.key.slice(-4)}</td>
+            <td class="act" style="white-space:nowrap">
+              <button type="button" class="btn btn-ghost btn-sm mc-ch-use" data-idx="${r.idx}">Activer</button>
+              ${delBtn}
+            </td>
+          </tr>`;
+        }).join("");
+        tb.querySelectorAll(".mc-ch-use").forEach((b) => {
+          b.addEventListener("click", async () => {
+            try {
+              $("mc-ic-out").textContent = (await radio.command(`meshcore ch ${b.dataset.idx}`, 3000)).trim();
+              await refreshMcChannels();
+            } catch (err) { $("mc-ic-out").textContent = err.message; }
+          });
+        });
+        tb.querySelectorAll(".mc-ch-del").forEach((b) => {
+          b.addEventListener("click", async () => {
+            if (!confirm(`Supprimer le canal slot ${b.dataset.idx} sur le Heltec V3 ?`)) return;
+            try {
+              $("mc-ic-out").textContent = (await radio.command(`meshcore ch del ${b.dataset.idx}`, 3000)).trim();
+              await new Promise((r) => setTimeout(r, 400));
+              await refreshMcChannels();
+            } catch (err) { $("mc-ic-out").textContent = err.message; }
+          });
+        });
+      } catch (err) {
+        tb.innerHTML = `<tr><td colspan="4" class="muted">Erreur : ${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    async function refreshMcNodes() {
+      const tb = $("mc-nodes-tbody");
+      if (!radio.connected) return;
+      try {
+        const out = await radio.command("meshcore nodes", 3000);
+        const rows = [];
+        for (const line of out.split(/\r?\n/)) {
+          const m = line.match(/^\s*\d+:\s+(.+?)\s+\|\s+(\S+)\s+\|\s+hops=(\d+)(?:\s+\|\s+(-?\d+),(-?\d+))?/);
+          if (m) {
+            const hops = parseInt(m[3], 10);
+            const gps = (m[4] !== undefined) ? `${(parseInt(m[4], 10) / 1e6).toFixed(4)}, ${(parseInt(m[5], 10) / 1e6).toFixed(4)}` : "—";
+            rows.push({ name: m[1].trim(), type: m[2], hops: hops === 255 ? "Direct/Flood" : `${hops}`, gps });
+          }
+        }
+        if (!rows.length) {
+          tb.innerHTML = '<tr><td colspan="4" class="muted">Aucun nœud encore reçu. Cliquez sur « Découvrir nœuds proches ».</td></tr>';
+          return;
+        }
+        tb.innerHTML = rows.map((r) => `<tr>
+          <td><strong>${escapeHtml(r.name)}</strong></td>
+          <td class="mono">${escapeHtml(r.type)}</td>
+          <td class="mono">${escapeHtml(r.hops)}</td>
+          <td class="mono small muted">${escapeHtml(r.gps)}</td>
+        </tr>`).join("");
+      } catch (err) {
+        tb.innerHTML = `<tr><td colspan="4" class="muted">Erreur : ${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    async function refreshMcMsgs() {
+      if (!radio.connected) return;
+      try {
+        const out = await radio.command("meshcore msgs", 3000);
+        $("mc-msgs-out").textContent = out.trim() || "Aucun message.";
+      } catch (err) { $("mc-msgs-out").textContent = err.message; }
+    }
+
     $("btn-mc-ic-apply").addEventListener("click", async () => {
       const ip = ($("mc-ic-ip").value || "").trim();
       const port = ($("mc-ic-port").value || "5000").trim();
@@ -2630,6 +2831,8 @@
         await new Promise((r) => setTimeout(r, 1500));
         const r3 = await radio.command("meshcore", 3000);
         $("mc-ic-out").textContent = [r1, r2, r3].map((x) => x.trim()).filter(Boolean).join("\n");
+        await refreshMcChannels();
+        await refreshMcNodes();
       } catch (err) { $("mc-ic-out").textContent = err.message; }
     });
 
@@ -2648,16 +2851,81 @@
     });
 
     $("btn-mc-ic-status").addEventListener("click", async () => {
-      try { $("mc-ic-out").textContent = (await radio.command("meshcore", 3000)).trim(); }
-      catch (err) { $("mc-ic-out").textContent = err.message; }
+      try {
+        $("mc-ic-out").textContent = (await radio.command("meshcore", 3000)).trim();
+        await refreshMcChannels();
+      } catch (err) { $("mc-ic-out").textContent = err.message; }
     });
     $("btn-mc-ic-open").addEventListener("click", async () => {
       try { $("mc-ic-out").textContent = (await radio.command("meshcore open", 3000)).trim(); }
       catch (err) { $("mc-ic-out").textContent = err.message; }
     });
+    $("btn-mc-ic-discover").addEventListener("click", async () => {
+      try {
+        const r = await radio.command("meshcore discover", 3000);
+        $("mc-ic-out").textContent = r.trim() + "\nAttente des réponses nœuds (2,5 s)…";
+        await new Promise((res) => setTimeout(res, 2500));
+        await refreshMcNodes();
+        await refreshMcChannels();
+        $("mc-ic-out").textContent = (await radio.command("meshcore", 3000)).trim();
+      } catch (err) { $("mc-ic-out").textContent = err.message; }
+    });
     $("btn-mc-ic-adv").addEventListener("click", async () => {
       try { $("mc-ic-out").textContent = (await radio.command("meshcore advert", 3000)).trim(); }
       catch (err) { $("mc-ic-out").textContent = err.message; }
+    });
+
+    $("btn-mc-ch-refresh").addEventListener("click", refreshMcChannels);
+    $("btn-mc-ch-add-hash").addEventListener("click", async () => {
+      let name = ($("mc-ch-hash").value || "").trim().replace(/\s+/g, "");
+      if (!name) { $("mc-ic-out").textContent = "Indiquez un nom de canal (ex. #france)."; return; }
+      if (!name.startsWith("#")) name = "#" + name;
+      try {
+        const r = await radio.command(`meshcore ch add ${name}`, 3000);
+        $("mc-ic-out").textContent = r.trim();
+        $("mc-ch-hash").value = "";
+        await new Promise((res) => setTimeout(res, 500));
+        await refreshMcChannels();
+      } catch (err) { $("mc-ic-out").textContent = err.message; }
+    });
+
+    $("btn-mc-ch-genkey").addEventListener("click", () => {
+      const b = new Uint8Array(16);
+      crypto.getRandomValues(b);
+      $("mc-ch-priv-key").value = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    });
+
+    $("btn-mc-ch-set-priv").addEventListener("click", async () => {
+      const slot = $("mc-ch-slot").value;
+      const name = ($("mc-ch-priv-name").value || "").trim().replace(/\s+/g, "_");
+      const key = ($("mc-ch-priv-key").value || "").trim().toLowerCase();
+      if (!name || !/^[0-9a-f]{32}$/.test(key)) {
+        $("mc-ic-out").textContent = "Indiquez un nom (sans espace) et une clé hex de 32 caractères (16 octets).";
+        return;
+      }
+      try {
+        const r = await radio.command(`meshcore ch set ${slot} ${name} ${key}`, 3000);
+        $("mc-ic-out").textContent = r.trim();
+        await new Promise((res) => setTimeout(res, 500));
+        await refreshMcChannels();
+      } catch (err) { $("mc-ic-out").textContent = err.message; }
+    });
+
+    $("btn-mc-nodes-refresh").addEventListener("click", refreshMcNodes);
+    $("btn-mc-msgs-refresh").addEventListener("click", refreshMcMsgs);
+    $("btn-mc-msg-send").addEventListener("click", async () => {
+      const txt = ($("mc-msg-in").value || "").trim();
+      if (!txt) return;
+      try {
+        const r = await radio.command(`meshcore send ${txt}`, 3000);
+        $("mc-ic-out").textContent = r.trim();
+        $("mc-msg-in").value = "";
+        await new Promise((res) => setTimeout(res, 400));
+        await refreshMcMsgs();
+      } catch (err) { $("mc-ic-out").textContent = err.message; }
+    });
+    $("mc-msg-in").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); $("btn-mc-msg-send").click(); }
     });
   }
 
