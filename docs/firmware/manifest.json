@@ -1,25 +1,25 @@
 {
-  "version": "v0.7.1-swr-pocsag",
-  "title": "Open705 by Sebradio v0.7.1 — Analyseur SWR Graphique & Decodeur POCSAG Alphanumerique",
+  "version": "v0.8.0-aprs-osm",
+  "title": "Open705 by Sebradio v0.8.0 — APRS 1200 bauds RX/TX & Carte OpenStreetMap hors-ligne",
   "updated": "2026-12-21",
-  "notes": "Analyseur SWR graphique actif dans MENU > SWR : balayage automatique faible puissance (10%, protection PA active), pas 10k..1M, 5/9/13/17 points, courbe coloree 1.0..3.5+ avec mise en evidence du SWR minimum et restauration automatique de l'etat radio. Mode POCSAG (page 3 de MODE, RX uniquement) : decodage simultane 512 / 1200 / 2400 bauds, polarite auto, correction BCH(31,21) et filtrage strict pour afficher uniquement les messages alphanumeriques clairs en direct sur l'ecran principal (+ commande console pocsag). Mettez a jour APP.BIN et DSPPROG.BIN.",
+  "notes": "Mode APRS 1200 bauds complet (MODE page 3, Bell 202 AFSK + AX.25) : reception et decodage des positions (non compressees, Base-91 compressees et Mic-E), emission de balises GPS via le recepteur GNSS interne de l'IC-705 (bouton BALISE ou PTT), calcul distance/azimut et liste des stations recues. Visionneuse de cartes libres OpenStreetMap hors-ligne sur l'ecran de l'IC-705 lisant les tuiles RGB565 directement depuis la carte SD (\\IC-705\\MAP.BIN, 0 Ko de cache permanent en RAM) + nouvel onglet 'Carte APRS (OSM)' dans l'interface Web USB pour selectionner une zone, generer MAP.BIN et l'envoyer par USB. Inclut aussi toutes les nouveautes v0.7.x (CTCSS FM TX/RX, Waterfall/Spectre, Analyseur SWR graphique, POCSAG alphanumerique). Mettez a jour APP.BIN et DSPPROG.BIN.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1224732,
+      "size": 1248880,
       "default": true
     },
     {
       "name": "DSPPROG.BIN",
       "url": "./firmware/DSPPROG.BIN",
-      "size": 61144,
+      "size": 61148,
       "default": true
     },
     {
       "name": "BOOT.BIN",
       "url": "./firmware/BOOT.BIN",
-      "size": 85944,
+      "size": 86016,
       "default": true
     }
   ]

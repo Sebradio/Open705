@@ -45,6 +45,7 @@
 #include "call_log.h"
 #include "call_ui.h"
 #include "mem.h"
+#include "map_sd.h"
 #include "scan.h"
 #include "dsp_files.h"
 #include "settings.h"
@@ -495,6 +496,7 @@ static void card_poll(void)
     mem_poll();
     wifi_file_poll();
     dvgw_file_poll();
+    map_sd_poll();
 }
 
 

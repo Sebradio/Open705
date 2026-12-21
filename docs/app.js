@@ -26,6 +26,7 @@
     "IDS.BIN": "Base d'identifiants DMR/Ham",
     "WIFI.TXT": "Configuration Wi-Fi",
     "DVGW.TXT": "Passerelles MMDVM / Pi-Star",
+    "MAP.BIN": "Carte hors-ligne APRS (OSM)",
     "SETTINGS.BIN": "Réglages sauvegardés",
     "SETTINGS.BAK": "Sauvegarde réglages",
     "TETRAIDS.BIN": "Base d'IDs TETRA",
@@ -2095,6 +2096,255 @@
         await refreshSdList();
       } catch (err) { $("gw-live-out").textContent = `Erreur IDS.BIN : ${err.message}`; }
     });
+  }
+
+  /* ---- Offline OpenStreetMap MAP.BIN Generator & APRS Control ---- */
+  const MAP_TILE_SZ = 128;
+  const MAP_MAX_TILES = 512;
+  let generatedMapBin = null;
+
+  function latLonToTile(lat, lon, z) {
+    const n = Math.pow(2, z);
+    const x = Math.floor(((lon + 180) / 360) * n);
+    const rad = (lat * Math.PI) / 180;
+    const y = Math.floor(((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n);
+    return { x: Math.max(0, Math.min(n - 1, x)), y: Math.max(0, Math.min(n - 1, y)) };
+  }
+
+  function tileUrl(style, z, x, y) {
+    const sub = ["a", "b", "c"][(x + y) % 3];
+    if (style === "dark") return `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}.png`;
+    if (style === "osm") return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+    return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
+  }
+
+  function computeTileList() {
+    const lat = parseFloat($("map-lat")?.value) || 47.4736;
+    const lon = parseFloat($("map-lon")?.value) || -0.5542;
+    const radKm = parseFloat($("map-radius")?.value) || 50;
+    const zooms = Array.from(document.querySelectorAll(".map-z:checked")).map((c) => parseInt(c.value, 10)).sort((a, b) => a - b);
+    const dLat = radKm / 111.0;
+    const dLon = radKm / (111.0 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+    const list = [];
+    for (const z of zooms) {
+      // Keep Z12 radius compact (~1/3 of full radius) so total stays crisp & fast
+      const scale = z >= 12 ? 0.35 : 1.0;
+      const t0 = latLonToTile(lat + dLat * scale, lon - dLon * scale, z);
+      const t1 = latLonToTile(lat - dLat * scale, lon + dLon * scale, z);
+      const x0 = Math.min(t0.x, t1.x), x1 = Math.max(t0.x, t1.x);
+      const y0 = Math.min(t0.y, t1.y), y1 = Math.max(t0.y, t1.y);
+      for (let x = x0; x <= x1; x++) {
+        for (let y = y0; y <= y1; y++) {
+          list.push({ z, x, y });
+        }
+      }
+    }
+    return { lat, lon, zooms, list };
+  }
+
+  function updateMapEstimate() {
+    if (!$("map-est")) return;
+    const { zooms, list } = computeTileList();
+    const capped = Math.min(list.length, MAP_MAX_TILES);
+    const bytes = 512 + capped * (MAP_TILE_SZ * MAP_TILE_SZ * 2);
+    const warn = list.length > MAP_MAX_TILES ? ` (limité à ${MAP_MAX_TILES} tuiles)` : "";
+    $("map-est").textContent = zooms.length
+      ? `Estimation : ${capped} tuiles (${zooms.map((z) => "Z" + z).join(", ")}) ≈ ${fmtSize(bytes)}${warn}`
+      : "Sélectionnez au moins un niveau de zoom.";
+  }
+
+  async function loadImageTile(url) {
+    const res = await fetch(url, { mode: "cors" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    return createImageBitmap(blob);
+  }
+
+  function drawPreviewCenter() {
+    const cvs = $("map-preview");
+    if (!cvs) return;
+    const ctx = cvs.getContext("2d");
+    const lat = parseFloat($("map-lat").value) || 47.4736;
+    const lon = parseFloat($("map-lon").value) || -0.5542;
+    const style = $("map-style").value;
+    const z = 10;
+    const n = Math.pow(2, z);
+    const fx = ((lon + 180) / 360) * n * MAP_TILE_SZ;
+    const rad = (lat * Math.PI) / 180;
+    const fy = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n * MAP_TILE_SZ;
+    const wx0 = Math.round(fx - cvs.width / 2);
+    const wy0 = Math.round(fy - cvs.height / 2);
+    ctx.fillStyle = "#0a0f18";
+    ctx.fillRect(0, 0, cvs.width, cvs.height);
+    const tx0 = Math.floor(wx0 / MAP_TILE_SZ), tx1 = Math.floor((wx0 + cvs.width - 1) / MAP_TILE_SZ);
+    const ty0 = Math.floor(wy0 / MAP_TILE_SZ), ty1 = Math.floor((wy0 + cvs.height - 1) / MAP_TILE_SZ);
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const wtx = ((tx % n) + n) % n;
+        if (ty < 0 || ty >= n) continue;
+        loadImageTile(tileUrl(style, z, wtx, ty)).then((bmp) => {
+          ctx.drawImage(bmp, tx * MAP_TILE_SZ - wx0, ty * MAP_TILE_SZ - wy0, MAP_TILE_SZ, MAP_TILE_SZ);
+          bmp.close();
+          ctx.strokeStyle = "#40ceec";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(cvs.width / 2, cvs.height / 2, 6, 0, Math.PI * 2);
+          ctx.stroke();
+        }).catch(() => {});
+      }
+    }
+  }
+
+  if ($("btn-map-build")) {
+    ["map-lat", "map-lon", "map-radius", "map-style"].forEach((id) => {
+      $(id).addEventListener("change", () => { updateMapEstimate(); drawPreviewCenter(); });
+    });
+    document.querySelectorAll(".map-z").forEach((c) => c.addEventListener("change", updateMapEstimate));
+
+    $("map-preview").addEventListener("click", (ev) => {
+      const rect = ev.target.getBoundingClientRect();
+      const dx = ((ev.clientX - rect.left) / rect.width) * 320 - 160;
+      const dy = ((ev.clientY - rect.top) / rect.height) * 180 - 90;
+      const lat = parseFloat($("map-lat").value) || 47.4736;
+      const lon = parseFloat($("map-lon").value) || -0.5542;
+      const degPerPx = 360 / (Math.pow(2, 10) * MAP_TILE_SZ);
+      $("map-lon").value = (lon + dx * degPerPx).toFixed(4);
+      $("map-lat").value = Math.max(-80, Math.min(80, lat - dy * degPerPx * Math.cos((lat * Math.PI) / 180))).toFixed(4);
+      updateMapEstimate();
+      drawPreviewCenter();
+    });
+
+    $("btn-map-search").addEventListener("click", async () => {
+      const q = ($("map-search").value || "").trim();
+      if (!q) return;
+      $("map-status").textContent = `Recherche "${q}" sur Nominatim…`;
+      try {
+        const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`);
+        const arr = await r.json();
+        if (!arr || !arr.length) { $("map-status").textContent = "Lieu introuvable."; return; }
+        $("map-lat").value = parseFloat(arr[0].lat).toFixed(4);
+        $("map-lon").value = parseFloat(arr[0].lon).toFixed(4);
+        $("map-status").textContent = `Centré sur : ${arr[0].display_name}`;
+        updateMapEstimate();
+        drawPreviewCenter();
+      } catch (err) { $("map-status").textContent = `Erreur Nominatim : ${err.message}`; }
+    });
+
+    $("btn-map-build").addEventListener("click", async () => {
+      const { lat, lon, zooms, list } = computeTileList();
+      if (!list.length) { $("map-status").textContent = "Sélectionnez au moins un niveau de zoom."; return; }
+      const style = $("map-style").value;
+      const picked = list.slice(0, MAP_MAX_TILES);
+      picked.sort((a, b) => (a.z - b.z) || (a.x - b.x) || (a.y - b.y));
+
+      const off = document.createElement("canvas");
+      off.width = MAP_TILE_SZ;
+      off.height = MAP_TILE_SZ;
+      const octx = off.getContext("2d", { willReadFrequently: true });
+
+      const tilesOk = [];
+      $("btn-map-build").disabled = true;
+      for (let i = 0; i < picked.length; i += 4) {
+        const batch = picked.slice(i, i + 4);
+        await Promise.all(batch.map(async (t) => {
+          try {
+            const bmp = await loadImageTile(tileUrl(style, t.z, t.x, t.y));
+            octx.drawImage(bmp, 0, 0, MAP_TILE_SZ, MAP_TILE_SZ);
+            bmp.close();
+            const rgba = octx.getImageData(0, 0, MAP_TILE_SZ, MAP_TILE_SZ).data;
+            const rgb565 = new Uint8Array(MAP_TILE_SZ * MAP_TILE_SZ * 2);
+            for (let p = 0, q = 0; p < rgba.length; p += 4, q += 2) {
+              const v = ((rgba[p] & 0xf8) << 8) | ((rgba[p + 1] & 0xfc) << 3) | (rgba[p + 2] >> 3);
+              rgb565[q] = v & 0xff;
+              rgb565[q + 1] = (v >> 8) & 0xff;
+            }
+            tilesOk.push({ z: t.z, x: t.x, y: t.y, data: rgb565 });
+          } catch (_) { /* skip failed tile */ }
+        }));
+        $("map-status").textContent = `Téléchargement tuiles OSM : ${Math.min(i + 4, picked.length)} / ${picked.length} (${tilesOk.length} OK)…`;
+      }
+      $("btn-map-build").disabled = false;
+      if (!tilesOk.length) { $("map-status").textContent = "Aucune tuile téléchargée (vérifiez la connexion Internet)."; return; }
+
+      tilesOk.sort((a, b) => (a.z - b.z) || (a.x - b.x) || (a.y - b.y));
+      const indexOff = 32;
+      const dataOff = Math.ceil((indexOff + tilesOk.length * 16) / 512) * 512;
+      const tileBytes = MAP_TILE_SZ * MAP_TILE_SZ * 2;
+      const totalSize = dataOff + tilesOk.length * tileBytes;
+      const out = new Uint8Array(totalSize);
+      const dv = new DataView(out.buffer);
+      const magic = "O705MAP1";
+      for (let i = 0; i < 8; i++) out[i] = magic.charCodeAt(i);
+      dv.setUint16(8, MAP_TILE_SZ, true);
+      dv.setUint16(10, tilesOk.length, true);
+      dv.setInt32(12, Math.round(lat * 1e6), true);
+      dv.setInt32(16, Math.round(lon * 1e6), true);
+      out[20] = zooms[0];
+      out[21] = zooms[zooms.length - 1];
+      out[22] = zooms.includes(10) ? 10 : zooms[0];
+      out[23] = 0;
+      dv.setUint32(24, indexOff, true);
+      dv.setUint32(28, dataOff, true);
+
+      for (let i = 0; i < tilesOk.length; i++) {
+        const t = tilesOk[i];
+        const eOff = indexOff + i * 16;
+        const dOff = dataOff + i * tileBytes;
+        out[eOff] = t.z;
+        dv.setUint32(eOff + 4, t.x, true);
+        dv.setUint32(eOff + 8, t.y, true);
+        dv.setUint32(eOff + 12, dOff, true);
+        out.set(t.data, dOff);
+      }
+
+      generatedMapBin = out;
+      $("btn-map-dl").disabled = false;
+      $("btn-map-push").disabled = !radio.connected;
+      $("map-status").textContent = `MAP.BIN prêt : ${tilesOk.length} tuiles (${fmtSize(out.length)}), Z${zooms[0]}..Z${zooms[zooms.length - 1]} © OpenStreetMap contributors.`;
+      drawPreviewCenter();
+    });
+
+    $("btn-map-dl").addEventListener("click", () => {
+      if (!generatedMapBin) return;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([generatedMapBin], { type: "application/octet-stream" }));
+      a.download = "MAP.BIN";
+      a.click();
+    });
+
+    $("btn-map-push").addEventListener("click", async () => {
+      if (!generatedMapBin) { $("map-status").textContent = "Cliquez d'abord sur Générer MAP.BIN."; return; }
+      try {
+        $("map-status").textContent = `Envoi MAP.BIN (${fmtSize(generatedMapBin.length)}) vers IC-705…`;
+        const res = await radio.putFile("MAP.BIN", generatedMapBin, Date.now(), (sent, tot) => {
+          $("map-status").textContent = `Envoi MAP.BIN : ${Math.round((sent * 100) / tot)}% (${fmtSize(sent)} / ${fmtSize(tot)})`;
+        });
+        const rel = await radio.command("aprs reload", 4000);
+        $("map-status").textContent = `${res.message} (${res.elapsed} s) • ${rel.trim()}`;
+        $("aprs-out").textContent = (await radio.command("aprs", 4000)).trim();
+        await refreshSdList();
+      } catch (err) { $("map-status").textContent = `Erreur envoi MAP.BIN : ${err.message}`; }
+    });
+
+    $("btn-aprs-status").addEventListener("click", async () => {
+      try { $("aprs-out").textContent = (await radio.command("aprs", 3000)).trim(); }
+      catch (err) { $("aprs-out").textContent = err.message; }
+    });
+    $("btn-aprs-open").addEventListener("click", async () => {
+      try { $("aprs-out").textContent = (await radio.command("aprs map", 3000)).trim(); }
+      catch (err) { $("aprs-out").textContent = err.message; }
+    });
+    $("btn-aprs-tx").addEventListener("click", async () => {
+      try { $("aprs-out").textContent = (await radio.command("aprs tx", 3000)).trim(); }
+      catch (err) { $("aprs-out").textContent = err.message; }
+    });
+    $("btn-aprs-test").addEventListener("click", async () => {
+      try { $("aprs-out").textContent = (await radio.command("aprs test", 4000)).trim(); }
+      catch (err) { $("aprs-out").textContent = err.message; }
+    });
+
+    updateMapEstimate();
+    drawPreviewCenter();
   }
 
   /* Init */

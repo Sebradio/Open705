@@ -31,6 +31,9 @@
 
       <ul class="pill-strip" aria-label="Modes et fonctions pris en charge">
         <li class="pill-hi">TETRA TMO / DMO</li>
+        <li class="pill-hi">APRS 1200 + Carte OSM</li>
+        <li class="pill-hi">POCSAG Alphanum</li>
+        <li class="pill-hi">Analyseur SWR</li>
         <li class="pill-hi">Mémoires &amp; Zones USB</li>
         <li class="pill-hi">Scan MEM / VFO</li>
         <li>DMR</li>
@@ -74,6 +77,9 @@
       </button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="mmdvm">
         MMDVM / Pi-Star
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="aprs">
+        Carte APRS (OSM)
       </button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tetra">
         Moniteur TETRA &amp; Écran
@@ -275,6 +281,8 @@
               <option value="13">NXDN-N (4800)</option>
               <option value="14">NXDN (9600)</option>
               <option value="15">TETRA (TMO/DMO)</option>
+              <option value="16">POCSAG (Alphanum)</option>
+              <option value="17">APRS (1200 bauds)</option>
             </select>
           </div>
 
@@ -682,6 +690,88 @@
       </article>
     </section>
 
+    <!-- TAB: APRS & OFFLINE OPENSTREETMAP LOADER -->
+    <section id="panel-aprs" class="tab-panel" role="tabpanel">
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>1. Préparer une carte hors-ligne (<code>\IC-705\MAP.BIN</code>)</h2>
+              <p class="muted">Télécharge des tuiles libres <strong>OpenStreetMap</strong>, les convertit en RGB565 (128&times;128) et les injecte par USB sur la carte SD du poste (0 Ko de RAM permanente).</p>
+            </div>
+          </div>
+
+          <div class="row-inline" style="gap:8px;margin-bottom:8px;flex-wrap:wrap">
+            <input type="text" id="map-search" class="input-text" style="flex:1;min-width:160px" placeholder="Ville ou lieu (ex. Angers, Paris, Lyon…)">
+            <button type="button" id="btn-map-search" class="btn btn-ghost btn-sm">Rechercher</button>
+          </div>
+
+          <div class="ed-grid" style="grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+            <div class="ed-field">
+              <label for="map-lat">Latitude (°N)</label>
+              <input type="text" id="map-lat" class="input-text mono" value="47.4736">
+            </div>
+            <div class="ed-field">
+              <label for="map-lon">Longitude (°E)</label>
+              <input type="text" id="map-lon" class="input-text mono" value="-0.5542">
+            </div>
+            <div class="ed-field">
+              <label for="map-radius">Rayon autour du centre</label>
+              <select id="map-radius" class="input-select">
+                <option value="25">25 km (compact)</option>
+                <option value="50" selected>50 km (recommandé)</option>
+                <option value="100">100 km (département)</option>
+                <option value="160">160 km (région)</option>
+              </select>
+            </div>
+            <div class="ed-field">
+              <label for="map-style">Style de carte libre</label>
+              <select id="map-style" class="input-select">
+                <option value="voyager" selected>CartoDB Voyager (clair, lisible)</option>
+                <option value="dark">CartoDB Dark Matter (mode nuit)</option>
+                <option value="osm">OpenStreetMap Standard</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="row-inline" style="flex-wrap:wrap;gap:12px;margin-bottom:10px">
+            <span class="field-label">Niveaux de zoom :</span>
+            <label class="check-inline"><input type="checkbox" class="map-z" value="8" checked><span>Z8 (Région)</span></label>
+            <label class="check-inline"><input type="checkbox" class="map-z" value="10" checked><span>Z10 (Département)</span></label>
+            <label class="check-inline"><input type="checkbox" class="map-z" value="12" checked><span>Z12 (Ville)</span></label>
+          </div>
+
+          <p id="map-est" class="muted small mono" style="margin-bottom:10px">Estimation : calcul…</p>
+
+          <div class="row-inline" style="flex-wrap:wrap;gap:8px">
+            <button type="button" id="btn-map-build" class="btn btn-primary">Générer MAP.BIN</button>
+            <button type="button" id="btn-map-push" class="btn btn-warn gw-usb" disabled>Envoyer vers IC-705 (USB)</button>
+            <button type="button" id="btn-map-dl" class="btn btn-ghost" disabled>Télécharger MAP.BIN</button>
+          </div>
+          <p id="map-status" class="muted small mono" style="margin-top:8px">Données cartographiques &copy; OpenStreetMap contributors (ODbL).</p>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>2. Aperçu écran IC-705 &amp; Contrôle APRS</h2>
+              <p class="muted">Cliquez sur l'aperçu pour déplacer le centre. Pilotez l'APRS 1200 bauds en direct par USB.</p>
+            </div>
+          </div>
+
+          <canvas id="map-preview" width="320" height="180" style="width:100%;max-width:420px;height:auto;border:1px solid var(--edge);border-radius:6px;background:#0a0f18;cursor:crosshair;display:block;margin:0 auto 10px"></canvas>
+
+          <div class="row-inline" style="flex-wrap:wrap;gap:6px;margin-bottom:8px">
+            <button type="button" id="btn-aprs-status" class="btn btn-ghost btn-sm gw-usb" disabled>Statut APRS</button>
+            <button type="button" id="btn-aprs-open" class="btn btn-primary btn-sm gw-usb" disabled>Ouvrir Carte sur IC-705</button>
+            <button type="button" id="btn-aprs-tx" class="btn btn-warn btn-sm gw-usb" disabled>Émettre Balise TX</button>
+            <button type="button" id="btn-aprs-test" class="btn btn-ghost btn-sm gw-usb" disabled>Test boucle AFSK</button>
+          </div>
+          <pre id="aprs-out" class="terminal mono" style="min-height:76px;max-height:120px">Connectez l'IC-705 en USB pour lire les stations APRS et injecter MAP.BIN.</pre>
+        </article>
+      </div>
+    </section>
+
     <!-- TAB 3: USB CONSOLE -->
     <section id="panel-console" class="tab-panel" role="tabpanel">
       <article class="card">
@@ -716,6 +806,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=6"></script>
+  <script src="./app.js?v=7"></script>
 </body>
 </html>

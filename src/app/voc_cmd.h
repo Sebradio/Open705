@@ -21,5 +21,6 @@ void voc_net_tx_set_cb(void (*cb)(int proto, const uint8_t *b, int n, int eot));
 void voc_net_tx_start(int proto, int dstar_codec);
 void voc_net_tx_stop(void);
 int  voc_tx_audio_level(void);          /* 0..18 live mic VU level while TX */
+int  voc_aprs_self_test(void);          /* run APRS AFSK loopback test inside voc_task */
 
 #endif

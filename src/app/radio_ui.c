@@ -90,6 +90,7 @@
 #include "wifi.h"
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
 #include "../modes/pocsag.h"
+#include "../modes/aprs.h"
 
 #define FM_LO   76000000
 #define FM_HI   108000000
@@ -143,7 +144,7 @@ static const struct band_key {
 
 static const char *const mode_names[RADIO_MODES] = {
     "LSB", "USB", "CW", "CW-R", "RTTY", "AM", "FM", "WFM",
-    "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "TETRA", "POCSAG",
+    "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "TETRA", "POCSAG", "APRS",
 };
 
 int radio_ui_band_key(uint32_t hz)
@@ -508,6 +509,7 @@ static const uint8_t multi_places[RADIO_MODES][UI_MULTI_PLACES] = {
     [RADIO_NXDN96]   = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
     [RADIO_TETRA] = { M_NONE, M_NONE, M_NONE, M_MONITOR },
     [RADIO_POCSAG] = { M_NONE, M_NONE, M_NONE, M_MONITOR },
+    [RADIO_APRS] = { M_RF_POWER, M_NONE, M_NONE, M_MONITOR },
 };
 
 static struct ui_multi_item multi[UI_MULTI_PLACES];
@@ -660,8 +662,9 @@ static struct ui_mode_item modes[RADIO_MODES + 1] = {
     /* page 2: the digital voice modes (our DSP program's) */
     { "DV", "D-STAR", false }, { "DMR", 0, false }, { "YSF", "C4FM", false }, { "P25", 0, false },
     { "M17", 0, false }, { "NXDN-N", "4800", false }, { "NXDN", "9600", false }, { "TETRA", "TMO/DMO", false },
-    /* page 3: POCSAG alphanumeric + Wi-Fi MMDVM / DV Gateway dedicated mode */
+    /* page 3: POCSAG alphanumeric, APRS 1200 + OSM map, Wi-Fi MMDVM dedicated mode */
     { "POCSAG", "ALPHANUM", false },
+    { "APRS", "1200/OSM", false },
     { "MMDVM", "Wi-Fi", true },
 };
 /* "2.4k", "2.65k", "500": a filter's width */
@@ -2804,10 +2807,117 @@ static void pocsag_overlay_sync(void)
     }
 }
 
+/* ---- Live APRS overlay over scope area (shown in RADIO_APRS) ---- */
+static lv_obj_t *aprs_box, *aprs_hdr, *aprs_row[3];
+static uint32_t aprs_seq_shown;
+
+static void on_aprs_open_map(lv_event_t *e)
+{
+    (void)e;
+    menu_ui_open_aprs();
+}
+
+static void on_aprs_tx_beacon(lv_event_t *e)
+{
+    (void)e;
+    if (!radio_tx_possible()) {
+        menu_ui_note_in("TX refuse (verifier My Call / Freq)", UI_RED);
+        return;
+    }
+    radio_want_tx = 3;
+    menu_ui_note("Emission balise APRS...");
+}
+
+static void aprs_overlay_create(void)
+{
+    lv_obj_t *b1, *b2;
+
+    aprs_box = ui_box(screen, 4, 142, 472, 96);
+    ui_panel_style(aprs_box, 6, 0x0A1018, 0x101A26, UI_GREEN);
+    lv_obj_add_flag(aprs_box, LV_OBJ_FLAG_HIDDEN);
+
+    aprs_hdr = ui_text(aprs_box, &ui_font_semi_12, UI_GREEN, "APRS 1200 AFSK   RX:0  TX:0");
+    lv_obj_set_pos(aprs_hdr, 8, 5);
+
+    b1 = ui_box(aprs_box, 286, 3, 96, 22);
+    ui_tile_style(b1, UI_TILE_CYAN);
+    lv_obj_add_flag(b1, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(b1, 6);
+    lv_obj_add_event_cb(b1, on_aprs_open_map, LV_EVENT_CLICKED, 0);
+    lv_obj_center(ui_text(b1, &ui_font_bold_16, UI_FG, "CARTE OSM"));
+
+    b2 = ui_box(aprs_box, 388, 3, 78, 22);
+    ui_tile_style(b2, UI_TILE_NORMAL);
+    lv_obj_add_flag(b2, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(b2, 6);
+    lv_obj_add_event_cb(b2, on_aprs_tx_beacon, LV_EVENT_CLICKED, 0);
+    lv_obj_center(ui_text(b2, &ui_font_bold_16, UI_FG, "BALISE"));
+
+    for (int i = 0; i < 3; i++) {
+        aprs_row[i] = ui_text(aprs_box, &ui_font_semi_14, i == 0 ? UI_FG : UI_DIM, "");
+        lv_obj_set_pos(aprs_row[i], 8, 28 + i * 21);
+        lv_obj_set_width(aprs_row[i], 456);
+        lv_label_set_long_mode(aprs_row[i], LV_LABEL_LONG_CLIP);
+    }
+    aprs_seq_shown = 0xFFFFFFFFu;
+}
+
+static void aprs_overlay_sync(void)
+{
+    static uint32_t last_tx;
+
+    if (!aprs_box)
+        return;
+    if (tuned_mode() != RADIO_APRS) {
+        lv_obj_add_flag(aprs_box, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_remove_flag(aprs_box, LV_OBJ_FLAG_HIDDEN);
+    uint32_t seq = aprs_seq(), txb = aprs_stats.tx_beacons;
+    if (seq == aprs_seq_shown && txb == last_tx)
+        return;
+    aprs_seq_shown = seq;
+    last_tx = txb;
+    lv_label_set_text_fmt(aprs_hdr, "APRS 1200   RX:%lu  TX:%lu  %s",
+                          (unsigned long)aprs_stats.rx_frames, (unsigned long)txb,
+                          gps.fix ? "GPS OK" : "GPS...");
+    int n = aprs_station_count();
+    if (n == 0) {
+        lv_label_set_text(aprs_row[0], "Ecoute APRS 1200 bauds (144.800 MHz EU) - PTT/BALISE pour emettre");
+        lv_obj_set_style_text_color(aprs_row[0], ui_c(UI_DIM), 0);
+        lv_label_set_text(aprs_row[1], "");
+        lv_label_set_text(aprs_row[2], "");
+    } else {
+        for (int i = 0; i < 3; i++) {
+            struct aprs_station st;
+            if (i < n && aprs_station_get(i, &st)) {
+                char line[112];
+                if (st.has_pos)
+                    lv_snprintf(line, sizeof line, "%s  %d.%02d%c %d.%02d%c  %s",
+                                st.call,
+                                (int)((st.lat_e6 < 0 ? -st.lat_e6 : st.lat_e6) / 1000000),
+                                (int)((st.lat_e6 < 0 ? -st.lat_e6 : st.lat_e6) / 10000 % 100),
+                                st.lat_e6 >= 0 ? 'N' : 'S',
+                                (int)((st.lon_e6 < 0 ? -st.lon_e6 : st.lon_e6) / 1000000),
+                                (int)((st.lon_e6 < 0 ? -st.lon_e6 : st.lon_e6) / 10000 % 100),
+                                st.lon_e6 >= 0 ? 'E' : 'W',
+                                st.comment);
+                else
+                    lv_snprintf(line, sizeof line, "%s  %s", st.call, st.comment);
+                lv_label_set_text(aprs_row[i], line);
+                lv_obj_set_style_text_color(aprs_row[i], ui_c(i == 0 ? UI_AMBER : UI_FG), 0);
+            } else {
+                lv_label_set_text(aprs_row[i], "");
+            }
+        }
+    }
+}
+
 static void setup_call(void)
 {
     call_ui_attach(screen);
     pocsag_overlay_create();
+    aprs_overlay_create();
 }
 
 /* a few seconds of a message at the bottom of the screen */
@@ -3155,6 +3265,7 @@ void radio_ui_update(void)
     ui_layout_update();
     ts990_sync();
     pocsag_overlay_sync();
+    aprs_overlay_sync();
     rds_place();
     /* until the receiver is set up, the scope says how the DSP's start-up
      * goes: the step under way, or the one that failed */

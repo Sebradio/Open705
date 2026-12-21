@@ -15,6 +15,7 @@
 #include "mem_ui.h"
 #include "meter_ui.h"
 #include "swr_ui.h"
+#include "aprs_ui.h"
 #include "radio.h"
 #include "refcal_ui.h"
 #include "remote.h"
@@ -306,7 +307,7 @@ enum { Q_SMETER, Q_PAMP, Q_HISTORY, Q_CALL, Q_N };
 /* ------------------------------------------------------------ the pages */
 
 enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME, P_FUNC, P_REF, P_WLAN, P_BATT,
-            P_MYST, P_KEYER, P_MEM, P_DVMEM, P_SCAN, P_METER, P_SWR, P_AUDIO, P_MPAD, P_DISP, P_DVSET,
+            P_MYST, P_KEYER, P_MEM, P_DVMEM, P_SCAN, P_METER, P_SWR, P_APRS, P_AUDIO, P_MPAD, P_DISP, P_DVSET,
             P_BT, P_SDCARD, P_DVGW, P_SCOPE };
 /* the pages that are lists */
 #define IS_LIST(p) ((p) == P_SET || (p) == P_QUICK || (p) == P_TIME || (p) == P_FUNC || (p) == P_MYST || \
@@ -528,6 +529,12 @@ static void build_swr(void)
     swr_ui_build(pg.root, BAR_H, menu1_exit);
 }
 
+static void build_aprs(void)
+{
+    pg.root = frame(0, "APRS CARTE (OSM)");
+    aprs_ui_build(pg.root, BAR_H, close_all);
+}
+
 static void build_menu(int second)
 {
     pg.root = frame(0, "MENU");
@@ -680,7 +687,7 @@ const char *menu_ui_tx_missing(int mode)
 
     settings_get(&s);
     switch (mode) {
-    case RADIO_DV: case RADIO_M17: case RADIO_YSF:
+    case RADIO_DV: case RADIO_M17: case RADIO_YSF: case RADIO_APRS:
         return s.my_call[0] ? 0 : "MY CALL";
     case RADIO_DMR:
         return s.dmr_id ? 0 : "DMR ID";
@@ -1393,6 +1400,11 @@ void menu_ui_open_dvgw(void)
     want(P_DVGW);
 }
 
+void menu_ui_open_aprs(void)
+{
+    want(P_APRS);
+}
+
 int menu_ui_is_open(void)
 {
     return pg.at != P_NONE;
@@ -1430,6 +1442,8 @@ int menu_ui_input(const struct input_event *e)
                 mem_ui_dial(counts / 4);
             else if (pg.at == P_DVGW)
                 dvgw_ui_dial(counts / 4);
+            else if (pg.at == P_APRS)
+                aprs_ui_dial(counts / 4);
             else if (pg.at == P_REF)
                 refcal_ui_dial(counts / 4);
             else if (IS_LIST(pg.at))
@@ -1521,6 +1535,8 @@ void menu_ui_update(int dv)
             meter_ui_closed();
         if (pg.at == P_SWR)
             swr_ui_closed();
+        if (pg.at == P_APRS)
+            aprs_ui_closed();
         if (pg.at == P_DVGW)
             dvgw_ui_closed();
         pg.root = 0;
@@ -1548,6 +1564,8 @@ void menu_ui_update(int dv)
                 build_meter();
             else if (pg.at == P_SWR)
                 build_swr();
+            else if (pg.at == P_APRS)
+                build_aprs();
             else if (pg.at == P_DVGW)
                 build_dvgw();
             else
@@ -1574,6 +1592,8 @@ void menu_ui_update(int dv)
         meter_ui_update();
     if (pg.at == P_SWR)
         swr_ui_update();
+    if (pg.at == P_APRS)
+        aprs_ui_update();
     if (pg.at == P_DVGW)
         dvgw_ui_update();
 }

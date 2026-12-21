@@ -40,6 +40,8 @@
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
 #include "../modes/dmr.h"
 #include "../modes/pocsag.h"
+#include "../modes/aprs.h"
+#include "map_sd.h"
 
 #define LAYOUT_FILE "LAYOUT.JSN"
 
@@ -879,6 +881,55 @@ static int cmd_pocsag(int argc, char **argv)
     return CMD_OK;
 }
 
+static int cmd_aprs(int argc, char **argv)
+{
+    if (argc >= 1 && same_text(argv[0], "clear")) {
+        aprs_clear();
+        say("aprs cleared\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "reload")) {
+        map_sd_reload();
+        say("aprs map reload requested\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "map")) {
+        menu_ui_open_aprs();
+        say("ok\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "tx")) {
+        if (radio.mode != RADIO_APRS)
+            radio_request(radio.hz ? radio.hz : 144800000u, RADIO_APRS);
+        radio_want_tx = 3;
+        say("aprs beacon tx requested\n");
+        return CMD_OK;
+    }
+    if (argc >= 1 && same_text(argv[0], "test")) {
+        int ok = voc_aprs_self_test();
+        say("aprs loopback self-test: %s (rx_frames=%lu rx_pos=%lu stations=%d)\n",
+            ok ? "PASS" : "FAIL", (unsigned long)aprs_stats.rx_frames,
+            (unsigned long)aprs_stats.rx_pos, aprs_station_count());
+        return CMD_OK;
+    }
+    struct map_info mi;
+    map_sd_get_info(&mi);
+    int n = aprs_station_count();
+    say("aprs: rx=%lu crc_bad=%lu pos=%lu tx=%lu stations=%d | map: %s (%u tiles, Z%u..%u)\n",
+        (unsigned long)aprs_stats.rx_frames, (unsigned long)aprs_stats.rx_crc_bad,
+        (unsigned long)aprs_stats.rx_pos, (unsigned long)aprs_stats.tx_beacons, n,
+        mi.ready ? "MAP.BIN OK" : "none", (unsigned)mi.n_tiles,
+        (unsigned)mi.min_zoom, (unsigned)mi.max_zoom);
+    for (int i = 0; i < n; i++) {
+        struct aprs_station st;
+        if (aprs_station_get(i, &st)) {
+            say("  #%d %s pos=%d (%ld,%ld) cnt=%u %s\n", i + 1, st.call, st.has_pos,
+                (long)st.lat_e6, (long)st.lon_e6, (unsigned)st.rx_count, st.comment);
+        }
+    }
+    return CMD_OK;
+}
+
 const struct remote_command ui_commands[] = {
     { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|warn|touch X Y [MS]|key NAME|dial NAME N", 1,
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
@@ -898,6 +949,7 @@ const struct remote_command ui_commands[] = {
     { "station", "[call CALL] [dmr ID] [p25 ID] [nxdn ID]", 0, "read or set My Station callsign and digital IDs (SETTINGS.BIN)", cmd_station },
     { "dmr", "[lead MS|tdma on|off]", 0, "DMR repeater timing: lead-time compensation (0..180 ms), TDMA RF gating, BS downlink status", cmd_dmr },
     { "pocsag", "[clear]", 0, "POCSAG 512/1200/2400 clear alphanumeric messages and decoder stats", cmd_pocsag },
+    { "aprs", "[clear|tx|test|reload|map]", 0, "APRS 1200 baud RX/TX stations, self-test, and offline OSM MAP.BIN status", cmd_aprs },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };

@@ -207,7 +207,7 @@ static const struct remote_command commands[] = {
     { "charger", "[on|off|regs]", 0, "charging while on: its state; on or off; the chips' registers (drivers/charger.c)", cmd_charger },
 };
 
-#define MAX_COMMANDS 24
+#define MAX_COMMANDS 32
 static struct remote_command all[MAX_COMMANDS];     /* these, then the program's */
 static void (*app_started)(void);
 static void (*app_poll)(void);

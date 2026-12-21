@@ -75,13 +75,14 @@
 #include "dstar.h"
 #include "tetra.h"
 #include "pocsag.h"
+#include "aprs.h"
 
 #define VOC_STACK   8192                /* words: 32 KB */
 #define BENCH_MAX   3000                /* frames: 60 s of voice */
 #define QUEUE_LEN   32                  /* jobs waiting: 0.6 s of frames */
 #define RX_KEEP     1500                /* frames kept: 30 s */
 
-enum { JOB_FRAME, JOB_BENCH, JOB_CLEAR, JOB_TEST, JOB_DMR_BURST, JOB_YSF_FRAME,
+enum { JOB_FRAME, JOB_BENCH, JOB_CLEAR, JOB_TEST, JOB_APRS_TEST, JOB_DMR_BURST, JOB_YSF_FRAME,
        JOB_P25_U88, JOB_NXDN_FRAME };
 
 #define FRAME_MAX   18                  /* bytes: IMBE's */
@@ -100,6 +101,7 @@ static TaskHandle_t voc_waiter;         /* who waits for the bench's end */
 static int bench_frames;
 static struct voc_bench_result bench;
 static int32_t test_sum[2];             /* "voc test": IMBE, Codec 2 */
+static volatile int aprs_test_res;
 
 /* the frames received */
 static struct {
@@ -194,6 +196,7 @@ static const struct dv_mode *mode_of(int m)
     case RADIO_DV: return &dv_dstar;
     case RADIO_TETRA: return &dv_tetra;
     case RADIO_POCSAG: return &dv_pocsag;
+    case RADIO_APRS: return &dv_aprs;
     default: return 0;
     }
 }
@@ -585,6 +588,10 @@ static void voc_task(void *arg)
             voc_test();
             xTaskNotifyGive(voc_waiter);
             break;
+        case JOB_APRS_TEST:
+            aprs_test_res = aprs_self_test();
+            xTaskNotifyGive(voc_waiter);
+            break;
         }
     }
 }
@@ -860,6 +867,7 @@ static int cmd_link(int argc, char **argv)
         memset(&nxdn_stats, 0, sizeof nxdn_stats);
         memset(&dstar_stats, 0, sizeof dstar_stats);
         memset(&pocsag_stats, 0, sizeof pocsag_stats);
+        memset(&aprs_stats, 0, sizeof aprs_stats);
         say("cleared\n");
         return CMD_OK;
     }
@@ -909,6 +917,10 @@ static int cmd_link(int argc, char **argv)
         (unsigned long)pocsag_stats.syncs, (unsigned long)pocsag_stats.words,
         (unsigned long)pocsag_stats.bad_bch, (unsigned long)pocsag_stats.msgs_alpha,
         (unsigned long)pocsag_stats.msgs_dropped);
+    say("APRS: rx %lu (crc_bad %lu, pos %lu), stations %d, tx_beacons %lu\n",
+        (unsigned long)aprs_stats.rx_frames, (unsigned long)aprs_stats.rx_crc_bad,
+        (unsigned long)aprs_stats.rx_pos, aprs_station_count(),
+        (unsigned long)aprs_stats.tx_beacons);
     m17_stats.tx_peak = 0;
     dmr_stats.tx_peak = 0;
     p25_stats.tx_peak = 0;
@@ -954,6 +966,13 @@ static int cmd_test(void)
         say("IMBE %08lx (000b60b9), Codec 2 %08lx (0050302f)\n",
             (unsigned long)(uint32_t)test_sum[0], (unsigned long)(uint32_t)test_sum[1]);
     return CMD_OK;
+}
+
+int voc_aprs_self_test(void)
+{
+    if (!voc_handle)
+        return 0;
+    return run_job(JOB_APRS_TEST) ? aprs_test_res : 0;
 }
 
 static int cmd_tetra(int argc, char **argv)

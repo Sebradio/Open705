@@ -10,7 +10,7 @@
  * (9600 bit/s) */
 enum { RADIO_LSB, RADIO_USB, RADIO_CW, RADIO_CWR, RADIO_RTTY, RADIO_AM, RADIO_FM, RADIO_WFM,
        RADIO_DV, RADIO_DMR, RADIO_YSF, RADIO_P25, RADIO_M17, RADIO_NXDN48, RADIO_NXDN96,
-       RADIO_TETRA, RADIO_POCSAG, RADIO_MODES };
+       RADIO_TETRA, RADIO_POCSAG, RADIO_APRS, RADIO_MODES };
 
 /* a digital voice mode: received through FM's front end, demodulated and
  * decoded by our DSP program */

@@ -750,6 +750,7 @@ static const struct {
     [RADIO_NXDN96]   = DV_MODE(0x26),
     [RADIO_TETRA]    = DV_MODE(0x27),
     [RADIO_POCSAG]   = DV_MODE(0x28),
+    [RADIO_APRS]     = DV_MODE(0x29),
 #undef DV_MODE
 };
 
@@ -822,6 +823,7 @@ static const struct filter_range ranges[RADIO_MODES] = {
     [RADIO_M17] = DV_RANGE, [RADIO_NXDN48] = DV_RANGE, [RADIO_NXDN96] = DV_RANGE,
     [RADIO_TETRA] = { 0, 0, 0, 0, 0, 0, 0, 0, { 25000 } },
     [RADIO_POCSAG] = DV_RANGE,
+    [RADIO_APRS] = DV_RANGE,
 #undef DV_RANGE
 };
 
@@ -2949,8 +2951,9 @@ static int tx_poll(void)
         LOGW("TX safety deadline: forced TX off 1500 ms after PTT release");
         stop = 1;
     }
-    if ((radio_tx_end && !radio_tx_hold) || (rep_st == 1 && radio_tx_finished))
-        radio_tx.until = now;           /* the terminator or CSBK wake-up sent */
+    if ((radio_tx_end && !radio_tx_hold) ||
+        ((rep_st == 1 || radio.mode == RADIO_APRS) && radio_tx_finished))
+        radio_tx.until = now;           /* the terminator, CSBK wake-up, or APRS beacon sent */
     /* BK-IN: off once the keyer has been idle for the delay; and if our
      * DSP says nothing (BK-IN switched off meanwhile), after 2 s */
     if (by_key && (radio_tx.key_hold == 0 || !is_cw(radio.mode) ||
