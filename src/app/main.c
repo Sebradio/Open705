@@ -413,9 +413,9 @@ static void dsp_task(void *arg)
                 radio_filter_put(m, &f);
             }
         radio_preamp_restore(s.band_pre);
+        radio_sub_resend();             /* arm BEFORE radio_set() to avoid gui_task race on warm restart */
         radio_set(radio_ui_start_hz(), radio_ui_start_mode());
         radio_set_dup(s.vfo_dup, s.vfo_dup_hz ? s.vfo_dup_hz : radio_default_offset(radio.hz), 0);
-        radio_sub_resend();             /* force sub-CPU LO + FPGA NCO on warm restart */
         scope_start();
         /* the span left, else stock's in WFM: +-25 kHz */
         radio_scope_span(s.scope_khz ? s.scope_khz : 50);

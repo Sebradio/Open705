@@ -150,7 +150,7 @@ static int mic_sent = -1;               /* the MIC GAIN the 58 word last had (mi
  * flash's, when DSPPROG.BIN did not start) keeps stock's waits. */
 static void dsp_words(void)
 {
-    const uint32_t gap1 = dsp_from_sd ? 10 : 450, gap2 = dsp_from_sd ? 10 : 500;
+    const uint32_t gap1 = dsp_from_sd ? 100 : 450, gap2 = dsp_from_sd ? 150 : 500;
 
     static const uint32_t after_versions[] = { 0x12000000, 0x30000500, 0x3100CB33 };
     static const uint32_t state[] = {
@@ -226,13 +226,13 @@ void radio_init(void)
      * nothing (an IC-705E with an HM-243, issue #14) [HW] */
     pins_gpio(5, 1u << 5);
     pins_input(5, 1u << 5);
+    stock_outputs();
+    ref_start();
+    rf_pins();
+    rf_init();
     dsp_words();
     if (radio_fpga_ours)
         cmd(0x1A000001u);               /* the SHARC: our FPGA's formats */
-    rf_pins();
-    rf_init();
-    stock_outputs();
-    ref_start();
     tx_calibration();
     rx_calibration();
     radio.rf_gain = 255;                /* as 2300FF03 above */
@@ -1752,6 +1752,7 @@ static volatile int sub_resend;
 
 void radio_sub_resend(void)
 {
+    sub_sent = 0xFFFFFFFFu;
     sub_resend = 1;
 }
 

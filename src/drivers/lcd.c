@@ -246,7 +246,9 @@ void lcd_on(const void *fb)
 void lcd_off(void)
 {
     static const uint8_t off[3] = { 0, 0, 0 };  /* backlight 0, outputs off */
+    static const uint8_t zfreq[5] = { 0, 0, 0, 0, 0 };  /* clear sub-CPU cached freq for next boot */
 
+    sublink_write(6, zfreq, 5);
     sublink_write(0, off, 3);
     sublink_command(0xA3);                  /* as the stock firmware at power off */
     backlight = 0;

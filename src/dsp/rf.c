@@ -135,9 +135,15 @@ static void devices_start(void)
 {
   int i;
 
+  att = -1;
+  pad = -1;
   dev_write(8, 0x03040000, 4);
   dev_write(8, 0x03180000, 4);
   dev_write(8, 0x03080000, 4);
+  /* Clean standby -> active cycle so the receive ADC always recovers after a short power-off */
+  dev_write(7, 0x000801, 3);
+  dev_write(7, 0x00FF01, 3);
+  delay(20000);
   for (i = 0; i < (int)(sizeof adc_init / sizeof adc_init[0]); i++)
     dev_write(7, adc_init[i], 3);
   dev_write(6, 0x0001, 2);

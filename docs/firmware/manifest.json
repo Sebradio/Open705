@@ -1,26 +1,26 @@
 {
   "version": "v0.6.7-vfo-bp-audio",
-  "title": "Open705 by Sebradio v0.6.7 — Relais VFO, TG VFO, DMR BP, Anti-craquement & Batterie 13.8 V",
+  "title": "Open705 by Sebradio v0.6.7 — Relais VFO, TG VFO, DMR BP, Anti-craquement, Batterie 13.8 V & Redémarrage à chaud",
   "updated": "2026-12-21",
-  "notes": "Décalage relais VFO configurable dans tous les modes (DUP- / DUP+ / OFFSET via FUNCTION) + support mémoires DUP/SPLIT ; réglage direct du TG / CC / GRP-PRV / NAC / RAN / DG-ID / CAN en VFO via FUNCTION ; Motorola Basic Privacy (clés 1 à 255) par canal mémoire en DMR RF uniquement (RX + TX + éditeur Web USB) ; suppression complète des craquements haut-parleur au VFO et pendant le scan (fondu doux 5 ms DSP SHARC + anti-pop 8 ms + scan silencieux) ; correctif chargeur DC 13,8 V (kind 5, 2800 mA entrée / 192 mA charge poste allumé) et jauge batterie BP-272 calibrée 100 %. Mettez à jour APP.BIN et DSPPROG.BIN.",
+  "notes": "Correctif redémarrage à chaud (arrêt court sans perte de réception : remise à zéro fréquence sub-CPU à l'extinction, init RF/TCXO avant DSP, anti-race radio_sub_resend, cycle Standby->Actif ADC SHARC) ; décalage relais VFO configurable dans tous les modes (DUP- / DUP+ / OFFSET via FUNCTION) + support mémoires DUP/SPLIT ; réglage direct du TG / CC / GRP-PRV / NAC / RAN / DG-ID / CAN en VFO via FUNCTION ; Motorola Basic Privacy (clés 1 à 255) par canal mémoire en DMR RF uniquement (RX + TX + éditeur Web USB) ; suppression des craquements VFO & Scan (fondu doux 5 ms DSP SHARC + anti-pop 8 ms + scan silencieux) ; correctif chargeur DC 13,8 V (kind 5, 2800 mA entrée / 192 mA charge poste allumé) et jauge batterie BP-272 calibrée 100 %. Mettez à jour APP.BIN, DSPPROG.BIN et BOOT.BIN.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1202140,
+      "size": 1202204,
       "default": true
     },
     {
       "name": "DSPPROG.BIN",
       "url": "./firmware/DSPPROG.BIN",
-      "size": 59148,
+      "size": 59256,
       "default": true
     },
     {
       "name": "BOOT.BIN",
       "url": "./firmware/BOOT.BIN",
-      "size": 85036,
-      "default": false
+      "size": 85104,
+      "default": true
     }
   ]
 }
