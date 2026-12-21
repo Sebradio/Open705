@@ -39,6 +39,7 @@
 #include "menu_ui.h"
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
 #include "../modes/dmr.h"
+#include "../modes/pocsag.h"
 
 #define LAYOUT_FILE "LAYOUT.JSN"
 
@@ -857,6 +858,27 @@ static int cmd_dmr(int argc, char **argv)
     return CMD_OK;
 }
 
+static int cmd_pocsag(int argc, char **argv)
+{
+    if (argc >= 1 && same_text(argv[0], "clear")) {
+        pocsag_msg_clear();
+        say("pocsag cleared\n");
+        return CMD_OK;
+    }
+    int n = pocsag_msg_count();
+    say("pocsag: syncs=%lu words=%lu bad=%lu alpha=%lu dropped=%lu stored=%d\n",
+        (unsigned long)pocsag_stats.syncs, (unsigned long)pocsag_stats.words,
+        (unsigned long)pocsag_stats.bad_bch, (unsigned long)pocsag_stats.msgs_alpha,
+        (unsigned long)pocsag_stats.msgs_dropped, n);
+    for (int i = 0; i < n; i++) {
+        struct pocsag_msg m;
+        if (pocsag_msg_get(i, &m))
+            say("  #%d [%07lu %ub F%u] %s\n", i + 1, (unsigned long)m.ric,
+                (unsigned)m.baud, (unsigned)m.func, m.text);
+    }
+    return CMD_OK;
+}
+
 const struct remote_command ui_commands[] = {
     { "ui", "main|debug|demo|nodemo|history|reload [NAME]|default|warn|touch X Y [MS]|key NAME|dial NAME N", 1,
       "the screen; made-up scope data; the layout file; inputs as if from the panel", cmd_ui },
@@ -875,6 +897,7 @@ const struct remote_command ui_commands[] = {
     { "dvgw", "[list|connect N|tg NUM|mod A..Z|tx on|off|stop|status|reload|save]", 0, "Wi-Fi MMDVM/Pi-Star RX+TX (0W RF): DMR, YSF, D-STAR, M17, P25, NXDN (\\IC-705\\DVGW.TXT)", cmd_dvgw },
     { "station", "[call CALL] [dmr ID] [p25 ID] [nxdn ID]", 0, "read or set My Station callsign and digital IDs (SETTINGS.BIN)", cmd_station },
     { "dmr", "[lead MS|tdma on|off]", 0, "DMR repeater timing: lead-time compensation (0..180 ms), TDMA RF gating, BS downlink status", cmd_dmr },
+    { "pocsag", "[clear]", 0, "POCSAG 512/1200/2400 clear alphanumeric messages and decoder stats", cmd_pocsag },
     { "ids", "[ID]", 0, "the ID database, " IDS_FILE ", or an ID in it (ids.c)", cmd_ids },
     { "voc", "bench [N]|rx [clear]|frames [FIRST [N]]|play on|off|test|link [clear]", 1, "the vocoders on the ARM (all of them): bench, the frames received, the sound to the DSP, self-tests; the modes on the ARM (link) (voc_cmd.c)", cmd_voc },
 };

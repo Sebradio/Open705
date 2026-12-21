@@ -89,6 +89,7 @@
 #include "warn.h"
 #include "wifi.h"
 #include "../modes/rds.h"     /* (no -Imodes here: not the VFP's) */
+#include "../modes/pocsag.h"
 
 #define FM_LO   76000000
 #define FM_HI   108000000
@@ -142,7 +143,7 @@ static const struct band_key {
 
 static const char *const mode_names[RADIO_MODES] = {
     "LSB", "USB", "CW", "CW-R", "RTTY", "AM", "FM", "WFM",
-    "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "TETRA",
+    "DV", "DMR", "YSF", "P25", "M17", "NXDN-N", "NXDN", "TETRA", "POCSAG",
 };
 
 int radio_ui_band_key(uint32_t hz)
@@ -506,6 +507,7 @@ static const uint8_t multi_places[RADIO_MODES][UI_MULTI_PLACES] = {
     [RADIO_NXDN48]   = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
     [RADIO_NXDN96]   = { M_RF_POWER, M_MIC_GAIN, M_NONE, M_MONITOR },
     [RADIO_TETRA] = { M_NONE, M_NONE, M_NONE, M_MONITOR },
+    [RADIO_POCSAG] = { M_NONE, M_NONE, M_NONE, M_MONITOR },
 };
 
 static struct ui_multi_item multi[UI_MULTI_PLACES];
@@ -658,7 +660,8 @@ static struct ui_mode_item modes[RADIO_MODES + 1] = {
     /* page 2: the digital voice modes (our DSP program's) */
     { "DV", "D-STAR", false }, { "DMR", 0, false }, { "YSF", "C4FM", false }, { "P25", 0, false },
     { "M17", 0, false }, { "NXDN-N", "4800", false }, { "NXDN", "9600", false }, { "TETRA", "TMO/DMO", false },
-    /* page 3: Wi-Fi MMDVM / DV Gateway dedicated mode */
+    /* page 3: POCSAG alphanumeric + Wi-Fi MMDVM / DV Gateway dedicated mode */
+    { "POCSAG", "ALPHANUM", false },
     { "MMDVM", "Wi-Fi", true },
 };
 /* "2.4k", "2.65k", "500": a filter's width */
@@ -1450,8 +1453,10 @@ static void open_func_popup(void)
         func_tiles[func_n++] = F_PREAMP;
         func_tiles[func_n++] = F_CALL;
         func_tiles[func_n++] = F_HISTORY;
-        func_tiles[func_n++] = F_DUP;
-        func_tiles[func_n++] = F_OFFSET;
+        if (m != RADIO_TETRA && m != RADIO_POCSAG) {
+            func_tiles[func_n++] = F_DUP;
+            func_tiles[func_n++] = F_OFFSET;
+        }
         if (m == RADIO_DMR || m == RADIO_P25 || m == RADIO_NXDN48 || m == RADIO_NXDN96 ||
             m == RADIO_YSF || m == RADIO_M17)
             func_tiles[func_n++] = F_DV_TG;
@@ -2722,9 +2727,87 @@ static void setup_scope(void)
 }
 
 /* what the layout does not have: who is calling (call_ui.c) */
+/* ---- Live POCSAG clear-alphanumeric message feed overlay (shown in RADIO_POCSAG) ---- */
+static lv_obj_t *pocsag_box, *pocsag_hdr, *pocsag_row[4];
+static uint32_t pocsag_seq_shown;
+
+static void on_pocsag_clear(lv_event_t *e)
+{
+    (void)e;
+    pocsag_msg_clear();
+}
+
+static void pocsag_overlay_create(void)
+{
+    lv_obj_t *btn;
+
+    pocsag_box = ui_box(screen, 4, 142, 472, 96);
+    ui_panel_style(pocsag_box, 6, 0x0A1018, 0x101A26, UI_CYAN);
+    lv_obj_add_flag(pocsag_box, LV_OBJ_FLAG_HIDDEN);
+
+    pocsag_hdr = ui_text(pocsag_box, &ui_font_semi_12, UI_CYAN, "POCSAG 512/1200/2400  ALPHANUM");
+    lv_obj_set_pos(pocsag_hdr, 8, 4);
+
+    btn = ui_box(pocsag_box, 404, 2, 62, 18);
+    ui_tile_style(btn, UI_TILE_NORMAL);
+    lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(btn, 6);
+    lv_obj_add_event_cb(btn, on_pocsag_clear, LV_EVENT_CLICKED, 0);
+    lv_obj_center(ui_text(btn, &ui_font_semi_12, UI_FG, "EFFACER"));
+
+    for (int i = 0; i < 4; i++) {
+        pocsag_row[i] = ui_text(pocsag_box, &ui_font_semi_14, i == 0 ? UI_FG : UI_DIM, "");
+        lv_obj_set_pos(pocsag_row[i], 8, 22 + i * 18);
+        lv_obj_set_width(pocsag_row[i], 456);
+        lv_label_set_long_mode(pocsag_row[i], LV_LABEL_LONG_CLIP);
+    }
+    pocsag_seq_shown = 0xFFFFFFFFu;
+}
+
+static void pocsag_overlay_sync(void)
+{
+    static uint32_t last_syncs;
+
+    if (!pocsag_box)
+        return;
+    if (tuned_mode() != RADIO_POCSAG) {
+        lv_obj_add_flag(pocsag_box, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_remove_flag(pocsag_box, LV_OBJ_FLAG_HIDDEN);
+    uint32_t seq = pocsag_msg_seq(), sy = pocsag_stats.syncs;
+    if (seq == pocsag_seq_shown && sy == last_syncs)
+        return;
+    pocsag_seq_shown = seq;
+    last_syncs = sy;
+    lv_label_set_text_fmt(pocsag_hdr, "POCSAG ALPHANUM   Sync:%lu  Msg:%lu",
+                          (unsigned long)sy, (unsigned long)pocsag_stats.msgs_alpha);
+    int n = pocsag_msg_count();
+    if (n == 0) {
+        lv_label_set_text(pocsag_row[0], "En ecoute 512/1200/2400 bps (messages clairs uniquement)...");
+        lv_obj_set_style_text_color(pocsag_row[0], ui_c(UI_DIM), 0);
+        for (int i = 1; i < 4; i++)
+            lv_label_set_text(pocsag_row[i], "");
+    } else {
+        for (int i = 0; i < 4; i++) {
+            struct pocsag_msg m;
+            if (i < n && pocsag_msg_get(i, &m)) {
+                char line[120];
+                lv_snprintf(line, sizeof line, "[%07lu %u] %s",
+                            (unsigned long)m.ric, (unsigned)m.baud, m.text);
+                lv_label_set_text(pocsag_row[i], line);
+                lv_obj_set_style_text_color(pocsag_row[i], ui_c(i == 0 ? UI_GREEN : UI_FG), 0);
+            } else {
+                lv_label_set_text(pocsag_row[i], "");
+            }
+        }
+    }
+}
+
 static void setup_call(void)
 {
     call_ui_attach(screen);
+    pocsag_overlay_create();
 }
 
 /* a few seconds of a message at the bottom of the screen */
@@ -3071,6 +3154,7 @@ void radio_ui_update(void)
     }
     ui_layout_update();
     ts990_sync();
+    pocsag_overlay_sync();
     rds_place();
     /* until the receiver is set up, the scope says how the DSP's start-up
      * goes: the step under way, or the one that failed */

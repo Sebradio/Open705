@@ -749,6 +749,7 @@ static const struct {
     [RADIO_NXDN48]   = DV_MODE(0x25),
     [RADIO_NXDN96]   = DV_MODE(0x26),
     [RADIO_TETRA]    = DV_MODE(0x27),
+    [RADIO_POCSAG]   = DV_MODE(0x28),
 #undef DV_MODE
 };
 
@@ -820,6 +821,7 @@ static const struct filter_range ranges[RADIO_MODES] = {
     [RADIO_DV] = DV_RANGE, [RADIO_DMR] = DV_RANGE, [RADIO_YSF] = DV_RANGE, [RADIO_P25] = DV_RANGE,
     [RADIO_M17] = DV_RANGE, [RADIO_NXDN48] = DV_RANGE, [RADIO_NXDN96] = DV_RANGE,
     [RADIO_TETRA] = { 0, 0, 0, 0, 0, 0, 0, 0, { 25000 } },
+    [RADIO_POCSAG] = DV_RANGE,
 #undef DV_RANGE
 };
 
@@ -2875,11 +2877,11 @@ static int tx_poll(void)
             radio_tx_refused_band = 1;
             radio_tx_refusals++;
             LOGW("TX refused: the battery at %d mV, no DC", charger.vbat_mv);
-        } else if (want > 0 && !radio_tx.on && radio.mode == RADIO_TETRA) {
-            radio_tx_refused = "TETRA: receive only";
+        } else if (want > 0 && !radio_tx.on && (radio.mode == RADIO_TETRA || radio.mode == RADIO_POCSAG)) {
+            radio_tx_refused = radio.mode == RADIO_TETRA ? "TETRA: receive only" : "POCSAG: receive only";
             radio_tx_refused_band = 1;
             radio_tx_refusals++;
-            LOGW("TX refused: TETRA is receive only");
+            LOGW("TX refused: %s", radio_tx_refused);
         } else if (want > 0 && !radio_tx.on && (!radio_can_tune(radio_tx_hz()) || !tx_path_at(radio_tx_hz()))) {
             radio_tx_refused = "TX FREQ: receive only";
             radio_tx_refused_band = 1;

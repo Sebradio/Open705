@@ -74,6 +74,7 @@
 #include "nxdn.h"
 #include "dstar.h"
 #include "tetra.h"
+#include "pocsag.h"
 
 #define VOC_STACK   8192                /* words: 32 KB */
 #define BENCH_MAX   3000                /* frames: 60 s of voice */
@@ -192,6 +193,7 @@ static const struct dv_mode *mode_of(int m)
     case RADIO_NXDN96: return &dv_nxdn96;
     case RADIO_DV: return &dv_dstar;
     case RADIO_TETRA: return &dv_tetra;
+    case RADIO_POCSAG: return &dv_pocsag;
     default: return 0;
     }
 }
@@ -857,6 +859,7 @@ static int cmd_link(int argc, char **argv)
         memset(&ysf_stats, 0, sizeof ysf_stats);
         memset(&nxdn_stats, 0, sizeof nxdn_stats);
         memset(&dstar_stats, 0, sizeof dstar_stats);
+        memset(&pocsag_stats, 0, sizeof pocsag_stats);
         say("cleared\n");
         return CMD_OK;
     }
@@ -902,6 +905,10 @@ static int cmd_link(int argc, char **argv)
         (unsigned long)dstar_stats.headers_bad, (unsigned long)dstar_stats.syncs_missed,
         (unsigned long)dstar_stats.voice, (unsigned long)dstar_stats.calls, (unsigned long)dstar_stats.tx_starts,
         (unsigned long)dstar_stats.tx_frames, (unsigned long)dstar_stats.underruns, dstar_stats.tx_peak);
+    say("POCSAG: syncs %lu, words %lu (bad %lu), alpha %lu, dropped %lu\n",
+        (unsigned long)pocsag_stats.syncs, (unsigned long)pocsag_stats.words,
+        (unsigned long)pocsag_stats.bad_bch, (unsigned long)pocsag_stats.msgs_alpha,
+        (unsigned long)pocsag_stats.msgs_dropped);
     m17_stats.tx_peak = 0;
     dmr_stats.tx_peak = 0;
     p25_stats.tx_peak = 0;

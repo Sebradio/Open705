@@ -14,6 +14,7 @@
 #include "mem.h"
 #include "mem_ui.h"
 #include "meter_ui.h"
+#include "swr_ui.h"
 #include "radio.h"
 #include "refcal_ui.h"
 #include "remote.h"
@@ -249,7 +250,7 @@ static void on_icon_draw(lv_event_t *e)
 /* ------------------------------------------------------------ what the pages hold */
 
 enum act { A_NONE, A_SCOPE, A_SET, A_HISTORY, A_GPS, A_MYST, A_KEYER,
-           A_AUDIO, A_METER, A_MEMORY, A_SCAN, A_MPAD, A_DVMEM, A_GW };
+           A_AUDIO, A_METER, A_SWR, A_MEMORY, A_SCAN, A_MPAD, A_DVMEM, A_GW };
 
 struct tile_def {
     const char *name;
@@ -259,7 +260,7 @@ struct tile_def {
 
 static const struct tile_def menu_tiles[2][10] = {
     { { "SCOPE", I_SCOPE, A_SCOPE }, { "AUDIO", I_AUDIO, A_AUDIO }, { "VOICE", I_VOICE, A_NONE },
-      { "METER", I_METER, A_METER }, { "SWR", I_SWR, A_NONE }, { "MEMORY", I_MEMORY, A_MEMORY },
+      { "METER", I_METER, A_METER }, { "SWR", I_SWR, A_SWR }, { "MEMORY", I_MEMORY, A_MEMORY },
       { "SCAN", I_SCAN, A_SCAN }, { "MPAD", I_MPAD, A_MPAD }, { "RECORD", I_RECORD, A_NONE },
       { "SET", I_SET, A_SET } },
     { { "DV MEMORY", I_DVMEM, A_DVMEM }, { "CS", I_CS, A_MYST }, { "CD", I_CD, A_HISTORY },
@@ -305,7 +306,7 @@ enum { Q_SMETER, Q_PAMP, Q_HISTORY, Q_CALL, Q_N };
 /* ------------------------------------------------------------ the pages */
 
 enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME, P_FUNC, P_REF, P_WLAN, P_BATT,
-            P_MYST, P_KEYER, P_MEM, P_DVMEM, P_SCAN, P_METER, P_AUDIO, P_MPAD, P_DISP, P_DVSET,
+            P_MYST, P_KEYER, P_MEM, P_DVMEM, P_SCAN, P_METER, P_SWR, P_AUDIO, P_MPAD, P_DISP, P_DVSET,
             P_BT, P_SDCARD, P_DVGW, P_SCOPE };
 /* the pages that are lists */
 #define IS_LIST(p) ((p) == P_SET || (p) == P_QUICK || (p) == P_TIME || (p) == P_FUNC || (p) == P_MYST || \
@@ -372,6 +373,7 @@ static void act(enum act a, const char *name)
     case A_KEYER: pg.sel = pg.top = 0; want(P_KEYER); break;
     case A_AUDIO: pg.sel = pg.top = 0; want(P_AUDIO); break;
     case A_METER: want(P_METER); break;
+    case A_SWR: want(P_SWR); break;
     case A_MEMORY: want(P_MEM); break;
     case A_DVMEM: want(P_DVMEM); break;
     case A_SCAN: want(P_SCAN); break;
@@ -518,6 +520,12 @@ static void build_meter(void)
 {
     pg.root = frame(0, "METER");
     meter_ui_build(pg.root, BAR_H, menu1_exit);
+}
+
+static void build_swr(void)
+{
+    pg.root = frame(0, "SWR ANALYZER");
+    swr_ui_build(pg.root, BAR_H, menu1_exit);
 }
 
 static void build_menu(int second)
@@ -1444,7 +1452,7 @@ int menu_ui_input(const struct input_event *e)
         if (IS_EDIT(pg.at) && pg.edit)
             pg.edit = 0;
         else if (pg.at == P_KEYER || pg.at == P_AUDIO || pg.at == P_MPAD ||
-                 pg.at == P_MEM || pg.at == P_SCAN || pg.at == P_METER || pg.at == P_SCOPE)
+                 pg.at == P_MEM || pg.at == P_SCAN || pg.at == P_METER || pg.at == P_SWR || pg.at == P_SCOPE)
             want(P_MENU1);
         else if (pg.at == P_DVMEM || pg.at == P_GPS)
             want(P_MENU2);
@@ -1511,6 +1519,8 @@ void menu_ui_update(int dv)
             scan_ui_closed();
         if (pg.at == P_METER)
             meter_ui_closed();
+        if (pg.at == P_SWR)
+            swr_ui_closed();
         if (pg.at == P_DVGW)
             dvgw_ui_closed();
         pg.root = 0;
@@ -1536,6 +1546,8 @@ void menu_ui_update(int dv)
                 build_scan();
             else if (pg.at == P_METER)
                 build_meter();
+            else if (pg.at == P_SWR)
+                build_swr();
             else if (pg.at == P_DVGW)
                 build_dvgw();
             else
@@ -1560,6 +1572,8 @@ void menu_ui_update(int dv)
         scan_ui_update();
     if (pg.at == P_METER)
         meter_ui_update();
+    if (pg.at == P_SWR)
+        swr_ui_update();
     if (pg.at == P_DVGW)
         dvgw_ui_update();
 }

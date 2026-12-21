@@ -100,12 +100,13 @@ MODES      := modes/m17.c modes/m17_core.c modes/m17_demod.c modes/fsk4.c modes/
               modes/tetra/libtetra/l3/sds.c modes/tetra/libtetra/l3/tmo_l3.c \
               modes/tetra/libtetra/l3/tmo_mle.c modes/tetra/libtetra/util/bits.c \
               modes/tetra/openacelp/oa_bits.c modes/tetra/openacelp/oa_dec.c \
-              modes/tetra/openacelp/oa_dsp.c modes/tetra/openacelp/oa_tables_tetra.c
+              modes/tetra/openacelp/oa_dsp.c modes/tetra/openacelp/oa_tables_tetra.c \
+              modes/pocsag.c
 # Wi-Fi: the module's port and task, and TI's host driver
 WIFI       := wifi/nwp.c wifi/wifi.c wifi/netcon.c wifi/web.c wifi/web_page.S wifi/tci.c wifi/tci_server.c wifi/dvgw.c \
               $(addprefix $(SL_SRC)/,device.c driver.c flowcont.c fs.c netapp.c netcfg.c netutil.c nonos.c \
                                      sl_socket.c wlan.c)
-APP_SRC    := app/main.c app/radio_ui.c app/ui_cmd.c app/dsp_files.c app/ids.c app/call_log.c app/call_ui.c app/mem.c app/scan.c app/mem_ui.c app/scan_ui.c app/meter_ui.c app/dvgw_ui.c app/menu_ui.c app/gps_ui.c app/refcal.c app/refcal_ui.c app/wifi_ui.c app/battery_ui.c app/voc_cmd.c $(WIFI) $(VOCODER) $(MODES) $(GUI) $(RTOS) $(COMMON)
+APP_SRC    := app/main.c app/radio_ui.c app/ui_cmd.c app/dsp_files.c app/ids.c app/call_log.c app/call_ui.c app/mem.c app/scan.c app/mem_ui.c app/scan_ui.c app/meter_ui.c app/swr_ui.c app/dvgw_ui.c app/menu_ui.c app/gps_ui.c app/refcal.c app/refcal_ui.c app/wifi_ui.c app/battery_ui.c app/voc_cmd.c $(WIFI) $(VOCODER) $(MODES) $(GUI) $(RTOS) $(COMMON)
 
 # the board's link scripts and load addresses; it may change the lists above
 include board/$(BOARD)/build.mk

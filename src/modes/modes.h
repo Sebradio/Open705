@@ -52,5 +52,6 @@ extern const struct dv_mode dv_nxdn48;  /* nxdn.c */
 extern const struct dv_mode dv_nxdn96;
 extern const struct dv_mode dv_dstar;   /* dstar.c */
 extern const struct dv_mode dv_tetra;    /* tetra.c */
+extern const struct dv_mode dv_pocsag;   /* pocsag.c */
 
 #endif
