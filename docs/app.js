@@ -2402,6 +2402,265 @@
     drawPreviewCenter();
   }
 
+  /* =====================================================================
+   * TAB: MESHCORE HELTEC V3 (ESP32-S3 Flasher + Wi-Fi USB Config + IC-705 Link)
+   * ===================================================================== */
+  if ($("panel-meshcore")) {
+    let mcPort = null;
+    let mcReader = null;
+    let mcWriter = null;
+    let mcReadBuf = "";
+    let mcClosing = false;
+    const mcEnc = new TextEncoder();
+    const mcDec = new TextDecoder("utf-8", { fatal: false });
+
+    function mcLog(line) {
+      const el = $("mc-usb-log");
+      if (!el) return;
+      el.textContent += (el.textContent && !el.textContent.endsWith("\n") ? "\n" : "") + line;
+      el.scrollTop = el.scrollHeight;
+    }
+
+    function bytesToBinStr(u8) {
+      const parts = [];
+      const chunk = 0x8000;
+      for (let i = 0; i < u8.length; i += chunk) {
+        parts.push(String.fromCharCode.apply(null, u8.subarray(i, i + chunk)));
+      }
+      return parts.join("");
+    }
+
+    async function mcUsbDisconnect() {
+      mcClosing = true;
+      try { if (mcReader) { await mcReader.cancel(); mcReader.releaseLock(); } } catch (_) {}
+      try { if (mcWriter) { mcWriter.releaseLock(); } } catch (_) {}
+      try { if (mcPort) { await mcPort.close(); } } catch (_) {}
+      mcPort = null; mcReader = null; mcWriter = null;
+      $("btn-mc-usb-info").disabled = true;
+      $("btn-mc-usb-save").disabled = true;
+      $("btn-mc-usb-disconnect").hidden = true;
+      $("btn-mc-usb-connect").disabled = false;
+    }
+
+    async function mcUsbReadLoop() {
+      try {
+        while (!mcClosing && mcReader) {
+          const { value, done } = await mcReader.read();
+          if (done) break;
+          if (value && value.length) {
+            mcReadBuf += mcDec.decode(value, { stream: true });
+            if (mcReadBuf.length > 8192) mcReadBuf = mcReadBuf.slice(-4096);
+          }
+        }
+      } catch (_) {}
+    }
+
+    async function mcUsbCmd(cmd, waitMs = 450) {
+      if (!mcWriter) throw new Error("Heltec V3 non connecté en USB");
+      mcReadBuf = "";
+      await mcWriter.write(mcEnc.encode(cmd + "\r"));
+      await new Promise((r) => setTimeout(r, waitMs));
+      return mcReadBuf.trim();
+    }
+
+    async function mcQueryWifiInfo() {
+      const out = await mcUsbCmd("get wifi.info", 550);
+      const m = out.match(/\{[^\r\n]+\}/);
+      if (m) {
+        try {
+          const j = JSON.parse(m[0]);
+          mcLog(`AP Direct : ${j.ap_ssid} -> ${j.ap_ip}:${j.port}`);
+          mcLog(`Box Wi-Fi : ${j.sta_ssid || "(non configuré)"} | ${j.sta_ok ? "CONNECTÉ -> " + j.sta_ip + ":" + j.port : "non connecté"}`);
+          if (j.sta_ssid && !$("mc-wifi-ssid").value) $("mc-wifi-ssid").value = j.sta_ssid;
+          if (j.sta_ok && j.sta_ip) $("mc-ic-ip").value = j.sta_ip;
+          else if (j.ap_ip) $("mc-ic-ip").value = j.ap_ip;
+          return j;
+        } catch (_) {}
+      }
+      mcLog(out || "(aucune réponse — vérifiez que le firmware MeshCore Open705 est flashé)");
+      return null;
+    }
+
+    $("btn-mc-usb-connect").addEventListener("click", async () => {
+      if (!("serial" in navigator)) { mcLog("Web Serial non supporté (utilisez Chrome / Edge)."); return; }
+      try {
+        await mcUsbDisconnect();
+        mcPort = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x10c4, usbProductId: 0xea60 }] })
+          .catch(() => navigator.serial.requestPort());
+        await mcPort.open({ baudRate: 115200 });
+        try { await mcPort.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch (_) {}
+        mcClosing = false;
+        mcWriter = mcPort.writable.getWriter();
+        mcReader = mcPort.readable.getReader();
+        mcUsbReadLoop();
+        $("btn-mc-usb-info").disabled = false;
+        $("btn-mc-usb-save").disabled = false;
+        $("btn-mc-usb-disconnect").hidden = false;
+        $("btn-mc-usb-connect").disabled = true;
+        $("mc-usb-log").textContent = "Connecté au Heltec V3 (115200 bauds).\n";
+        const ver = await mcUsbCmd("ver", 450);
+        if (ver) mcLog("Firmware : " + ver.replace(/\r?\n/g, " ").trim());
+        await mcQueryWifiInfo();
+      } catch (err) {
+        mcLog("Connexion annulée / erreur : " + err.message);
+        await mcUsbDisconnect();
+      }
+    });
+
+    $("btn-mc-usb-disconnect").addEventListener("click", async () => {
+      await mcUsbDisconnect();
+      mcLog("Déconnecté du Heltec V3.");
+    });
+
+    $("btn-mc-usb-info").addEventListener("click", async () => {
+      try { await mcQueryWifiInfo(); }
+      catch (err) { mcLog("Erreur : " + err.message); }
+    });
+
+    $("btn-mc-usb-save").addEventListener("click", async () => {
+      const ssid = ($("mc-wifi-ssid").value || "").trim();
+      const pwd = $("mc-wifi-pwd").value || "";
+      if (!ssid) { mcLog("Indiquez le SSID Wi-Fi de votre box (2,4 GHz)."); return; }
+      try {
+        mcLog(`Envoi SSID « ${ssid} »…`);
+        await mcUsbCmd(`set wifi.ssid ${ssid}`, 450);
+        if (pwd) {
+          mcLog("Envoi mot de passe Wi-Fi…");
+          await mcUsbCmd(`set wifi.pwd ${pwd}`, 450);
+        }
+        await mcUsbCmd("set wifi.enabled 1", 450);
+        mcLog("Redémarrage du Heltec V3 et attente de l'adresse IP (8 s)…");
+        await mcUsbCmd("reboot", 300);
+        await new Promise((r) => setTimeout(r, 8000));
+        await mcQueryWifiInfo();
+      } catch (err) {
+        mcLog("Erreur configuration Wi-Fi : " + err.message);
+      }
+    });
+
+    /* WebSerial ESP32-S3 Flasher (esptool-js) */
+    $("btn-mc-flash").addEventListener("click", async () => {
+      if (!("serial" in navigator)) { $("mc-flash-status").textContent = "Web Serial requis (Chrome / Edge)."; return; }
+      const mode = $("mc-flash-mode").value;
+      const baud = parseInt($("mc-baud").value, 10) || 115200;
+      const url = mode === "merged"
+        ? "./firmware/meshcore/Heltec_v3_open705_wifi-v1.19.0-merged.bin"
+        : "./firmware/meshcore/Heltec_v3_open705_wifi-v1.19.0.bin";
+      const addr = mode === "merged" ? 0x0 : 0x10000;
+      const statusEl = $("mc-flash-status");
+      const progWrap = $("mc-prog-wrap");
+      const progBar = $("mc-prog-bar");
+      const btn = $("btn-mc-flash");
+
+      await mcUsbDisconnect();
+      let port = null;
+      let transport = null;
+      btn.disabled = true;
+      progWrap.hidden = false;
+      progBar.style.width = "0%";
+      $("mc-usb-log").textContent = "";
+
+      try {
+        statusEl.textContent = "Téléchargement du firmware MeshCore Open705…";
+        const resp = await fetch(url, { cache: "no-store" });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} sur ${url}`);
+        const binBytes = new Uint8Array(await resp.arrayBuffer());
+        mcLog(`Firmware prêt : ${fmtSize(binBytes.length)} -> 0x${addr.toString(16)}`);
+
+        statusEl.textContent = "Chargement esptool-js…";
+        const { ESPLoader, Transport } = await import("https://cdn.jsdelivr.net/npm/esptool-js@0.4.5/bundle.js");
+
+        statusEl.textContent = "Sélectionnez le port USB du Heltec V3 (CP2102)…";
+        port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x10c4, usbProductId: 0xea60 }] })
+          .catch(() => navigator.serial.requestPort());
+        transport = new Transport(port, true);
+
+        const term = {
+          clean: () => {},
+          writeLine: (d) => mcLog(String(d)),
+          write: (d) => {
+            const s = String(d).replace(/\r/g, "");
+            if (s.trim()) mcLog(s.trim());
+          },
+        };
+        const loader = new ESPLoader({ transport, baudrate: baud, romBaudrate: 115200, terminal: term });
+        statusEl.textContent = `Connexion ESP32-S3 (${baud} bauds)…`;
+        await loader.main();
+
+        statusEl.textContent = "Écriture flash en cours…";
+        await loader.writeFlash({
+          fileArray: [{ data: bytesToBinStr(binBytes), address: addr }],
+          flashSize: "keep",
+          eraseAll: false,
+          compress: true,
+          reportProgress: (_i, written, total) => {
+            const pct = Math.min(100, Math.round((written * 100) / Math.max(1, total)));
+            progBar.style.width = `${pct}%`;
+            statusEl.textContent = `Flashage Heltec V3 : ${pct}% (${fmtSize(written)} / ${fmtSize(total)})`;
+          },
+        });
+
+        try {
+          await transport.setDTR(false);
+          await transport.setRTS(true);
+          await new Promise((r) => setTimeout(r, 120));
+          await transport.setRTS(false);
+        } catch (_) {}
+        try { await transport.disconnect(); } catch (_) {}
+        progBar.style.width = "100%";
+        statusEl.textContent = "Flashage terminé ! Le Heltec V3 redémarre (MeshCore by F4JGF). Cliquez à droite sur « Connecter Heltec V3 » pour régler le Wi-Fi.";
+        mcLog("OK — Flashage terminé et redémarré.");
+      } catch (err) {
+        statusEl.textContent = `Erreur flashage : ${err.message} (essayez 115200 bauds, maintenez BOOT+RST, ou utilisez esptool local ci-dessous).`;
+        mcLog("ERREUR : " + err.message);
+        try { if (transport) await transport.disconnect(); else if (port) await port.close(); } catch (_) {}
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    /* IC-705 Open705 MeshCore link buttons */
+    $("btn-mc-ic-apply").addEventListener("click", async () => {
+      const ip = ($("mc-ic-ip").value || "").trim();
+      const port = ($("mc-ic-port").value || "5000").trim();
+      if (!ip) { $("mc-ic-out").textContent = "Indiquez l'adresse IP du Heltec V3."; return; }
+      try {
+        const r1 = await radio.command(`meshcore host ${ip} ${port}`, 3000);
+        const r2 = await radio.command("meshcore on", 3000);
+        await new Promise((r) => setTimeout(r, 1500));
+        const r3 = await radio.command("meshcore", 3000);
+        $("mc-ic-out").textContent = [r1, r2, r3].map((x) => x.trim()).filter(Boolean).join("\n");
+      } catch (err) { $("mc-ic-out").textContent = err.message; }
+    });
+
+    $("btn-mc-ic-direct").addEventListener("click", async () => {
+      try {
+        $("mc-ic-ip").value = "192.168.4.1";
+        $("mc-ic-port").value = "5000";
+        const r1 = await radio.command("wifi join MeshCore-705 open705mesh", 4000);
+        const r2 = await radio.command("meshcore host 192.168.4.1 5000", 3000);
+        const r3 = await radio.command("meshcore on", 3000);
+        $("mc-ic-out").textContent = [
+          "Mode Direct Terrain activé (SSID MeshCore-705 -> 192.168.4.1:5000) :",
+          r1.trim(), r2.trim(), r3.trim(),
+        ].filter(Boolean).join("\n");
+      } catch (err) { $("mc-ic-out").textContent = err.message; }
+    });
+
+    $("btn-mc-ic-status").addEventListener("click", async () => {
+      try { $("mc-ic-out").textContent = (await radio.command("meshcore", 3000)).trim(); }
+      catch (err) { $("mc-ic-out").textContent = err.message; }
+    });
+    $("btn-mc-ic-open").addEventListener("click", async () => {
+      try { $("mc-ic-out").textContent = (await radio.command("meshcore open", 3000)).trim(); }
+      catch (err) { $("mc-ic-out").textContent = err.message; }
+    });
+    $("btn-mc-ic-adv").addEventListener("click", async () => {
+      try { $("mc-ic-out").textContent = (await radio.command("meshcore advert", 3000)).trim(); }
+      catch (err) { $("mc-ic-out").textContent = err.message; }
+    });
+  }
+
   /* Init */
   renderMemAll();
   renderGwTable();

@@ -1,25 +1,25 @@
 {
-  "version": "v0.8.1-aprs-usb-maps",
-  "title": "Open705 by Sebradio v0.8.1 — Gros transferts USB 128K, Audio APRS, Auto-fréq APRS/POCSAG & Cartes IGN/Topo/API",
+  "version": "v0.9.1-meshcore-open705",
+  "title": "Open705 by Sebradio v0.9.1 — MeshCore Companion Wi-Fi AP+STA (Heltec V3 by F4JGF), ACARS & VDL2",
   "updated": "2026-12-21",
-  "notes": "Correctif majeur transferts USB gros fichiers (MAP.BIN jusqu'a 48-64 Mo) : ecriture SD par blocs de 128 Ko au lieu de 1 Mo pour supprimer les coupures/bus resets USB Windows + MAP_MAX_CLUSTERS=4096. Zoom automatique dans la plage de MAP.BIN a l'ouverture de la carte APRS. Nouveau bouton SON (ON/OFF, respectant le squelch SQL) pour ecouter ou couper le son des trames APRS 1200 bauds. Calage automatique sur 144.800 MHz au passage en mode APRS et 173.525 MHz en mode POCSAG (librement modifiable au VFO). Interface Web USB : ajout de IGN France Plan v2 (gratuit, sans cle), OpenTopoMap Relief (gratuit, sans cle), Thunderforest / MapTiler avec champ Cle API optionnelle et rayons jusqu'a 1500 km. Mettez a jour APP.BIN (et BOOT.BIN pour le transfert 128 Ko en mode boot).",
+  "notes": "Correctif connexion TCP SimpleLink MeshCore (sl_Connect non-bloquant) + conversion frequence kHz->MHz. Ajout du firmware dedie Heltec V3 MeshCore v1.19.0 Open705 (by F4JGF) en double mode Wi-Fi simultane AP+STA (box maison + point d'acces direct autonome MeshCore-705 192.168.4.1:5000 + BLE + portail web port 80 + console USB permanente) et nouvel onglet WebSerial MeshCore (Heltec V3) dans l'interface GitHub Pages.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1250476,
+      "size": 1327424,
       "default": true
     },
     {
       "name": "DSPPROG.BIN",
       "url": "./firmware/DSPPROG.BIN",
-      "size": 61148,
+      "size": 61948,
       "default": true
     },
     {
       "name": "BOOT.BIN",
       "url": "./firmware/BOOT.BIN",
-      "size": 86016,
+      "size": 88272,
       "default": true
     }
   ]

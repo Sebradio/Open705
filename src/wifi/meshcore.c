@@ -69,6 +69,7 @@ static char         tx_text[MC_TEXT_MAX];
 /* wifi_task private TCP state */
 static int      sock = -1;
 static int      sock_connecting;
+static SlSockAddrIn_t conn_sa;
 static uint32_t retry_at, last_sync_at;
 static uint8_t  rx_buf[320];
 static int      rx_state;               /* 0=wait '>', 1=len_lo, 2=len_hi, 3=payload */
@@ -136,12 +137,13 @@ static int send_frame(const uint8_t *payload, int len)
     tx_frame[1] = (uint8_t)(len & 0xFF);
     tx_frame[2] = (uint8_t)((len >> 8) & 0xFF);
     memcpy(tx_frame + 3, payload, (size_t)len);
-    int total = len + 3, off = 0;
+    int total = len + 3, off = 0, tries = 0;
     while (off < total) {
         _i16 r = sl_Send((_i16)sock, tx_frame + off, (_i16)(total - off), 0);
         if (r > 0) {
             off += r;
-        } else if (r == SL_ERROR_BSD_EAGAIN) {
+            tries = 0;
+        } else if ((r == SL_ERROR_BSD_EAGAIN || r == SL_ERROR_BSD_ENOBUFS) && ++tries < 40) {
             vTaskDelay(pdMS_TO_TICKS(5));
         } else {
             return -1;
@@ -283,8 +285,9 @@ static void handle_frame(const uint8_t *p, int len)
         int32_t la = rd_i32(p + 36);
         int32_t lo = rd_i32(p + 40);
         taskENTER_CRITICAL();
+        uint32_t raw_f = rd_u32(p + 48);
         st.tx_dbm = p[2];
-        st.freq_hz = rd_u32(p + 48);
+        st.freq_hz = (raw_f > 0 && raw_f < 10000000u) ? (raw_f * 1000u) : raw_f;
         st.bw_hz = rd_u32(p + 52);
         st.sf = p[56];
         st.cr = p[57];
@@ -468,18 +471,18 @@ static void start_connect(void)
     SlSockNonblocking_t nb = { .NonBlockingEnabled = 1 };
     sl_SetSockOpt(s, SL_SOL_SOCKET, SL_SO_NONBLOCKING, &nb, sizeof nb);
 
-    SlSockAddrIn_t sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sin_family = SL_AF_INET;
-    sa.sin_port = sl_Htons(port);
-    sa.sin_addr.s_addr = sl_Htonl(ip);
+    memset(&conn_sa, 0, sizeof conn_sa);
+    conn_sa.sin_family = SL_AF_INET;
+    conn_sa.sin_port = sl_Htons(port);
+    conn_sa.sin_addr.s_addr = sl_Htonl(ip);
 
-    _i16 r = sl_Connect(s, (SlSockAddr_t *)&sa, sizeof sa);
+    _i16 r = sl_Connect(s, (SlSockAddr_t *)&conn_sa, sizeof conn_sa);
     if (r == 0) {
         sock = s;
         sock_connecting = 0;
         taskENTER_CRITICAL();
         st.state = MC_CONNECTED;
+        st.self_name[0] = 0;
         format(st.info, sizeof st.info, "Connecte %s:%u", host, (unsigned)port);
         seq_no++;
         taskEXIT_CRITICAL();
@@ -517,21 +520,27 @@ int meshcore_poll(int wifi_connected)
     }
 
     if (sock_connecting) {
-        SlFdSet_t wfds;
-        SlTimeval_t tv = { 0, 0 };
-        SL_SOCKET_FD_ZERO(&wfds);
-        SL_SOCKET_FD_SET(sock, &wfds);
-        _i16 sr = sl_Select((_i16)(sock + 1), 0, &wfds, 0, &tv);
-        if (sr > 0 && SL_SOCKET_FD_ISSET(sock, &wfds)) {
+        _i16 r = sl_Connect((_i16)sock, (SlSockAddr_t *)&conn_sa, sizeof conn_sa);
+        if (r == 0
+#ifdef SL_ERROR_BSD_EISCONN
+            || r == SL_ERROR_BSD_EISCONN
+#endif
+        ) {
             sock_connecting = 0;
             taskENTER_CRITICAL();
             st.state = MC_CONNECTED;
+            st.self_name[0] = 0;
             format(st.info, sizeof st.info, "Connecte %s:%u", st.host, (unsigned)st.port);
             seq_no++;
             taskEXIT_CRITICAL();
             send_app_start();
             last_sync_at = now;
             return 1;
+        }
+        if (r != SL_ERROR_BSD_EALREADY && r != SL_ERROR_BSD_EAGAIN) {
+            close_sock(MC_ERROR, "Echec TCP (Heltec allume?)");
+            retry_at = now + MC_RETRY_MS;
+            return 0;
         }
         if ((int32_t)(now - retry_at) >= 0) {
             close_sock(MC_ERROR, "Timeout TCP (port 5000)");
@@ -587,8 +596,11 @@ int meshcore_poll(int wifi_connected)
         }
     }
 
-    /* Periodic background sync */
-    if (now - last_sync_at > MC_SYNC_MS) {
+    /* Periodic background sync (or retry APP_START if handshake hasn't replied yet) */
+    if (!st.self_name[0] && (now - last_sync_at > 3000u)) {
+        last_sync_at = now;
+        send_app_start();
+    } else if (now - last_sync_at > MC_SYNC_MS) {
         last_sync_at = now;
         send_sync_next();
     }
