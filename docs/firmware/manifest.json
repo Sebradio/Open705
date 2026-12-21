@@ -1,25 +1,25 @@
 {
-  "version": "v0.6.11-dmr-ui-batt-fix",
-  "title": "Open705 by Sebradio v0.6.11 — Anti faux BATTERY LOW en TX + Réveil Relais DMR fluide",
+  "version": "v0.7.0-ctcss-waterfall-vfo",
+  "title": "Open705 by Sebradio v0.7.0 — CTCSS FM TX/RX, Waterfall/Spectre, Plan VHF/UHF, VFO/MEM & MULTI",
   "updated": "2026-12-21",
-  "notes": "Correctif batterie en émission (gel du % sur la tension au repos RX quand le courant de décharge dépasse 1 A en TX + validation sur 3 s consécutives en RX : fini les fausses alertes BATTERY LOW à 37 % ou refus TX pendant la chute de tension en charge). Lissage visuel et LED du réveil relais DMR : suppression du clignotement TX/RX pendant les 0,45 s du CSBK 0x38, affichage propre 'REVEIL RELAIS...' puis passage franc en TX rouge (façon Talk Permit) dès que le relais est verrouillé. Inclut aussi le reset matériel SCRES du STM32 (v0.6.10), les gros boutons MODE 1/2/3 et la refonte Relais DMR RMO.",
+  "notes": "CTCSS FM complet (encodage TX ~600 Hz + decodage synchrone RX TSQL + filtre passe-haut 300 Hz dans le DSP SHARC) via la tuile TONE dans FUNCTION en FM (appui court OFF/TX/RX/TX+RX, appui long grille des 50 tons 67.0-254.1 Hz, compatible memoires FM). Parametres Waterfall & Spectre accessibles dans MENU > SCOPE (6 palettes Waterfall, 6 couleurs Spectre, Rempli/Ligne, Peak Hold, vitesse, niveau REF -20..+20 dB, proportions). Plan de bande auto VHF 2 m (144-145.575 Simplex, 145.600-145.775 DUP- 600 kHz) + offset UHF 7.6 MHz par defaut. Bascule VFO A <-> Memoire par appui direct sur l'ecran principal + defilement VFO/Memoires au rotateur MULTI/CLR. Mettez a jour APP.BIN et DSPPROG.BIN.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1208308,
+      "size": 1215552,
       "default": true
     },
     {
       "name": "DSPPROG.BIN",
       "url": "./firmware/DSPPROG.BIN",
-      "size": 59784,
+      "size": 61140,
       "default": true
     },
     {
       "name": "BOOT.BIN",
       "url": "./firmware/BOOT.BIN",
-      "size": 85728,
+      "size": 85872,
       "default": true
     }
   ]

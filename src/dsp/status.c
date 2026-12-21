@@ -217,7 +217,7 @@ int status_command(int w)
       f[0] = 0x14000000 | tx_comp_meter() << 16;
       arm_send(f, 1);
     } else {
-      f[0] = 0x1C000000 | smeter << 16 | (wfm_stereo() ? 0x8000 : 0);
+      f[0] = 0x1C000000 | smeter << 16 | (wfm_stereo() ? 0x8000 : 0) | (nfm_ctcss_ok() ? 0x4000 : 0);
       arm_send(f, 1);
     }
     status_frames++;

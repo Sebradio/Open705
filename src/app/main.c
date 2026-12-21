@@ -415,7 +415,21 @@ static void dsp_task(void *arg)
         radio_preamp_restore(s.band_pre);
         radio_sub_resend();             /* arm BEFORE radio_set() to avoid gui_task race on warm restart */
         radio_set(radio_ui_start_hz(), radio_ui_start_mode());
-        radio_set_dup(s.vfo_dup, s.vfo_dup_hz ? s.vfo_dup_hz : radio_default_offset(radio.hz), 0);
+        {
+            uint32_t hz = radio.hz;
+            uint32_t off = (hz >= 400000000u && s.vfo_dup_uhf_hz) ? s.vfo_dup_uhf_hz
+                         : (hz >= 140000000u && hz < 200000000u && s.vfo_dup_vhf_hz) ? s.vfo_dup_vhf_hz
+                         : radio_default_offset(hz);
+            int dup = s.vfo_dup;
+
+            if (hz >= 144000000u && hz <= 148000000u)
+                dup = (hz >= 145600000u && hz <= 145775000u) ? RADIO_DUP_MINUS : RADIO_DUP_OFF;
+            radio_set_dup(dup, off, 0);
+            if (radio.mode == RADIO_FM && s.fm_ctcss_mode) {
+                uint16_t thz = s.fm_ctcss_hz ? s.fm_ctcss_hz : 885u;
+                radio_set_ctcss((s.fm_ctcss_mode & 1) ? thz : 0, (s.fm_ctcss_mode & 2) ? thz : 0);
+            }
+        }
         scope_start();
         /* the span left, else stock's in WFM: +-25 kHz */
         radio_scope_span(s.scope_khz ? s.scope_khz : 50);

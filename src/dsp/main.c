@@ -369,6 +369,11 @@ static void command(int w)
     if (on && !net_mic)
       link_tx_start();
     net_mic = on;
+  } else if (top == 0x64) {     /* ours: FM CTCSS (bit 16: 0=TX, 1=RX; low 16: 0.1 Hz) */
+    if (w & 0x10000)
+      nfm_ctcss(w);
+    else
+      tx_ctcss(w);
   } else if (top == 0x7C) {     /* stream the microphone to the ARM */
     probe = w & 0xFFFF;
     probe_slot = (w >> 16) & (PROBE_WFM ? 3 : 1);

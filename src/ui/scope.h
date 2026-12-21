@@ -38,6 +38,16 @@
 
 enum ui_scope_show { UI_SCOPE_BOTH, UI_SCOPE_SPECTRUM, UI_SCOPE_WATERFALL, UI_SCOPE_SHOWS };
 
+struct ui_scope_cfg {
+    uint8_t wf_pal;                     /* 0 Icom Blue, 1 Fire, 2 Rainbow, 3 Green, 4 Amber, 5 Mono */
+    uint8_t spec_col;                   /* 0 Icom Grey, 1 Cyan, 2 Green, 3 Amber, 4 Blue, 5 White */
+    uint8_t spec_line;                  /* 0 Filled, 1 Line only */
+    uint8_t peak_off;                   /* 0 Peak Hold ON, 1 OFF */
+    uint8_t wf_speed;                   /* 0 Fast, 1 Mid, 2 Slow */
+    int8_t  ref_db;                     /* -20..+20 dB visual offset */
+    uint8_t wf_ratio;                   /* 0 50/50, 1 30/70 (Big WF), 2 70/30 (Big Spec) */
+};
+
 struct ui_spot {                        /* a label over a signal */
     uint32_t hz;
     const char *text;                   /* copied */
@@ -50,6 +60,8 @@ lv_obj_t *ui_scope_create(lv_obj_t *parent, int y);
 void ui_scope_set_geometry(lv_obj_t *scope, int y, int h, int expd_y);
 /* Enlarged or not, and which pictures */
 void ui_scope_set_view(lv_obj_t *scope, bool expd, enum ui_scope_show show);
+/* Colours, waterfall palette, speed, peak hold, REF offset, ratio */
+void ui_scope_set_config(lv_obj_t *scope, const struct ui_scope_cfg *cfg);
 /* What the width shows: the window's centre and span, Hz; @fixed: FIX
  * (the corners show the edge frequencies), else CENTER */
 void ui_scope_set_span(lv_obj_t *scope, uint32_t centre, uint32_t span, bool fixed);

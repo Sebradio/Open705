@@ -306,14 +306,15 @@ enum { Q_SMETER, Q_PAMP, Q_HISTORY, Q_CALL, Q_N };
 
 enum page { P_NONE, P_MENU1, P_MENU2, P_SET, P_QUICK, P_GPS, P_TIME, P_FUNC, P_REF, P_WLAN, P_BATT,
             P_MYST, P_KEYER, P_MEM, P_DVMEM, P_SCAN, P_METER, P_AUDIO, P_MPAD, P_DISP, P_DVSET,
-            P_BT, P_SDCARD, P_DVGW };
+            P_BT, P_SDCARD, P_DVGW, P_SCOPE };
 /* the pages that are lists */
 #define IS_LIST(p) ((p) == P_SET || (p) == P_QUICK || (p) == P_TIME || (p) == P_FUNC || (p) == P_MYST || \
                     (p) == P_KEYER || (p) == P_AUDIO || (p) == P_MPAD || (p) == P_DISP || \
-                    (p) == P_DVSET || (p) == P_BT || (p) == P_SDCARD)
+                    (p) == P_DVSET || (p) == P_BT || (p) == P_SDCARD || (p) == P_SCOPE)
 /* the pages whose rows' values the MAIN dial changes (a second touch:
  * on, again: off) */
-#define IS_EDIT(p) ((p) == P_TIME || (p) == P_KEYER || (p) == P_AUDIO || (p) == P_DISP || (p) == P_BT)
+#define IS_EDIT(p) ((p) == P_TIME || (p) == P_KEYER || (p) == P_AUDIO || (p) == P_DISP || (p) == P_BT || \
+                    (p) == P_SCOPE)
 #define ROWS 4
 
 static struct {
@@ -363,7 +364,7 @@ static void act(enum act a, const char *name)
     char t[40];
 
     switch (a) {
-    case A_SCOPE: close_all(); break;   /* the scope is on the main screen */
+    case A_SCOPE: pg.sel = pg.top = 0; want(P_SCOPE); break;
     case A_SET: pg.sel = pg.top = 0; want(P_SET); break;
     case A_HISTORY: close_all(); call_ui_history_open(); break;
     case A_GPS: want(P_GPS); break;
@@ -790,6 +791,55 @@ static void audio_move(int i, int steps)
     settings_set(&s);
 }
 
+enum { SC_PAL, SC_COL, SC_LINE, SC_PEAK, SC_SPEED, SC_REF, SC_RATIO, SC_VIEW, SC_EXPD, SC_N };
+static const char *const sc_names[SC_N] = {
+    "Palette Waterfall", "Couleur Spectre", "Style Spectre", "Peak Hold",
+    "Vitesse Waterfall", "Niveau REF (dB)", "Taille Waterfall", "Vue Spectre", "Spectre EXPD",
+};
+
+static void scope_cfg_value(char *t, int size, int i)
+{
+    static const char *const pals[6]  = { "Icom Bleu", "Feu", "Arc-en-ciel", "Vert", "Ambre", "N&B" };
+    static const char *const cols[6]  = { "Gris Icom", "Cyan", "Vert", "Ambre", "Bleu", "Blanc" };
+    static const char *const spd[3]   = { "Rapide", "Moyen", "Lent" };
+    static const char *const rat[3]   = { "50 / 50", "Grand WF", "Grand Spec" };
+    static const char *const views[3] = { "SP+WF", "SPEC", "WF" };
+    struct settings s;
+
+    settings_get(&s);
+    switch (i) {
+    case SC_PAL:   lv_snprintf(t, size, "%s", pals[s.scope_wf_pal % 6]); break;
+    case SC_COL:   lv_snprintf(t, size, "%s", cols[s.scope_spec_col % 6]); break;
+    case SC_LINE:  lv_snprintf(t, size, "%s", s.scope_spec_line ? "Ligne" : "Rempli"); break;
+    case SC_PEAK:  lv_snprintf(t, size, "%s", s.scope_peak_off ? "OFF" : "ON"); break;
+    case SC_SPEED: lv_snprintf(t, size, "%s", spd[s.scope_wf_speed % 3]); break;
+    case SC_REF:   lv_snprintf(t, size, "%+d dB", (int)s.scope_ref_db); break;
+    case SC_RATIO: lv_snprintf(t, size, "%s", rat[s.scope_wf_ratio % 3]); break;
+    case SC_VIEW:  lv_snprintf(t, size, "%s", views[s.scope_view % 3]); break;
+    default:       lv_snprintf(t, size, "%s", s.scope_expd ? "Agrandir" : "Normal"); break;
+    }
+}
+
+static void scope_cfg_move(int i, int steps)
+{
+    struct settings s;
+    int d = steps > 0 ? 1 : -1;
+
+    settings_get(&s);
+    switch (i) {
+    case SC_PAL:   s.scope_wf_pal    = (uint8_t)((s.scope_wf_pal + (d > 0 ? 1 : 5)) % 6); break;
+    case SC_COL:   s.scope_spec_col  = (uint8_t)((s.scope_spec_col + (d > 0 ? 1 : 5)) % 6); break;
+    case SC_LINE:  s.scope_spec_line = !s.scope_spec_line; break;
+    case SC_PEAK:  s.scope_peak_off  = !s.scope_peak_off; break;
+    case SC_SPEED: s.scope_wf_speed  = (uint8_t)((s.scope_wf_speed + (d > 0 ? 1 : 2)) % 3); break;
+    case SC_REF:   s.scope_ref_db    = (int8_t)keep((int)s.scope_ref_db + steps * 2, -20, 20); break;
+    case SC_RATIO: s.scope_wf_ratio  = (uint8_t)((s.scope_wf_ratio + (d > 0 ? 1 : 2)) % 3); break;
+    case SC_VIEW:  s.scope_view      = (uint8_t)((s.scope_view + (d > 0 ? 1 : 2)) % 3); break;
+    default:       s.scope_expd      = !s.scope_expd; break;
+    }
+    settings_set(&s);
+}
+
 enum { DP_SMETER, DP_NEEDLE, DP_BL_MODE, DP_BL_LVL, DP_CALL, DP_SCOPE_VIEW, DP_SCOPE_EXPD, DP_N };
 static const char *const disp_names[DP_N] = {
     "Style S-Metre", "Aiguille 990", "Retro-eclairage", "Luminosite",
@@ -952,6 +1002,10 @@ static void list_open(int i)
             audio_move(AU_WFM, radio_wfm_mono ? -1 : 1);
         else
             audio_move(AU_COMP_ON, radio_comp_on ? -1 : 1);
+        return;
+    }
+    if (pg.at == P_SCOPE && i != SC_REF) {
+        scope_cfg_move(i, 1);
         return;
     }
     if (pg.at == P_DISP && i != DP_BL_LVL) {
@@ -1140,11 +1194,11 @@ static void build_list(enum page p)
                        : p == P_KEYER ? "KEYER SET" : p == P_AUDIO ? "AUDIO"
                        : p == P_MPAD ? "MEMO PAD" : p == P_DISP ? "DISPLAY"
                        : p == P_DVSET ? "DV SET" : p == P_BT ? "BLUETOOTH SET"
-                       : p == P_SDCARD ? "SD CARD" : "SET");
+                       : p == P_SDCARD ? "SD CARD" : p == P_SCOPE ? "SCOPE / WATERFALL" : "SET");
     pg.n = p == P_QUICK ? (pg.dv ? Q_N : 2) : p == P_TIME ? 1 : p == P_FUNC ? 2
          : p == P_MYST ? MY_N : p == P_KEYER ? K_N : p == P_AUDIO ? AU_N
          : p == P_MPAD ? MPAD_N : p == P_DISP ? DP_N : p == P_DVSET ? DV_N
-         : p == P_BT ? BT_N : p == P_SDCARD ? SD_N : N_SET;
+         : p == P_BT ? BT_N : p == P_SDCARD ? SD_N : p == P_SCOPE ? SC_N : N_SET;
     for (int r = 0; r < ROWS; r++) {
         lv_obj_t *b = ui_box(pg.root, 0, BAR_H + r * rh, w, rh);
 
@@ -1233,6 +1287,10 @@ static void list_update(void)
             } else if (pg.at == P_DISP) {
                 name = disp_names[i];
                 disp_value(t, sizeof t, i);
+                value = t;
+            } else if (pg.at == P_SCOPE) {
+                name = sc_names[i];
+                scope_cfg_value(t, sizeof t, i);
                 value = t;
             } else if (pg.at == P_DVSET) {
                 name = dv_names[i];
@@ -1356,6 +1414,8 @@ int menu_ui_input(const struct input_event *e)
                 audio_move(pg.sel, counts / 4);
             else if (pg.at == P_DISP && pg.edit)
                 disp_move(pg.sel, counts / 4);
+            else if (pg.at == P_SCOPE && pg.edit)
+                scope_cfg_move(pg.sel, counts / 4);
             else if (pg.at == P_BT && pg.edit)
                 bt_move(pg.sel, counts / 4);
             else if (pg.at == P_MEM || pg.at == P_DVMEM)
@@ -1384,7 +1444,7 @@ int menu_ui_input(const struct input_event *e)
         if (IS_EDIT(pg.at) && pg.edit)
             pg.edit = 0;
         else if (pg.at == P_KEYER || pg.at == P_AUDIO || pg.at == P_MPAD ||
-                 pg.at == P_MEM || pg.at == P_SCAN || pg.at == P_METER)
+                 pg.at == P_MEM || pg.at == P_SCAN || pg.at == P_METER || pg.at == P_SCOPE)
             want(P_MENU1);
         else if (pg.at == P_DVMEM || pg.at == P_GPS)
             want(P_MENU2);

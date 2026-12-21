@@ -32,6 +32,7 @@
 
 static void cmd(uint32_t w);            /* below, with the status words */
 static void status_words(void);
+static void send_ctcss_words(int mode);
 static int key_resend;                  /* below, with CW keying */
 static void scope_window(uint32_t hz);  /* below, with the scope */
 
@@ -1096,6 +1097,7 @@ static void mode_words(int mode, int band)
         cmd(modes[mode].w42);
     if (RADIO_MODE_DV(mode))
         cmd(mode == RADIO_TETRA ? 0x73010000u : 0x73020602u); /* 48 kHz RX for TETRA, 24 kHz for others */
+    send_ctcss_words(mode);
 }
 
 static volatile uint32_t sub_hz, sub_sent = 0xFFFFFFFF;
@@ -1139,12 +1141,35 @@ void radio_sub2_send(void)
 struct radio_state radio = { .band = -1, .mode = RADIO_WFM, .dup_offset_hz = 600000u };
 volatile int radio_scan_mute;
 
+static volatile uint16_t want_ctcss_tx, want_ctcss_rx;
+static volatile int want_ctcss_dirty;
+
+void radio_set_ctcss(uint16_t tx_d10, uint16_t rx_d10)
+{
+    want_ctcss_tx = (tx_d10 >= 500 && tx_d10 <= 3000) ? tx_d10 : 0;
+    want_ctcss_rx = (rx_d10 >= 500 && rx_d10 <= 3000) ? rx_d10 : 0;
+    radio.ctcss_tx_hz = want_ctcss_tx;
+    radio.ctcss_rx_hz = want_ctcss_rx;
+    want_ctcss_dirty = 1;
+}
+
+static void send_ctcss_words(int mode)
+{
+    uint16_t tx = (mode == RADIO_FM) ? want_ctcss_tx : 0;
+    uint16_t rx = (mode == RADIO_FM) ? want_ctcss_rx : 0;
+
+    if (!dsp_from_sd)
+        return;
+    cmd(0x64000000u | (uint32_t)tx);
+    cmd(0x64010000u | (uint32_t)rx);
+}
+
 uint32_t radio_default_offset(uint32_t hz)
 {
     if (hz >= 400000000u)
-        return 9400000u;                /* 70 cm EU repeater shift */
+        return 7600000u;                /* 70 cm UHF repeater shift (7.6 MHz) */
     if (hz >= 140000000u)
-        return 600000u;                 /* 2 m repeater shift */
+        return 600000u;                 /* 2 m VHF repeater shift (600 kHz) */
     if (hz >= 50000000u)
         return 600000u;                 /* 6 m repeater shift */
     if (hz >= 28000000u)
@@ -1439,6 +1464,7 @@ static void file_word(uint32_t w)
         radio.smeter = (int)(w >> 16 & 0x3FF);
         radio.ovf = type == 9;
         radio.stereo = type == 1 && dsp_from_sd && (w & 0x8000) != 0;  /* ours: WFM's pilot */
+        radio.ctcss_rx_ok = type == 1 && dsp_from_sd && (w & 0x4000) != 0;  /* ours: FM RX CTCSS */
     }
 }
 
@@ -1556,6 +1582,8 @@ static void squelch(void)
             t += 364;
         open = radio.smeter >= 0 && radio_smeter_scaled(radio.smeter) > t;
     }
+    if (open && radio.mode == RADIO_FM && radio.ctcss_rx_hz && dsp_from_sd)
+        open = radio.ctcss_rx_ok != 0;
     /* Sent on a change, and again every second: a lost 01 word left our
        SHARC's squelch open with the ARM's closed, full FM noise on the
        USB audio until the next PTT [HW, 2026-12-11]. */
@@ -3058,6 +3086,10 @@ void radio_poll(void)
         if (v && dsp_from_sd)
             mic_word();
         cmd(0x65000000u | (uint32_t)(v & 1));
+    }
+    if (want_ctcss_dirty && radio.rx) {
+        want_ctcss_dirty = 0;
+        send_ctcss_words(radio.mode);
     }
     if (radio.rx && radio_status_on) {
         status_words();

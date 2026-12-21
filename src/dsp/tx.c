@@ -107,6 +107,9 @@ static int test;                /* 0, 1 tone, 2 two tones */
 static float test_level;
 static struct nco tone_a = { 1.0f, 0.0f, 0.99144486f, 0.13052619f }; /* 1 kHz */
 static struct nco tone_b;
+static struct nco ctcss_nco;    /* FM TX CTCSS sub-audible tone */
+static int ctcss_on;
+static float ctcss_hz;
 
 static int was_on, mode_now;
 static int ramp;                /* 0..RAMP_N: the envelope's step */
@@ -229,6 +232,19 @@ void tx_tone(int w)
   nco_set(&tone_a, (float)w);
 }
 
+void tx_ctcss(int w)
+{
+  int d10 = w & 0xFFFF;
+
+  if (d10 >= 500 && d10 <= 3000) {
+    ctcss_hz = (float)d10 * 0.1f;
+    nco_set(&ctcss_nco, ctcss_hz);
+    ctcss_on = 1;
+  } else {
+    ctcss_on = 0;
+  }
+}
+
 /* The set-up for @mode, at the start of a transmission */
 static void tx_reset(int mode)
 {
@@ -316,7 +332,9 @@ void tx_frame(int on, int mode, float mic, float *si, float *sq)
 
   switch (mode_now) {
   case RX_FM:
-  case RX_FMN:
+  case RX_FMN: {
+    float ctone = 0.0f;
+
     p = a - 0.9f * pre1;        /* pre-emphasis: a zero at 1.2 kHz */
     pre1 = a;
     p *= 3.0f;                  /* 0 dB at about 1 kHz */
@@ -324,8 +342,13 @@ void tx_frame(int on, int mode, float mic, float *si, float *sq)
       p = 1.0f;
     if (p < -1.0f)
       p = -1.0f;
-    fm_phase(dev * lp_run(&lp_a, p), &zi, &zq);
+    if (ctcss_on) {
+      nco_step(&ctcss_nco);
+      ctone = (mode_now == RX_FMN ? 300.0f / FS : 600.0f / FS) * ctcss_nco.c;
+    }
+    fm_phase(dev * lp_run(&lp_a, p) + ctone, &zi, &zq);
     break;
+  }
   case RX_AM:
     zi = lp_run(&lp_a, a);
     zq = 0.0f;

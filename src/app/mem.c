@@ -422,6 +422,10 @@ int mem_apply(int idx)
         radio_want_preamp = c.preamp - 1;
     if (c.tx_power >= 1 && c.tx_power <= 100)
         radio_tx_power = c.tx_power;
+    if (c.mode == RADIO_FM)
+        radio_set_ctcss(c.ctcss_tx, c.ctcss_rx);
+    else
+        radio_set_ctcss(0, 0);
     if (c.mode == RADIO_DMR) {
         dmr_set_mem_cfg(c.tg, c.dm_cc, c.dm_ts, (c.flags & MEM_F_GROUP) ? 0 : (c.tg ? 1 : 0), c.dmr_bp_key);
     } else if (c.mode == RADIO_YSF) {
@@ -463,6 +467,10 @@ int mem_add_current(int zone)
         c.filter_hz = f.hz;
         if (f.soft)
             c.flags |= MEM_F_FILT_SOFT;
+    }
+    if (c.mode == RADIO_FM) {
+        c.ctcss_tx = radio.ctcss_tx_hz;
+        c.ctcss_rx = radio.ctcss_rx_hz;
     }
     if (c.mode == RADIO_DMR) {
         c.tg = s.dmr_tx_tg ? s.dmr_tx_tg : 91u;

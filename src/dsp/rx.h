@@ -83,6 +83,8 @@ extern int wfm_mono;
 extern const struct rx_machine rx_ssb;          /* ssb.c */
 extern const struct rx_machine rx_am;           /* am.c */
 extern const struct rx_machine rx_nfm;          /* nfm.c */
+void nfm_ctcss(int w);          /* 64 01 xxxx: FM RX CTCSS in 0.1 Hz (0 = off) */
+int  nfm_ctcss_ok(void);        /* 1 while RX CTCSS tone is detected */
 /* the digital voice modes' (RX_DSTAR .. RX_NXDN96): rx_link, armlink.h */
 
 /* A frame's IQ as the baseband sample *x + j *y, full scale 1 */

@@ -5,6 +5,7 @@
 
 void tx_test(int w);            /* the ARM's 7E word: a test signal */
 void tx_tone(int w);
+void tx_ctcss(int w);           /* 64 00 xxxx: FM TX CTCSS in 0.1 Hz (0 = off) */
 /* the 6F word, ours: 6F 00 LLLL, SSB's and AM's peak, L / 32768 (0: the
    default); the ALC (tx.c) */
 void tx_peak(int w);

@@ -35,6 +35,36 @@ static float pa, pb;            /* y[n-1] */
 static float d, x1, h;          /* de-emphasis, DC blocker */
 static float pwr;
 
+/* RX CTCSS synchronous quadrature detector (decimated 16x -> 3000 Hz, 120 ms blocks)
+ * + 300 Hz audio high-pass when active so the sub-audible tone is muted in the speaker */
+static int ctcss_rx_on, ctcss_ok, ctcss_miss;
+static int cdec, cblk;
+static struct nco cnco;
+static float clpf, ci, cq, ce;
+static float hp3, hp3_x;
+
+void nfm_ctcss(int w)
+{
+  int d10 = w & 0xFFFF;
+
+  if (d10 >= 500 && d10 <= 3000) {
+    /* nco_set divides by FS=48000; stepping every 16 frames (3000 Hz) -> multiply by 16 */
+    nco_set(&cnco, (float)d10 * 1.6f);
+    ctcss_rx_on = 1;
+  } else {
+    ctcss_rx_on = 0;
+  }
+  ctcss_ok = 0;
+  ctcss_miss = 0;
+  cdec = cblk = 0;
+  clpf = ci = cq = ce = 0.0f;
+}
+
+int nfm_ctcss_ok(void)
+{
+  return ctcss_rx_on && ctcss_ok;
+}
+
 static void nfm_reset(const struct rx_setup *s)
 {
   float bw = s->hi - s->lo;
@@ -47,11 +77,15 @@ static void nfm_reset(const struct rx_setup *s)
   lp_copy(&lp_q, &lp_i);
   lp_design(&lp_a, 3000.0f);
   pa = pb = d = x1 = h = pwr = 0.0f;
+  hp3 = hp3_x = 0.0f;
+  clpf = ci = cq = ce = 0.0f;
+  cdec = cblk = 0;
+  ctcss_ok = ctcss_miss = 0;
 }
 
 static float nfm_frame(const struct rx_frame *f)
 {
-  float x, y, a, b, c, v;
+  float x, y, a, b, c, v, out;
 
   rx_iq(f, &x, &y);
   c = lp_run(&lp_i, x * down.c - y * down.s);
@@ -66,11 +100,39 @@ static float nfm_frame(const struct rx_frame *f)
   v = atan2_(b * pa - a * pb, a * pa + b * pb) * K_DEV;
   pa = a;
   pb = b;
+  if (ctcss_rx_on) {
+    /* 1-pole ~275 Hz low-pass isolates sub-audible band before 3 kHz correlation */
+    clpf += 0.036f * (v - clpf);
+    if (++cdec >= 16) {
+      cdec = 0;
+      ci += clpf * cnco.c;
+      cq += clpf * cnco.s;
+      ce += clpf * clpf;
+      nco_step(&cnco);
+      if (++cblk >= 360) {
+        float mag2 = ci * ci + cq * cq;
+        if (ce > 0.002f && mag2 > 45.0f * ce) {
+          ctcss_ok = 1;
+          ctcss_miss = 0;
+        } else if (++ctcss_miss >= 2) {
+          ctcss_ok = 0;
+        }
+        ci = cq = ce = 0.0f;
+        cblk = 0;
+      }
+    }
+  }
   v = lp_run(&lp_a, v);
   d += K_DEEMPH * (v - d);
   h = d - x1 + K_DC * h;
   x1 = d;
-  return h * K_GAIN;
+  out = h;
+  if (ctcss_rx_on) {
+    hp3 = 0.9615f * (hp3 + h - hp3_x);
+    hp3_x = h;
+    out = hp3;
+  }
+  return out * K_GAIN;
 }
 
 static float nfm_power(void)

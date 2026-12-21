@@ -362,6 +362,9 @@ static uint32_t covered(uint32_t hz, int up)
  * when the detents come less than 40 ms apart. The frequency stays on the
  * step's grid, the mode the same (drivers/radio.c radio_mode_ok: every mode
  * anywhere; the band keys are what change it). */
+static void apply_vfo_bandplan(uint32_t hz);
+static void apply_vfo_ctcss(int mode);
+
 static void tune_by(int cycles)
 {
     static TickType_t last;
@@ -382,6 +385,8 @@ static void tune_by(int cycles)
     if (!radio_mode_ok(mode, hz))
         mode = default_mode(hz);
     radio_request(hz, mode);
+    apply_vfo_bandplan(hz);
+    apply_vfo_ctcss(mode);
 }
 
 static int rf_gain(void)
@@ -695,6 +700,7 @@ static void mode_chosen(int mode)
         return;
     }
     radio_request(tuned(), mode);
+    apply_vfo_ctcss(mode);
 }
 
 /* the modes: those the radio can do at this frequency */
@@ -789,18 +795,71 @@ static void open_filter_popup(void)
  * in digital voice modes P.AMP, CALL, HISTORY, DUP, OFFSET, TX TG/DG-ID/CAN,
  * TX CC/NAC/RAN, and DMR GRP/PRV */
 enum { F_PREAMP, F_NB, F_NR, F_NOTCH, F_COMP, F_CALL, F_HISTORY, F_BKIN,
-       F_DUP, F_OFFSET, F_DV_TG, F_DV_OPT, F_DV_TYPE, F_COUNT };
+       F_DUP, F_OFFSET, F_TONE, F_DV_TG, F_DV_OPT, F_DV_TYPE, F_COUNT };
 static const char *const preamp_names[RADIO_PREAMPS] = { "P.AMP1", "P.AMP2", "OFF", "ATT" };
 static int func_state[F_COUNT];         /* what the popup shows */
 static int func_tiles[UI_FUNC_MAX], func_n;     /* the popup's tiles: F_* */
+
+/* 50 standard EIA/TIA CTCSS sub-audible tones in 0.1 Hz */
+static const uint16_t ctcss_tones[50] = {
+     670,  693,  719,  744,  770,  797,  825,  854,  885,  915,
+     948,  974, 1000, 1035, 1072, 1109, 1148, 1188, 1230, 1273,
+    1318, 1365, 1413, 1462, 1514, 1567, 1598, 1622, 1655, 1679,
+    1713, 1738, 1773, 1799, 1835, 1862, 1899, 1928, 1966, 1995,
+    2035, 2065, 2107, 2181, 2257, 2291, 2336, 2418, 2503, 2541,
+};
+
+static void apply_vfo_ctcss(int mode)
+{
+    struct settings s;
+
+    if (mem_active() >= 0)
+        return;
+    settings_get(&s);
+    if (mode == RADIO_FM && s.fm_ctcss_mode) {
+        uint16_t thz = s.fm_ctcss_hz ? s.fm_ctcss_hz : 885u;
+        radio_set_ctcss((s.fm_ctcss_mode & 1) ? thz : 0, (s.fm_ctcss_mode & 2) ? thz : 0);
+    } else {
+        radio_set_ctcss(0, 0);
+    }
+}
+
+static uint32_t vfo_offset_for_hz(const struct settings *s, uint32_t hz)
+{
+    if (hz >= 400000000u)
+        return s->vfo_dup_uhf_hz ? s->vfo_dup_uhf_hz : 7600000u;
+    if (hz >= 140000000u && hz < 200000000u)
+        return s->vfo_dup_vhf_hz ? s->vfo_dup_vhf_hz : 600000u;
+    if (s->vfo_dup_hz)
+        return s->vfo_dup_hz;
+    return radio_default_offset(hz);
+}
 
 static uint32_t vfo_offset_now(const struct settings *s)
 {
     if (mem_active() >= 0 && radio.dup_offset_hz)
         return radio.dup_offset_hz;
-    if (s->vfo_dup_hz)
-        return s->vfo_dup_hz;
-    return radio_default_offset(tuned());
+    return vfo_offset_for_hz(s, tuned());
+}
+
+/* VHF 2 m auto band-plan (144..145.575 simplex, 145.600..145.775 DUP- 600 kHz,
+ * >145.775 simplex); UHF keeps manual DUP with 7.6 MHz default offset. */
+static void apply_vfo_bandplan(uint32_t hz)
+{
+    struct settings s;
+    uint32_t off;
+    int dup;
+
+    if (mem_active() >= 0)
+        return;
+    settings_get(&s);
+    off = vfo_offset_for_hz(&s, hz);
+    if (hz >= 144000000u && hz <= 148000000u) {
+        dup = (hz >= 145600000u && hz <= 145775000u) ? RADIO_DUP_MINUS : RADIO_DUP_OFF;
+    } else {
+        dup = s.vfo_dup <= RADIO_DUP_PLUS ? s.vfo_dup : RADIO_DUP_OFF;
+    }
+    radio_set_dup(dup, off, 0);
 }
 
 static void fmt_offset(char *out, int sz, uint32_t hz)
@@ -830,15 +889,21 @@ static void on_offset_done(const char *t)
     struct settings s;
     uint32_t khz = parse_uint(t);
     uint32_t hz = khz ? khz * 1000u : 0u;
+    uint32_t f = tuned();
 
     if (hz > 50000000u)
         hz = 50000000u;
     mem_clear_active();
     settings_get(&s);
-    s.vfo_dup_hz = hz;
+    if (f >= 400000000u)
+        s.vfo_dup_uhf_hz = hz;
+    else if (f >= 140000000u && f < 200000000u)
+        s.vfo_dup_vhf_hz = hz;
+    else
+        s.vfo_dup_hz = hz;
     settings_set(&s);
     radio_set_dup(radio.dup == RADIO_DUP_SPLIT ? RADIO_DUP_OFF : radio.dup,
-                  hz ? hz : radio_default_offset(tuned()), 0);
+                  hz ? hz : radio_default_offset(f), 0);
     if (hz) {
         char msg[32], ob[12];
         fmt_offset(ob, sizeof ob, hz);
@@ -923,9 +988,9 @@ static void func_item(int i, struct ui_func_item *it)
 {
     static const char *const names[F_COUNT] = {
         "P.AMP", "NB", "NR", "NOTCH", "COMP", "CALL", "HISTORY", "BK-IN",
-        "DUP", "OFFSET", "TX TG", "TX CC", "TYPE"
+        "DUP", "OFFSET", "TONE", "TX TG", "TX CC", "TYPE"
     };
-    static char comp[8], dup_v[12], off_v[12], tg_v[12], opt_v[12];
+    static char comp[8], dup_v[12], off_v[12], tone_v[12], tg_v[12], opt_v[12];
     static const int func[F_NOTCH + 1] = { RADIO_FUNC_PREAMP, RADIO_FUNC_NB, RADIO_FUNC_NR,
                                            RADIO_FUNC_NOTCH };
     static char count[8];
@@ -951,6 +1016,30 @@ static void func_item(int i, struct ui_func_item *it)
         fmt_offset(off_v, sizeof off_v, vfo_offset_now(&s));
         it->value = off_v;
         it->on = radio.dup == RADIO_DUP_MINUS || radio.dup == RADIO_DUP_PLUS;
+        return;
+    }
+    if (i == F_TONE) {
+        struct settings s;
+        uint16_t thz;
+        int cm;
+
+        settings_get(&s);
+        if (mem_active() >= 0) {
+            cm = (radio.ctcss_tx_hz ? 1 : 0) | (radio.ctcss_rx_hz ? 2 : 0);
+            thz = radio.ctcss_tx_hz ? radio.ctcss_tx_hz : (radio.ctcss_rx_hz ? radio.ctcss_rx_hz : 885u);
+        } else {
+            cm = s.fm_ctcss_mode & 3;
+            thz = s.fm_ctcss_hz ? s.fm_ctcss_hz : 885u;
+        }
+        it->enabled = radio.rx && m == RADIO_FM && dsp_from_sd;
+        it->on = cm != 0;
+        if (cm == 0)
+            lv_snprintf(tone_v, sizeof tone_v, "OFF");
+        else
+            lv_snprintf(tone_v, sizeof tone_v, "%s %u.%u",
+                        cm == 1 ? "TX" : cm == 2 ? "RX" : "TS",
+                        (unsigned)(thz / 10u), (unsigned)(thz % 10u));
+        it->value = tone_v;
         return;
     }
     if (i == F_DV_TG) {
@@ -1081,7 +1170,7 @@ static void func_tapped(int tile)
         settings_get(&s);
         s.vfo_dup = (uint8_t)next;
         settings_set(&s);
-        radio_set_dup(next, s.vfo_dup_hz ? s.vfo_dup_hz : radio_default_offset(tuned()), 0);
+        radio_set_dup(next, vfo_offset_for_hz(&s, tuned()), 0);
         func_item(i, &it);
         ui_func_popup_set(tile, &it);
         for (int t = 0; t < func_n; t++)
@@ -1100,6 +1189,23 @@ static void func_tapped(int tile)
         lv_snprintf(init, sizeof init, "%lu", (unsigned long)(vfo_offset_now(&s) / 1000u));
         ui_popup_close();
         ui_entry_open("DECALAGE kHz (0=AUTO)", UI_ENTRY_DIGITS, init, 5, on_offset_done);
+        return;
+    }
+    if (i == F_TONE) {
+        struct settings s;
+        uint16_t thz;
+
+        mem_clear_active();
+        settings_get(&s);
+        s.fm_ctcss_mode = (uint8_t)((s.fm_ctcss_mode + 1) & 3);
+        thz = s.fm_ctcss_hz ? s.fm_ctcss_hz : 885u;
+        if (!s.fm_ctcss_hz)
+            s.fm_ctcss_hz = thz;
+        settings_set(&s);
+        apply_vfo_ctcss(RADIO_FM);
+        func_item(i, &it);
+        ui_func_popup_set(tile, &it);
+        radio_ui_update();
         return;
     }
     if (i == F_DV_TG) {
@@ -1217,6 +1323,115 @@ static void func_tapped(int tile)
     ui_func_popup_set(tile, &it);
 }
 
+/* ---- 50-tone CTCSS frequency selector popup (opened by long-press on TONE) ---- */
+static lv_obj_t *ctcss_card, *ctcss_tabs[4], *ctcss_btns[15];
+static int ctcss_page, ctcss_nbtns;
+
+static void ctcss_closed(void)
+{
+    ctcss_card = 0;
+    ctcss_nbtns = 0;
+    for (int i = 0; i < 4; i++)
+        ctcss_tabs[i] = 0;
+}
+
+static void ctcss_pick(lv_event_t *e)
+{
+    int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    struct settings s;
+    char msg[32];
+
+    if (idx < 0 || idx >= 50)
+        return;
+    mem_clear_active();
+    settings_get(&s);
+    s.fm_ctcss_hz = ctcss_tones[idx];
+    if (!s.fm_ctcss_mode)
+        s.fm_ctcss_mode = 1;            /* activate TX CTCSS if previously OFF */
+    settings_set(&s);
+    apply_vfo_ctcss(RADIO_FM);
+    ui_popup_close();
+    lv_snprintf(msg, sizeof msg, "CTCSS %u.%u Hz (%s)",
+                (unsigned)(s.fm_ctcss_hz / 10u), (unsigned)(s.fm_ctcss_hz % 10u),
+                s.fm_ctcss_mode == 1 ? "TX" : s.fm_ctcss_mode == 2 ? "RX" : "TX+RX");
+    menu_ui_note(msg);
+    radio_ui_update();
+}
+
+static void ctcss_show_page(int p)
+{
+    struct settings s;
+    uint16_t cur;
+    int start = p * 14, cnt = 50 - start;
+
+    if (cnt > 14)
+        cnt = 14;
+    settings_get(&s);
+    cur = s.fm_ctcss_hz ? s.fm_ctcss_hz : 885u;
+    for (int i = 0; i < ctcss_nbtns; i++)
+        lv_obj_delete(ctcss_btns[i]);
+    ctcss_nbtns = 0;
+    ctcss_page = p;
+    for (int i = 0; i < cnt; i++) {
+        int idx = start + i;
+        int col = i % 5, row = i / 5;
+        lv_obj_t *b = ui_box(ctcss_card, 12 + col * 88, 46 + row * 40, 82, 34);
+        char lbl[10];
+
+        ui_tile_style(b, ctcss_tones[idx] == cur ? UI_TILE_CYAN : UI_TILE_NORMAL);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(b, ctcss_pick, LV_EVENT_CLICKED, (void *)(intptr_t)idx);
+        lv_snprintf(lbl, sizeof lbl, "%u.%u", (unsigned)(ctcss_tones[idx] / 10u),
+                    (unsigned)(ctcss_tones[idx] % 10u));
+        lv_obj_center(ui_text(b, &ui_font_bold_16, UI_FG, lbl));
+        ctcss_btns[ctcss_nbtns++] = b;
+    }
+    for (int i = 0; i < 4; i++)
+        ui_tile_style(ctcss_tabs[i], i == p ? UI_TILE_CYAN : UI_TILE_NORMAL);
+}
+
+static void ctcss_on_tab(lv_event_t *e)
+{
+    int p = (int)(intptr_t)lv_event_get_user_data(e);
+
+    if (p != ctcss_page)
+        ctcss_show_page(p);
+}
+
+static void open_ctcss_popup(void)
+{
+    struct settings s;
+    uint16_t cur;
+    int cur_page = 0;
+
+    settings_get(&s);
+    cur = s.fm_ctcss_hz ? s.fm_ctcss_hz : 885u;
+    for (int i = 0; i < 50; i++)
+        if (ctcss_tones[i] == cur)
+            cur_page = i / 14;
+    ui_popup_close();
+    ctcss_card = ui_popup_open(8, 268 - 172, 464, 172, "CTCSS Hz", ctcss_closed);
+    for (int i = 0; i < 4; i++) {
+        lv_obj_t *t = ui_box(ctcss_card, 120 + i * 56, 6, 48, 32);
+        char lbl[4];
+
+        lv_snprintf(lbl, sizeof lbl, "%d", i + 1);
+        lv_obj_set_ext_click_area(t, 6);
+        lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(t, ctcss_on_tab, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_center(ui_text(t, &ui_font_bold_16, UI_FG, lbl));
+        ctcss_tabs[i] = t;
+    }
+    ctcss_nbtns = 0;
+    ctcss_show_page(cur_page);
+}
+
+static void func_held(int tile)
+{
+    if (tile >= 0 && tile < func_n && func_tiles[tile] == F_TONE)
+        open_ctcss_popup();
+}
+
 static void open_func_popup(void)
 {
     struct ui_func_item items[UI_FUNC_MAX];
@@ -1250,10 +1465,13 @@ static void open_func_popup(void)
                                    ? F_BKIN : i;
         func_tiles[func_n++] = F_DUP;
         func_tiles[func_n++] = F_OFFSET;
+        if (tuned_mode() == RADIO_FM)
+            func_tiles[func_n++] = F_TONE;
     }
     for (int t = 0; t < func_n; t++)
         func_item(func_tiles[t], &items[t]);
     ui_func_popup_open(items, func_n, where_text(), func_tapped);
+    ui_func_popup_on_hold(func_held);
 }
 
 /* the AGC key: FAST -> MID -> SLOW -> FAST */
@@ -1280,7 +1498,10 @@ static void band_chosen(int k)
     }
     if (!radio_mode_ok(mode, hz))
         mode = default_mode(hz);
+    mem_clear_active();
     radio_request(hz, mode);
+    apply_vfo_bandplan(hz);
+    apply_vfo_ctcss(mode);
 }
 
 /* F-INP: a frequency typed in, the mode kept as it is */
@@ -1288,7 +1509,9 @@ static bool band_typed(uint32_t hz)
 {
     if (!radio_can_tune(hz))
         return false;
+    mem_clear_active();
     radio_request(hz, -1);
+    apply_vfo_bandplan(hz);
     return true;
 }
 
@@ -1571,8 +1794,21 @@ static enum ui_scope_show scope_view(void)
 
 static void scope_apply(void)
 {
-    if (scope)
+    if (scope) {
+        struct settings s;
+        struct ui_scope_cfg cfg;
+
+        settings_get(&s);
         ui_scope_set_view(scope, scope_expd(), scope_view());
+        cfg.wf_pal    = s.scope_wf_pal;
+        cfg.spec_col  = s.scope_spec_col;
+        cfg.spec_line = s.scope_spec_line;
+        cfg.peak_off  = s.scope_peak_off;
+        cfg.wf_speed  = s.scope_wf_speed;
+        cfg.ref_db    = s.scope_ref_db;
+        cfg.wf_ratio  = s.scope_wf_ratio;
+        ui_scope_set_config(scope, &cfg);
+    }
 }
 
 static void scope_toggle_expd(void)
@@ -2108,12 +2344,27 @@ static void get(int bind, struct ui_value *v)
             char ob[12];
 
             fmt_offset(ob, sizeof ob, radio.dup_offset_hz ? radio.dup_offset_hz : radio_default_offset(tuned()));
-            lv_snprintf(text, sizeof text, "DUP %c%s", radio.dup == RADIO_DUP_MINUS ? '-' : '+', ob);
+            if (radio.mode == RADIO_FM && (radio.ctcss_tx_hz || radio.ctcss_rx_hz)) {
+                uint16_t th = radio.ctcss_tx_hz ? radio.ctcss_tx_hz : radio.ctcss_rx_hz;
+                const char *tp = (radio.ctcss_tx_hz && radio.ctcss_rx_hz) ? "TS"
+                               : radio.ctcss_tx_hz ? "T" : "R";
+                lv_snprintf(text, sizeof text, "%c%s %s%u.%u",
+                            radio.dup == RADIO_DUP_MINUS ? '-' : '+', ob,
+                            tp, (unsigned)(th / 10u), (unsigned)(th % 10u));
+            } else {
+                lv_snprintf(text, sizeof text, "DUP %c%s", radio.dup == RADIO_DUP_MINUS ? '-' : '+', ob);
+            }
             v->text = text;
         } else if (radio.dup == RADIO_DUP_SPLIT && radio.split_tx_hz) {
             lv_snprintf(text, sizeof text, "TX %lu.%03lu",
                         (unsigned long)(radio.split_tx_hz / 1000000u),
                         (unsigned long)(radio.split_tx_hz / 1000u % 1000u));
+            v->text = text;
+        } else if (radio.mode == RADIO_FM && (radio.ctcss_tx_hz || radio.ctcss_rx_hz)) {
+            uint16_t th = radio.ctcss_tx_hz ? radio.ctcss_tx_hz : radio.ctcss_rx_hz;
+            const char *tp = (radio.ctcss_tx_hz && radio.ctcss_rx_hz) ? "TSQL"
+                           : radio.ctcss_tx_hz ? "TONE" : "RXT";
+            lv_snprintf(text, sizeof text, "%s %u.%u", tp, (unsigned)(th / 10u), (unsigned)(th % 10u));
             v->text = text;
         }
         break;
@@ -2339,6 +2590,64 @@ static void ts990_sync(void)
 
 /* what the layout does not show by "bind": the scope's touch, the
  * frequency's */
+/* VFO A <-> Memory quick toggle (tap on VFO A / M01 label) + dial memory stepping */
+static uint32_t saved_vfo_hz;
+static int saved_vfo_mode = RADIO_FM;
+static int last_mem_idx;
+
+static void vfo_mem_toggle(void)
+{
+    int cur = mem_active();
+
+    if (scan_active())
+        scan_stop();
+    if (cur >= 0) {
+        last_mem_idx = cur;
+        mem_clear_active();
+        if (saved_vfo_hz && radio_can_tune(saved_vfo_hz)) {
+            int m = radio_mode_ok(saved_vfo_mode, saved_vfo_hz) ? saved_vfo_mode : default_mode(saved_vfo_hz);
+            radio_request(saved_vfo_hz, m);
+            apply_vfo_bandplan(saved_vfo_hz);
+            apply_vfo_ctcss(m);
+        } else {
+            apply_vfo_bandplan(tuned());
+            apply_vfo_ctcss(tuned_mode());
+        }
+    } else {
+        int n = mem_count();
+        if (n <= 0) {
+            menu_ui_note("Aucune memoire");
+            return;
+        }
+        saved_vfo_hz = tuned();
+        saved_vfo_mode = tuned_mode();
+        if (last_mem_idx < 0 || last_mem_idx >= n)
+            last_mem_idx = 0;
+        mem_apply(last_mem_idx);
+    }
+    radio_ui_update();
+}
+
+static void mem_step_by(int delta)
+{
+    int cur = mem_active(), n = mem_count();
+
+    if (cur < 0 || n <= 0 || !delta)
+        return;
+    int next = (cur + delta) % n;
+    if (next < 0)
+        next += n;
+    last_mem_idx = next;
+    mem_apply(next);
+    radio_ui_update();
+}
+
+static void on_vfo_tap(lv_event_t *e)
+{
+    (void)e;
+    vfo_mem_toggle();
+}
+
 static void setup_scope(void)
 {
     lv_obj_t *f;
@@ -2349,6 +2658,11 @@ static void setup_scope(void)
     normal_panel = ui_layout_find("scope_normal_panel");
     vfo_lbl = ui_layout_find("vfo_lbl");
     step_lbl = ui_layout_find("step_lbl");
+    if (vfo_lbl) {
+        lv_obj_add_flag(vfo_lbl, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_ext_click_area(vfo_lbl, 12);
+        lv_obj_add_event_cb(vfo_lbl, on_vfo_tap, LV_EVENT_SHORT_CLICKED, 0);
+    }
     if (main_meter)
         lv_obj_add_event_cb(main_meter, on_meter_toggle, LV_EVENT_LONG_PRESSED, 0);
 
@@ -2370,6 +2684,9 @@ static void setup_scope(void)
     lv_obj_set_pos(ts_compact_sub, 228, 48);
     lv_obj_set_width(ts_compact_sub, 246);
     lv_label_set_long_mode(ts_compact_sub, LV_LABEL_LONG_CLIP);
+    lv_obj_add_flag(ts_compact_sub, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(ts_compact_sub, 8);
+    lv_obj_add_event_cb(ts_compact_sub, on_vfo_tap, LV_EVENT_SHORT_CLICKED, 0);
 
     ts_compact_sub2 = ui_text(ts_compact_box, &ui_font_semi_14, UI_DIM, "");
     lv_obj_set_pos(ts_compact_sub2, 228, 68);
@@ -2616,10 +2933,13 @@ int radio_ui_input(const struct input_event *e)
         if (e->id == DIAL_MAIN) {
             if (scan_active())
                 scan_stop();
-            if (e->value)
-                mem_clear_active();
             counts += e->value;
-            tune_by(counts / 4);
+            if (counts / 4) {
+                if (mem_active() >= 0)
+                    mem_step_by(counts / 4);
+                else
+                    tune_by(counts / 4);
+            }
             counts %= 4;
         } else if (e->id == DIAL_AF) {
             knob_turn(e->value);
@@ -2629,8 +2949,15 @@ int radio_ui_input(const struct input_event *e)
             ui_filter_popup_turn(e->value);     /* the filter's width or a PBT */
         } else if (e->id == DIAL_MULTI && rit_on_now() && !ui_multi_popup_is_open()) {
             rit_by(e->value);           /* RIT on: the knob is RIT's, as stock */
+        } else if (e->id == DIAL_MULTI && ui_multi_popup_is_open()) {
+            ui_multi_popup_turn(e->value);
         } else if (e->id == DIAL_MULTI) {
-            ui_multi_popup_turn(e->value);      /* closed: nothing, as stock */
+            if (scan_active())
+                scan_stop();
+            if (mem_active() >= 0)
+                mem_step_by(e->value);
+            else
+                tune_by(e->value);
         } else {
             return 0;
         }

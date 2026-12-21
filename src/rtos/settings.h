@@ -107,6 +107,18 @@ struct settings {
     uint8_t nxdn_tx_ran;                /* 0 -> default 1, else RAN + 1 (1..64) */
     uint8_t m17_tx_can;                 /* 0..15 */
     uint8_t dmr_tx_ts;                  /* 0 -> TS1, 1 -> TS2 (VFO repeater timeslot) */
+    /* FM CTCSS, per-band VFO offsets, and Scope/Waterfall settings (all 0-safe defaults) */
+    uint8_t fm_ctcss_mode;              /* 0 OFF, 1 TX, 2 RX, 3 TX+RX */
+    uint16_t fm_ctcss_hz;               /* 0 -> 885 (88.5 Hz), else 670..2541 in 0.1 Hz */
+    uint32_t vfo_dup_vhf_hz;            /* 0 -> 600000 Hz (2m VHF) */
+    uint32_t vfo_dup_uhf_hz;            /* 0 -> 7600000 Hz (70cm UHF) */
+    uint8_t scope_wf_pal;               /* 0 Icom Blue, 1 Fire, 2 Rainbow, 3 Green, 4 Amber, 5 Mono */
+    uint8_t scope_spec_col;             /* 0 Icom Grey, 1 Cyan, 2 Green, 3 Amber, 4 Blue, 5 White */
+    uint8_t scope_spec_line;            /* 0 Filled, 1 Line only */
+    uint8_t scope_peak_off;             /* 0 Peak Hold ON, 1 OFF */
+    uint8_t scope_wf_speed;             /* 0 Fast, 1 Mid, 2 Slow */
+    int8_t  scope_ref_db;               /* -20..+20 dB (0 default) */
+    uint8_t scope_wf_ratio;             /* 0 50/50, 1 30/70 (Big WF), 2 70/30 (Big Spec) */
 };
 
 /* the remote task, once the card is open: the newer good file, or the

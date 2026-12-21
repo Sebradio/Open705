@@ -19,19 +19,42 @@ static struct {
 } tiles[UI_FUNC_MAX];
 static int ntiles;
 static void (*tapped_cb)(int i);
+static void (*held_cb)(int i);
+static bool held_fired;
 
 static void closed(void)
 {
     ntiles = 0;                         /* the objects went with the card */
     tapped_cb = 0;
+    held_cb = 0;
+    held_fired = false;
 }
 
 static void on_tile(lv_event_t *e)
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
 
+    if (held_fired) {
+        held_fired = false;
+        return;
+    }
     if (tapped_cb)
         tapped_cb(i);
+}
+
+static void on_tile_hold(lv_event_t *e)
+{
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+
+    if (held_cb) {
+        held_fired = true;
+        held_cb(i);
+    }
+}
+
+void ui_func_popup_on_hold(void (*held)(int i))
+{
+    held_cb = held;
 }
 
 void ui_func_popup_set(int i, const struct ui_func_item *it)
@@ -61,6 +84,8 @@ void ui_func_popup_open(const struct ui_func_item *items, int n, const char *whe
     lv_obj_t *l;
 
     tapped_cb = tapped;
+    held_cb = 0;
+    held_fired = false;
     if (where) {
         l = ui_text(card, &ui_font_semi_14, UI_DIM, where);
         lv_obj_align(l, LV_ALIGN_TOP_RIGHT, -12, 8);
@@ -70,6 +95,7 @@ void ui_func_popup_open(const struct ui_func_item *items, int n, const char *whe
         lv_obj_t *t = ui_box(card, 14 + i % PER_ROW * 88, 30 + i / PER_ROW * ROW_H, 82, 64);
 
         lv_obj_add_event_cb(t, on_tile, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_add_event_cb(t, on_tile_hold, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i);
         tiles[i].tile = t;
         tiles[i].name = ui_text(t, &ui_font_bold_16, UI_FG, "");
         lv_obj_align(tiles[i].name, LV_ALIGN_CENTER, 0, -11);

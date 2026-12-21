@@ -46,7 +46,7 @@ static uint16_t spec_px[W * MAXR] __attribute__((aligned(4)));
 static uint16_t wf_px[W * MAXR] __attribute__((aligned(4)));
 
 struct scope {
-    lv_obj_t *spec, *wf, *frame, *note, *marker_wf, *spot[UI_SCOPE_SPOTS];
+    lv_obj_t *spec, *wf, *frame, *note, *marker_wf, *peak_lbl, *spot[UI_SCOPE_SPOTS];
     lv_obj_t *mode, *grid, *edge[2], *axis[COLS - 1], *tick[COLS - 1];
     void (*mode_cb)(void);
     uint32_t centre, span, tuned;
@@ -61,6 +61,8 @@ struct scope {
     int y, h, expd_y;                   /* the geometry (ui_scope_set_geometry) */
     bool expd;
     enum ui_scope_show show;
+    struct ui_scope_cfg cfg;
+    uint8_t wf_div;
 };
 
 /* ------------------------------------------------------------ colours */
@@ -80,22 +82,26 @@ static uint16_t to565(uint32_t c)
     return RGB565(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF);
 }
 
-/* waterfall: the noise blue, signals light blue, cyan, white. The levels:
- * noise about 25..100 on the radio, strong stations up to 255 (scope_rx.c) */
+/* 6 waterfall palettes (0 Icom Blue, 1 Fire, 2 Rainbow, 3 Green, 4 Amber, 5 Mono) */
 static void make_lut(struct scope *s)
 {
-    static const struct { int at; uint32_t c; } stops[] = {
-        { 0, 0x0C1490 }, { 60, 0x1A2CC8 }, { 110, 0x2A56EC }, { 160, 0x40B4F8 },
-        { 210, 0xB4F4FF }, { 255, 0xFFFFFF },
+    static const struct { int at; uint32_t c; } pals[6][6] = {
+        { { 0, 0x0C1490 }, { 60, 0x1A2CC8 }, { 110, 0x2A56EC }, { 160, 0x40B4F8 }, { 210, 0xB4F4FF }, { 255, 0xFFFFFF } },
+        { { 0, 0x040418 }, { 55, 0x200860 }, { 110, 0xA81820 }, { 165, 0xF06810 }, { 215, 0xFFE840 }, { 255, 0xFFFFFF } },
+        { { 0, 0x081068 }, { 55, 0x1060D8 }, { 110, 0x18C8A0 }, { 165, 0x90E820 }, { 215, 0xFF9810 }, { 255, 0xFF2828 } },
+        { { 0, 0x041008 }, { 60, 0x0A3818 }, { 115, 0x187828 }, { 170, 0x30C848 }, { 220, 0x98FF98 }, { 255, 0xFFFFFF } },
+        { { 0, 0x100802 }, { 60, 0x401E06 }, { 115, 0x8C480C }, { 170, 0xE08C18 }, { 220, 0xFFD868 }, { 255, 0xFFF8E0 } },
+        { { 0, 0x060608 }, { 60, 0x282830 }, { 115, 0x5C5C68 }, { 170, 0x9E9EA8 }, { 220, 0xD8D8E0 }, { 255, 0xFFFFFF } },
     };
+    const int p = s->cfg.wf_pal < 6 ? s->cfg.wf_pal : 0;
 
     for (int i = 0; i < 256; i++) {
         int k = 0;
 
-        while (stops[k + 1].at < i)
+        while (pals[p][k + 1].at < i)
             k++;
-        s->lut[i] = to565(blend(stops[k + 1].c, stops[k].c,
-                                (i - stops[k].at) * 255 / (stops[k + 1].at - stops[k].at)));
+        s->lut[i] = to565(blend(pals[p][k + 1].c, pals[p][k].c,
+                                (i - pals[p][k].at) * 255 / (pals[p][k + 1].at - pals[p][k].at)));
     }
 }
 
@@ -134,9 +140,13 @@ static void column(const struct scope *s, int x, int a, int b, uint16_t c)
 
 static void draw_spectrum(struct scope *s)
 {
-    uint16_t bg = to565(C_BG), grid = to565(C_GRID), fill = to565(C_FILL), top = to565(C_TOP);
+    static const uint32_t fill_c[6] = { C_FILL, 0x2898C8, 0x28A848, 0xD89020, 0x3878E8, 0xE0E4EC };
+    static const uint32_t top_c[6]  = { C_TOP,  0x90EEFF, 0x90FF98, 0xFFE070, 0xA0C8FF, 0xFFFFFF };
+    int ci = s->cfg.spec_col < 6 ? s->cfg.spec_col : 0;
+    int line_only = s->cfg.spec_line != 0;
+    uint16_t bg = to565(C_BG), grid = to565(C_GRID), fill = to565(fill_c[ci]), top = to565(top_c[ci]);
     uint16_t peak = to565(C_PEAK), mark = to565(s->fixed ? C_MARK_F : C_MARK);
-    int mx = x_of(s, s->tuned), prev = -1;
+    int mx = x_of(s, s->tuned), prev = -1, prev_t = -1;
 
     for (int x = 0; x < W; x++) {
         int t = s->have_data ? y_of(s, s->last[x]) : SH;
@@ -144,7 +154,7 @@ static void draw_spectrum(struct scope *s)
         uint16_t *p = &spec_px[x];
 
         for (int y = 0; y < SH; y++, p += W) {
-            if (y > t)
+            if (!line_only && y > t)
                 *p = fill;
             else if (y == t)
                 *p = top;
@@ -153,6 +163,10 @@ static void draw_spectrum(struct scope *s)
             else
                 *p = bg;
         }
+        if (line_only && s->have_data) {
+            column(s, x, prev_t < 0 ? t : prev_t, t, top);
+            prev_t = t;
+        }
     }
     /* the station: a line, dashed in FIX */
     if (mx >= 0 && mx < W)
@@ -160,7 +174,7 @@ static void draw_spectrum(struct scope *s)
             if (!s->fixed || y % 6 < 4)
                 spec_px[y * W + mx] = mark;
     /* the peak hold over it all, joined from column to column */
-    if (s->have_data)
+    if (s->have_data && !s->cfg.peak_off)
         for (int x = 0; x < W; x++) {
             int y = y_of(s, s->peak[x]);
 
@@ -348,7 +362,10 @@ static void relayout(lv_obj_t *o, struct scope *s)
         rows = 2 * MAXR;
     if (rows < 2)
         rows = 2;
-    s->sh = s->show == UI_SCOPE_WATERFALL ? 0 : s->show == UI_SCOPE_SPECTRUM ? rows : rows * 57 / 100;
+    static const int spec_pct[3] = { 57, 35, 70 };
+    int sp = spec_pct[s->cfg.wf_ratio < 3 ? s->cfg.wf_ratio : 0];
+
+    s->sh = s->show == UI_SCOPE_WATERFALL ? 0 : s->show == UI_SCOPE_SPECTRUM ? rows : rows * sp / 100;
     s->wh = rows - s->sh;
     if (s->sh > MAXR)
         s->sh = MAXR;
@@ -403,7 +420,7 @@ lv_obj_t *ui_scope_create(lv_obj_t *parent, int y)
     h = ui_box(o, 0, 0, W, HH);
     lv_obj_set_style_bg_opa(h, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(h, ui_c(C_HEAD), 0);
-    l = label(h, C_PEAK, "PEAK");
+    s->peak_lbl = l = label(h, C_PEAK, "PEAK");
     lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(l, ui_c(0x3A3A40), 0);
     lv_obj_set_style_radius(l, 2, 0);
@@ -491,6 +508,34 @@ void ui_scope_set_view(lv_obj_t *o, bool expd, enum ui_scope_show show)
     relayout(o, s);
 }
 
+void ui_scope_set_config(lv_obj_t *o, const struct ui_scope_cfg *cfg)
+{
+    struct scope *s = lv_obj_get_user_data(o);
+    int pal_chg, ratio_chg;
+
+    if (!cfg || !memcmp(&s->cfg, cfg, sizeof *cfg))
+        return;
+    pal_chg = s->cfg.wf_pal != cfg->wf_pal;
+    ratio_chg = s->cfg.wf_ratio != cfg->wf_ratio;
+    s->cfg = *cfg;
+    if (s->peak_lbl) {
+        if (s->cfg.peak_off)
+            lv_obj_add_flag(s->peak_lbl, LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_remove_flag(s->peak_lbl, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (pal_chg) {
+        make_lut(s);
+        for (int i = 0; i < W * MAXR; i++)
+            wf_px[i] = s->lut[0];
+        lv_obj_invalidate(s->wf);
+    }
+    if (ratio_chg)
+        relayout(o, s);
+    else
+        draw_spectrum(s);
+}
+
 void ui_scope_set_span(lv_obj_t *o, uint32_t centre, uint32_t span, bool fixed)
 {
     struct scope *s = lv_obj_get_user_data(o);
@@ -541,23 +586,30 @@ void ui_scope_on_mode_tap(lv_obj_t *o, void (*cb)(void))
 void ui_scope_push(lv_obj_t *o, const uint8_t *levels, int n)
 {
     struct scope *s = lv_obj_get_user_data(o);
+    int ref_off = (int)s->cfg.ref_db * 4;
+    int speed_div = s->cfg.wf_speed == 2 ? 4 : s->cfg.wf_speed == 1 ? 2 : 1;
 
     if (n <= 0)
         return;
-    for (int x = 0; x < W; x++)
-        s->last[x] = levels[x * n / W];
+    for (int x = 0; x < W; x++) {
+        int v = (int)levels[x * n / W] + ref_off;
+        s->last[x] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+    }
     if (!s->have_data) {
         s->have_data = 1;
         lv_obj_add_flag(s->note, LV_OBJ_FLAG_HIDDEN);
     }
     hold_peaks(s);
     draw_spectrum(s);
-    /* the waterfall one line down, the new line on top: every row the
-     * buffer has, so a taller waterfall later shows its history */
-    memmove(&wf_px[W], wf_px, sizeof wf_px - W * sizeof wf_px[0]);
-    for (int x = 0; x < W; x++)
-        wf_px[x] = s->lut[s->last[x]];
-    lv_obj_invalidate(s->wf);
+    if (++s->wf_div >= speed_div) {
+        s->wf_div = 0;
+        /* the waterfall one line down, the new line on top: every row the
+         * buffer has, so a taller waterfall later shows its history */
+        memmove(&wf_px[W], wf_px, sizeof wf_px - W * sizeof wf_px[0]);
+        for (int x = 0; x < W; x++)
+            wf_px[x] = s->lut[s->last[x]];
+        lv_obj_invalidate(s->wf);
+    }
     place_spots(s);
 }
 

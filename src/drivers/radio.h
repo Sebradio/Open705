@@ -54,6 +54,9 @@ struct radio_state {
     volatile int dup;                   /* RADIO_DUP_OFF .. RADIO_DUP_SPLIT */
     volatile uint32_t dup_offset_hz;    /* repeater shift in Hz (DUP- / DUP+) */
     volatile uint32_t split_tx_hz;      /* explicit TX frequency for SPLIT memory (Hz) */
+    volatile uint16_t ctcss_tx_hz;      /* FM TX CTCSS in 0.1 Hz (0 = OFF, 670..2541) */
+    volatile uint16_t ctcss_rx_hz;      /* FM RX CTCSS in 0.1 Hz (0 = OFF, 670..2541) */
+    volatile int ctcss_rx_ok;           /* 1 while SHARC detects RX CTCSS tone */
 };
 extern struct radio_state radio;
 
@@ -73,6 +76,7 @@ uint32_t radio_rx_hz(uint32_t hz);      /* where the receiver is for the station
 uint32_t radio_tx_hz(void);             /* effective TX frequency (DUP- / DUP+ / SPLIT) */
 uint32_t radio_default_offset(uint32_t hz); /* sensible repeater offset for band */
 void radio_set_dup(int dup, uint32_t offset_hz, uint32_t split_tx_hz);
+void radio_set_ctcss(uint16_t tx_d10, uint16_t rx_d10); /* FM CTCSS in 0.1 Hz (any task) */
 #define RADIO_RIT_MAX 9990              /* +-9.99 kHz, as stock */
 #define RADIO_RIT_NONE 0x7FFFFFFF       /* radio_want_rit: nothing asked */
 void radio_rit(int on, int hz);         /* RIT on/off (-1: as it is), the offset; RSPI3 task */

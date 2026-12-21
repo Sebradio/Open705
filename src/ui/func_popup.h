@@ -32,6 +32,8 @@ struct ui_func_item {
 /* @tapped: the tile touched, 0..n-1 */
 void ui_func_popup_open(const struct ui_func_item *items, int n, const char *where,
                         void (*tapped)(int i));
+/* optional long-press callback on a tile (set right after ui_func_popup_open) */
+void ui_func_popup_on_hold(void (*held)(int i));
 /* show tile @i as @item, if the popup is still open */
 void ui_func_popup_set(int i, const struct ui_func_item *item);
 
