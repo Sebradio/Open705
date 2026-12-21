@@ -423,7 +423,7 @@ int mem_apply(int idx)
     if (c.tx_power >= 1 && c.tx_power <= 100)
         radio_tx_power = c.tx_power;
     if (c.mode == RADIO_DMR) {
-        dmr_set_mem_cfg(c.tg, c.dm_cc, (c.flags & MEM_F_GROUP) ? 0 : (c.tg ? 1 : 0), c.dmr_bp_key);
+        dmr_set_mem_cfg(c.tg, c.dm_cc, c.dm_ts, (c.flags & MEM_F_GROUP) ? 0 : (c.tg ? 1 : 0), c.dmr_bp_key);
     } else if (c.mode == RADIO_YSF) {
         ysf_set_mem_dgid(c.dm_cc);
     } else if (c.mode == RADIO_P25) {

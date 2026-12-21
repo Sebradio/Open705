@@ -57,6 +57,8 @@ void link_audio(float l, float r, int stereo);
 int link_audio_take(void);              /* the next word for a free frame, 0 none */
 
 void link_tx_start(void);
+/* 1 during active burst, 0 during DMR TDMA inactive timeslot (sentinel 0x8000) */
+int link_tx_rf_on(void);
 /* every frame while transmitting: a 48 kHz sample of the transmit audio
    (about -1..1) in, link_play_word taken; the frequency, Hz, out */
 float link_tx(float mic);

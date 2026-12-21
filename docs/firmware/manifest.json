@@ -1,26 +1,26 @@
 {
-  "version": "v0.6.7-vfo-bp-audio",
-  "title": "Open705 by Sebradio v0.6.7 — Relais VFO, TG VFO, DMR BP, Anti-craquement, Batterie 13.8 V & Redémarrage à chaud",
+  "version": "v0.6.8-dmr-repeater",
+  "title": "Open705 by Sebradio v0.6.8 — Mode Relais DMR universel (CSBK 0x38 + TDMA 30/30 ms + TS1/TS2)",
   "updated": "2026-12-21",
-  "notes": "Correctif redémarrage à chaud (arrêt court sans perte de réception : remise à zéro fréquence sub-CPU à l'extinction, init RF/TCXO avant DSP, anti-race radio_sub_resend, cycle Standby->Actif ADC SHARC) ; décalage relais VFO configurable dans tous les modes (DUP- / DUP+ / OFFSET via FUNCTION) + support mémoires DUP/SPLIT ; réglage direct du TG / CC / GRP-PRV / NAC / RAN / DG-ID / CAN en VFO via FUNCTION ; Motorola Basic Privacy (clés 1 à 255) par canal mémoire en DMR RF uniquement (RX + TX + éditeur Web USB) ; suppression des craquements VFO & Scan (fondu doux 5 ms DSP SHARC + anti-pop 8 ms + scan silencieux) ; correctif chargeur DC 13,8 V (kind 5, 2800 mA entrée / 192 mA charge poste allumé) et jauge batterie BP-272 calibrée 100 %. Mettez à jour APP.BIN, DSPPROG.BIN et BOOT.BIN.",
+  "notes": "Vrai mode Relais DMR Tier II universel (compatible Motorola DR3000/SLR, Hytera RD985, Tait, Retevis RT97, MMDVM duplex) activé automatiquement dès que DUP- / DUP+ / SPLIT est actif : réveil relais ETSI CSBK BS Outbound Activation (0x38) + écoute brève et verrouillage de l'horloge CACH descendante + vrai découpage TDMA 30 ms ON / 30 ms OFF dans le DSP SHARC (rampe douce 1,5 ms, 0 W sur le slot inactif) + sélecteur TS1/TS2 dans FUNCTION et dans les mémoires. Inclut aussi tous les ajouts v0.6.7 (décalage relais VFO tous modes, TG VFO, Motorola Basic Privacy par canal DMR RF, anti-craquement VFO/Scan, correctif chargeur DC 13,8 V / 100 % et correctif redémarrage à chaud). Mettez à jour APP.BIN et DSPPROG.BIN.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1202204,
+      "size": 1204512,
       "default": true
     },
     {
       "name": "DSPPROG.BIN",
       "url": "./firmware/DSPPROG.BIN",
-      "size": 59256,
+      "size": 59784,
       "default": true
     },
     {
       "name": "BOOT.BIN",
       "url": "./firmware/BOOT.BIN",
       "size": 85104,
-      "default": true
+      "default": false
     }
   ]
 }

@@ -38,6 +38,7 @@ static float h_tx[I_TAPS * K_MAX];
 static float x_tx[I_TAPS];      /* the ARM's last samples, [0] the newest */
 static int ph_tx;               /* 48 kHz frames since x_tx[0] came */
 static float y_tx;              /* this frame's frequency, the sample's units */
+static int tx_rf_on = 1;        /* 1: RF on; 0: DMR TDMA inactive slot (sentinel 0x8000) */
 
 static struct lp lp_i, lp_q;    /* the receiver's channel */
 static float pa, pb, pwr;
@@ -244,6 +245,12 @@ void link_tx_start(void)
   zero(x_tx, I_TAPS);
   ph_tx = 0;
   y_tx = 0.0f;
+  tx_rf_on = 1;
+}
+
+int link_tx_rf_on(void)
+{
+  return tx_rf_on;
 }
 
 static void play(int w);
@@ -277,7 +284,18 @@ static void play(int w)
     goto run;
   for (j = I_TAPS - 1; j > 0; j--)
     x_tx[j] = x_tx[j - 1];
-  x_tx[0] = newest ? (float)(w >> 16) : 0.0f;
+  if (newest) {
+    int raw = (w >> 16) & 0xFFFF;
+    if (raw == 0x8000) {
+      tx_rf_on = 0;
+      x_tx[0] = 0.0f;
+    } else {
+      tx_rf_on = 1;
+      x_tx[0] = (float)(raw >= 0x8000 ? raw - 0x10000 : raw);
+    }
+  } else {
+    x_tx[0] = 0.0f;
+  }
   ph_tx = 0;
 run:
   if (k_tx == 1) {

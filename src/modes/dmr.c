@@ -29,6 +29,7 @@
  * queued sent, the superframe finished with silence (to its F), then the
  * terminator with LC. */
 #include <string.h>
+#include "board.h"
 #include "modes.h"
 #include "dmr.h"
 #include "dmr_demod.h"
@@ -63,6 +64,40 @@ static int playing;             /* the timeslot played; -1 none */
 static int phase;               /* the timeslot of burst n: (n + phase) & 1 */
 static uint32_t burst_n;
 static uint32_t now;            /* samples since the start */
+
+/* Repeater downlink TDMA clock tracking (locked from BS_VOICE / BS_DATA CACH) */
+static volatile struct {
+    uint32_t ts1_ticks;         /* hardware ticks() when a TS1 BS burst finished */
+    uint32_t seen_ticks;        /* hardware ticks() of last BS burst */
+    uint32_t seq;               /* incremented on every BS burst */
+} dmr_bs;
+
+int dmr_bs_recent(uint32_t max_age_ms)
+{
+    uint32_t s = dmr_bs.seq;
+
+    if (!s)
+        return 0;
+    return (ticks() - dmr_bs.seen_ticks) <= max_age_ms * TICKS_PER_MS;
+}
+
+uint32_t dmr_bs_seq(void)
+{
+    return dmr_bs.seq;
+}
+
+uint32_t dmr_bs_slot_wait_ms(int want_ts, int tx_lead_ms)
+{
+    uint32_t period = 60u * TICKS_PER_MS;
+    uint32_t elapsed = (ticks() - dmr_bs.ts1_ticks) % period;
+    int32_t target_ms = (want_ts ? 30 : 0) + 18 - tx_lead_ms;
+
+    while (target_ms < 0)
+        target_ms += 60;
+    uint32_t target = (uint32_t)(target_ms % 60) * TICKS_PER_MS;
+    uint32_t wait_ticks = (target + period - elapsed) % period;
+    return wait_ticks / TICKS_PER_MS;
+}
 
 static void call_end(int ts)
 {
@@ -134,6 +169,13 @@ static void on_burst(void *ctx, const dmr_burst_t *b)
         phase = (int)((1 - n) & 1);
     }
     ts = (int)((n + (uint32_t)phase) & 1);
+    if (DMR_SYNC_IS_BS(b->sync)) {
+        uint32_t t = ticks();
+
+        dmr_bs.ts1_ticks = ts == 0 ? t : (t - 30u * TICKS_PER_MS);
+        dmr_bs.seen_ticks = t;
+        dmr_bs.seq++;
+    }
     s = &slots[ts];
 
     if (DMR_SYNC_IS_DATA(b->sync)) {
@@ -239,18 +281,24 @@ static uint32_t tx_dst = 91;     /* talkgroup / private ID */
 static uint8_t  tx_cc = 1;       /* colour code 0..15 */
 static uint8_t  tx_priv;         /* 0 group, 1 private */
 static uint8_t  tx_bp;           /* active TX Basic Privacy key (0 = clear) */
+static int      tx_rep;          /* snapshot of dmr_tx_repeater at tx_start */
+
+volatile int dmr_tx_repeater;    /* 0 simplex, 1 TDMA repeater voice, 2 CSBK 0x38 wake-up */
+int dmr_tx_lead_ms = 65;         /* TX turn-on + SHARC ring lead compensation (ms) */
 
 /* Active memory channel override (0 = VFO mode; BP is strictly channel-only) */
 static volatile uint8_t  mem_ovr;
 static volatile uint32_t mem_tg;
 static volatile uint8_t  mem_cc;
+static volatile uint8_t  mem_ts; /* 0 auto/VFO, 1 TS1, 2 TS2 */
 static volatile uint8_t  mem_priv;
 static volatile uint8_t  mem_bp_key;
 
-void dmr_set_mem_cfg(uint32_t tg, uint8_t cc, uint8_t priv, uint8_t bp_key)
+void dmr_set_mem_cfg(uint32_t tg, uint8_t cc, uint8_t ts, uint8_t priv, uint8_t bp_key)
 {
     mem_tg = tg;
     mem_cc = cc & 15u;
+    mem_ts = ts <= 2 ? ts : 0;
     mem_priv = priv ? 1 : 0;
     mem_bp_key = bp_key;
     mem_ovr = 1;
@@ -259,6 +307,7 @@ void dmr_set_mem_cfg(uint32_t tg, uint8_t cc, uint8_t priv, uint8_t bp_key)
 void dmr_clear_mem_cfg(void)
 {
     mem_ovr = 0;
+    mem_ts = 0;
     mem_bp_key = 0;
 }
 
@@ -267,9 +316,19 @@ uint8_t dmr_active_bp_key(void)
     return mem_ovr ? mem_bp_key : 0;
 }
 
+int dmr_tx_timeslot(void)
+{
+    if (mem_ovr && mem_ts >= 1 && mem_ts <= 2)
+        return mem_ts - 1;
+    struct settings s;
+    settings_get(&s);
+    return s.dmr_tx_ts ? 1 : 0;
+}
+
 #define TX_SRC  tx_src
 #define TX_DST  tx_dst
 #define TX_CC   tx_cc
+#define WAKEUP_BURSTS 4
 #define VOICE_HEADERS 3
 #define PERIOD 288              /* symbols: two slots, 60 ms */
 #define GUARD  12               /* before the burst: the CACH's place */
@@ -301,11 +360,29 @@ static void queue_next(uint8_t *out)
     q_n--;
 }
 
-/* the next burst: a voice LC header, voice A .. F, or the terminator */
+/* the next burst: CSBK wake-up (rep==2), voice LC header, voice A..F, or terminator */
 static void make_burst(void)
 {
     if (term) {                         /* the terminator was sent */
         done = 1;
+        return;
+    }
+    if (tx_rep == 2) {                  /* ETSI TS 102 361-2 BS Outbound Activation (CSBKO 0x38) */
+        if (seq >= WAKEUP_BURSTS) {
+            done = 1;
+            return;
+        }
+        uint8_t d[10] = {
+            0xB8, 0x00, 0x00, 0x00,
+            0xFF, 0xFF, 0xFF,
+            (uint8_t)(TX_SRC >> 16), (uint8_t)(TX_SRC >> 8), (uint8_t)TX_SRC,
+        };
+        uint8_t full[12];
+
+        dmr_crc_ccitt_make(d, DMR_MASK_CSBK, full);
+        dmr_burst_data(burst, full, TX_CC, DMR_DT_CSBK, DMR_SYNC_MS_DATA);
+        seq++;
+        dmr_stats.tx_bursts++;
         return;
     }
     if (ending && seq >= VOICE_HEADERS && (seq - VOICE_HEADERS) % 6 == 0 && !q_n) {
@@ -367,6 +444,7 @@ static void dmr_tx_start(void)
 
     settings_get(&s);
     tx_src = s.dmr_id;
+    tx_rep = dmr_tx_repeater;
     if (mem_ovr) {
         tx_dst = mem_tg ? mem_tg : (s.dmr_tx_tg ? s.dmr_tx_tg : 91u);
         tx_cc = mem_cc & 15u;
@@ -428,13 +506,20 @@ static int dmr_tx_sample(int16_t mic, int16_t out[LINK_TX_PER])
 
     if (a > dmr_stats.tx_peak)
         dmr_stats.tx_peak = a;
-    if (!ending)                        /* the audio after the end: not sent */
+    if (!ending && tx_rep != 2)         /* wake-up CSBK or post-stop: no voice encoding */
         encode(mic);
     for (int i = 0; i < LINK_TX_PER; i++) {
+        int active_slot = !tx_rep || (sym_i >= GUARD - 4 && sym_i < GUARD + 132 + 4);
         float hz = txmod_sample(&mod, next_symbol);
-        int d = (int)(hz * (32767.0f / LINK_DEV_FULL));
 
-        out[i] = (int16_t)(d > 32767 ? 32767 : d < -32767 ? -32767 : d);
+        if (!active_slot) {
+            /* DMR TDMA repeater mode: sentinel -32768 tells SHARC to ramp RF to 0 */
+            out[i] = (int16_t)-32768;
+        } else {
+            int d = (int)(hz * (32767.0f / LINK_DEV_FULL));
+
+            out[i] = (int16_t)(d > 32767 ? 32767 : d < -32767 ? -32767 : d);
+        }
     }
     return !done;
 }

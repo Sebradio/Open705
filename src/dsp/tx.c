@@ -76,6 +76,7 @@
 #define FM_LEVEL 0.25f
 #define PEAK 0.03f              /* SSB's and AM's peak until the ARM sends one */
 #define RAMP_N 240              /* 5 ms */
+#define TDMA_RAMP_N 72          /* 1.5 ms ETSI DMR TDMA burst ramp */
 
 /* The limiter (the ALC above) */
 #define LA_N 96                 /* the look-ahead: 2 ms */
@@ -110,6 +111,8 @@ static struct nco tone_b;
 static int was_on, mode_now;
 static int ramp;                /* 0..RAMP_N: the envelope's step */
 static float env;
+static int tdma_ramp = TDMA_RAMP_N;
+static float tdma_env = 1.0f;
 
 static struct lp lp_a;          /* the audio's low-pass (FM, AM) */
 static struct lp lp_i, lp_q;    /* SSB's */
@@ -252,6 +255,8 @@ static void tx_reset(int mode)
   dv = mode >= RX_DSTAR && mode <= RX_NXDN96;
   if (dv)
     link_tx_start();
+  tdma_ramp = TDMA_RAMP_N;
+  tdma_env = 1.0f;
 }
 
 /* FM: the carrier's phase advanced by @turns, the sample in *zi, *zq */
@@ -354,8 +359,16 @@ void tx_frame(int on, int mode, float mic, float *si, float *sq)
     zi = FM_LEVEL;
     break;
   default:                      /* the digital modes */
-    if (dv)
+    if (dv) {
+      int rf = link_tx_rf_on();
+      if (rf ? tdma_ramp < TDMA_RAMP_N : tdma_ramp > 0) {
+        tdma_ramp += rf ? 1 : -1;
+        tdma_env = 0.5f - 0.5f * cos_(PI * (float)tdma_ramp / (float)TDMA_RAMP_N);
+      }
       fm_phase(dv_sign * link_tx(a) / FS, &zi, &zq);
+      zi *= tdma_env;
+      zq *= tdma_env;
+    }
     break;
   }
   if (test == 3) {              /* the IF's test tone, in place of the mode */

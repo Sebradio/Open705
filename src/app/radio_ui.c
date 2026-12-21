@@ -1005,11 +1005,14 @@ static void func_item(int i, struct ui_func_item *it)
     }
     if (i == F_DV_TYPE) {
         struct settings s;
+        static char ts_v[12];
 
         settings_get(&s);
-        it->name = "APPEL";
-        it->value = s.dmr_tx_priv ? "PRIV" : "GROUP";
-        it->on = s.dmr_tx_priv != 0;
+        it->name = "TS/APP";
+        lv_snprintf(ts_v, sizeof ts_v, "TS%d %s", s.dmr_tx_ts ? 2 : 1,
+                    s.dmr_tx_priv ? "PRV" : "GRP");
+        it->value = ts_v;
+        it->on = (s.dmr_tx_ts != 0) || (s.dmr_tx_priv != 0);
         it->enabled = true;
         return;
     }
@@ -1166,10 +1169,15 @@ static void func_tapped(int tile)
     }
     if (i == F_DV_TYPE) {
         struct settings s;
+        int st;
 
         mem_clear_active();
         settings_get(&s);
-        s.dmr_tx_priv = !s.dmr_tx_priv;
+        /* Cycle: TS1 GRP -> TS2 GRP -> TS1 PRV -> TS2 PRV */
+        st = ((s.dmr_tx_priv ? 2 : 0) | (s.dmr_tx_ts ? 1 : 0));
+        st = (st + 1) & 3;
+        s.dmr_tx_ts = (uint8_t)(st & 1);
+        s.dmr_tx_priv = (uint8_t)((st >> 1) & 1);
         settings_set(&s);
         func_item(i, &it);
         ui_func_popup_set(tile, &it);
@@ -1998,8 +2006,9 @@ static void get(int bind, struct ui_value *v)
         uint8_t bp = m == RADIO_DMR ? dmr_active_bp_key() : 0;
 
         if (bp)
-            lv_snprintf(text, sizeof text, "%s \xC2\xB7 %s%s BP%u",
-                        keys[radio_ui_band_key(tuned())].name, mode_names[m], ds, (unsigned)bp);
+            lv_snprintf(text, sizeof text, "%s \xC2\xB7 %s%s TS%d BP%u",
+                        keys[radio_ui_band_key(tuned())].name, mode_names[m], ds,
+                        dmr_tx_timeslot() + 1, (unsigned)bp);
         else if (m == RADIO_DMR) {
             struct settings s;
             struct mem_chan mc;
@@ -2010,8 +2019,9 @@ static void get(int bind, struct ui_value *v)
                 tg = mc.tg;
             else
                 tg = s.dmr_tx_tg ? s.dmr_tx_tg : 91u;
-            lv_snprintf(text, sizeof text, "%s \xC2\xB7 DMR%s TG%lu",
-                        keys[radio_ui_band_key(tuned())].name, ds, (unsigned long)tg);
+            lv_snprintf(text, sizeof text, "%s \xC2\xB7 DMR%s TS%d TG%lu",
+                        keys[radio_ui_band_key(tuned())].name, ds,
+                        dmr_tx_timeslot() + 1, (unsigned long)tg);
         } else {
             lv_snprintf(text, sizeof text, "%s \xC2\xB7 %s%s",
                         keys[radio_ui_band_key(tuned())].name, mode_names[m], ds);

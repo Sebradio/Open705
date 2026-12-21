@@ -170,7 +170,15 @@ extern volatile int radio_hold, radio_held;
  * transmission is to end (the PTT let go, its time up) and it is set,
  * radio.c sets radio_tx_end and keeps the transmitter on until the task
  * clears radio_tx_hold (all sent), TX_TAIL_MAX_MS at most. */
-extern volatile int radio_tx_hold, radio_tx_end;
+extern volatile int radio_tx_hold, radio_tx_end, radio_tx_finished;
+/* DMR repeater TX hooks (registered by voc_cmd.c; NULL in BOOT.BIN) */
+struct radio_dmr_repeater_ops {
+    void     (*set_mode)(int rep_mode);         /* 0 simplex, 1 TDMA voice, 2 CSBK 0x38 wakeup */
+    int      (*bs_recent)(uint32_t max_age_ms);
+    uint32_t (*bs_seq)(void);
+    uint32_t (*slot_wait_ms)(void);
+};
+extern const struct radio_dmr_repeater_ops *radio_dmr_rep;
 extern int radio_tx_drive, radio_tx_power;
 extern int radio_tx_level;              /* byte 2 of the FM "58" word (stock 0x64) */
 /* MIC GAIN, percent (stock's default 50): byte 0 of the "58" word, 0..255,

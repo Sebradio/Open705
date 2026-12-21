@@ -106,6 +106,7 @@ struct settings {
     uint16_t nxdn_tx_tg;                /* 0 -> default 1, else 1..65535 */
     uint8_t nxdn_tx_ran;                /* 0 -> default 1, else RAN + 1 (1..64) */
     uint8_t m17_tx_can;                 /* 0..15 */
+    uint8_t dmr_tx_ts;                  /* 0 -> TS1, 1 -> TS2 (VFO repeater timeslot) */
 };
 
 /* the remote task, once the card is open: the newer good file, or the

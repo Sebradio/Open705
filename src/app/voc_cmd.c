@@ -301,7 +301,9 @@ static void link_run(void)
         if (t0 > link.rx_max)
             link.rx_max = t0;
     }
-    if (ring_mic.wr != ring_mic.rd) {
+    if (radio_tx_finished) {
+        ring_mic.rd = ring_mic.wr;
+    } else if (ring_mic.wr != ring_mic.rd) {
         static int16_t out[256 * LINK_TX_PER];
 
         if (!transmitting || ticks() - mic_last > TX_GAP_MS * TICKS_PER_MS) {
@@ -336,8 +338,14 @@ static void link_run(void)
             }
         }
         mic_last = ticks();
-        if (tx_sent == 2 && (int32_t)(ticks() - tx_off_at) >= 0)
+        if (tx_sent == 2 && (int32_t)(ticks() - tx_off_at) >= 0) {
             radio_tx_hold = 0;
+            radio_tx_finished = 1;
+            transmitting = 0;
+            tx_sent = 0;
+            ring_mic.rd = ring_mic.wr;
+            m->rx_start();              /* ready immediately for repeater CACH RX */
+        }
     } else if (transmitting && ticks() - mic_last > TX_GAP_MS * TICKS_PER_MS) {
         transmitting = 0;
         radio_tx_hold = 0;
@@ -727,8 +735,26 @@ int voc_tx_audio_level(void)
     return voc_tx_vu_lvl;
 }
 
+static void dmr_rep_set_mode(int rep_mode)
+{
+    dmr_tx_repeater = rep_mode;
+}
+
+static uint32_t dmr_rep_slot_wait_ms(void)
+{
+    return dmr_bs_slot_wait_ms(dmr_tx_timeslot(), dmr_tx_lead_ms);
+}
+
+static const struct radio_dmr_repeater_ops dmr_rep_ops = {
+    dmr_rep_set_mode,
+    dmr_bs_recent,
+    dmr_bs_seq,
+    dmr_rep_slot_wait_ms,
+};
+
 void voc_start(void)
 {
+    radio_dmr_rep = &dmr_rep_ops;
     voc_queue = xQueueCreate(QUEUE_LEN, sizeof(struct job));
     xTaskCreate(voc_task, "voc", VOC_STACK, 0, 1, &voc_handle);
     call_rx_frame = frame_in;
