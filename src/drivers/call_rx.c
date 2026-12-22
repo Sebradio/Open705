@@ -194,6 +194,15 @@ int call_rx_active(void)
     return now_call.active;
 }
 
+void call_rx_clear(void)
+{
+    begin_change();
+    if (now_call.active)
+        finish();
+    memset(&now_call, 0, sizeof now_call);
+    end_change();
+}
+
 uint32_t call_rx_get(struct call *out)
 {
     uint32_t s = seq;

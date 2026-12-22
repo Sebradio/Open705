@@ -99,6 +99,8 @@ const char *dvgw_group_name(int grp);
 const char *dvgw_state_name(enum dvgw_state s);
 
 /* Control (callable from GUI, PTT hook, or console) */
+void dvgw_enter_mode(void);             /* isolate & mute RF when opening MMDVM mode */
+void dvgw_exit_mode(void);              /* disconnect MMDVM and restore RF mode cleanly */
 int  dvgw_connect(int idx);
 void dvgw_disconnect(void);
 int  dvgw_set_tg(uint32_t tg);          /* unlink old TG (4000) & tune new DMR TG */

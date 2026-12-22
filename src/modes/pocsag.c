@@ -91,6 +91,17 @@ static int bch_fix(uint32_t *cw)
             return 1;
         }
     }
+    /* Try double-bit error correction (BCH(31,21) + parity has d_min = 6) */
+    for (int b1 = 0; b1 < 31; b1++) {
+        uint32_t c1 = w ^ (1u << b1);
+        for (int b2 = b1 + 1; b2 < 32; b2++) {
+            uint32_t cand = c1 ^ (1u << b2);
+            if (bch_syndrome(cand) == 0 && parity32(cand) == 0) {
+                *cw = cand;
+                return 1;
+            }
+        }
+    }
     return 0;
 }
 
@@ -167,8 +178,8 @@ struct pocsag_ch {
     uint16_t baud;
     float    spb;                       /* samples per bit at 24 kHz */
     float    phase;                     /* fractional bit clock 0..spb */
-    float    lpf;                       /* matched-ish 1-pole bit LPF */
-    float    dc;                        /* slow DC offset tracker */
+    float    lpf1, lpf2;                /* 2-pole cascaded bit LPF */
+    float    hi, lo;                    /* adaptive peak/trough slicer bounds */
     float    lpf_a;
     int      prev_bit;
     uint32_t shreg;                     /* 32-bit shift register */
@@ -206,8 +217,8 @@ static void handle_word(struct pocsag_ch *p, uint32_t cw)
     if (p->inv)
         cw = ~cw;
     if (p->word_idx == 16) {
-        /* Expect sync codeword at start of next batch (allow up to 2 bit errors) */
-        if (popcnt32(cw ^ POCSAG_SYNC) <= 2) {
+        /* Expect sync codeword at start of next batch (allow up to 3 bit errors) */
+        if (popcnt32(cw ^ POCSAG_SYNC) <= 3) {
             p->word_idx = 0;
             p->bad_batch = 0;
             pocsag_stats.syncs++;
@@ -224,6 +235,11 @@ static void handle_word(struct pocsag_ch *p, uint32_t cw)
 
     if (!bch_fix(&cw)) {
         pocsag_stats.bad_bch++;
+        /* Preserve 7-bit character alignment across the unrecoverable 20-bit word */
+        if (p->in_msg) {
+            p->acc_bits = (p->acc_bits + 20) % 7;
+            p->acc = 0;
+        }
         return;
     }
     pocsag_stats.words++;
@@ -261,14 +277,14 @@ static void feed_bit(struct pocsag_ch *p, int bit)
 {
     p->shreg = (p->shreg << 1) | (uint32_t)(bit & 1);
     if (!p->synced) {
-        if (popcnt32(p->shreg ^ POCSAG_SYNC) <= 1) {
+        if (popcnt32(p->shreg ^ POCSAG_SYNC) <= 2) {
             p->synced = 1;
             p->inv = 0;
             p->bit_cnt = 0;
             p->word_idx = 0;
             p->bad_batch = 0;
             pocsag_stats.syncs++;
-        } else if (popcnt32(p->shreg ^ POCSAG_SYNC_INV) <= 1) {
+        } else if (popcnt32(p->shreg ^ POCSAG_SYNC_INV) <= 2) {
             p->synced = 1;
             p->inv = 1;
             p->bit_cnt = 0;
@@ -289,8 +305,8 @@ static void ch_init(struct pocsag_ch *p, uint16_t baud)
     memset(p, 0, sizeof *p);
     p->baud = baud;
     p->spb = (float)LINK_RATE / (float)baud;
-    /* 1-pole LPF cut around 0.8 * baud */
-    p->lpf_a = (baud == 512) ? 0.12f : (baud == 1200) ? 0.25f : 0.45f;
+    /* 2-pole cascaded LPF tuned for clean eye opening at 24 kHz */
+    p->lpf_a = (baud == 512) ? 0.16f : (baud == 1200) ? 0.34f : 0.58f;
 }
 
 static void pocsag_rx_start(void)
@@ -307,15 +323,31 @@ static void pocsag_rx_samples(const int16_t *x, int n)
 
         for (int k = 0; k < 3; k++) {
             struct pocsag_ch *p = &ch[k];
-            p->lpf += p->lpf_a * (s - p->lpf);
-            p->dc += 0.0005f * (p->lpf - p->dc);
-            int bit = (p->lpf - p->dc) >= 0.0f ? 1 : 0;
+            p->lpf1 += p->lpf_a * (s - p->lpf1);
+            p->lpf2 += p->lpf_a * (p->lpf1 - p->lpf2);
+            float v = p->lpf2;
 
-            /* Soft edge-aligned clock recovery: align bit transitions to phase = 0.5*spb
-             * so sampling at phase >= spb lands dead-center in each bit. */
+            /* Fast-attack / slow-decay adaptive peak/trough slicer handles DC/freq offsets */
+            if (v > p->hi)
+                p->hi += 0.04f * (v - p->hi);
+            else
+                p->hi += 0.00025f * (v - p->hi);
+            if (v < p->lo)
+                p->lo += 0.04f * (v - p->lo);
+            else
+                p->lo += 0.00025f * (v - p->lo);
+
+            float thr = 0.5f * (p->hi + p->lo);
+            int bit = v >= thr ? 1 : 0;
+
+            /* Clamped symmetrical edge-aligned clock recovery (immune to bounce jumps) */
             if (bit != p->prev_bit) {
+                float err = 0.5f * p->spb - p->phase;
+                float lim = 0.30f * p->spb;
+                if (err > lim)  err = lim;
+                if (err < -lim) err = -lim;
                 p->prev_bit = bit;
-                p->phase += 0.20f * (0.5f * p->spb - p->phase);
+                p->phase += 0.18f * err;
             }
             p->phase += 1.0f;
             if (p->phase >= p->spb) {

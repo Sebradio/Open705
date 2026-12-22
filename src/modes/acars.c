@@ -50,7 +50,8 @@ static float h_flt[FLENO];
 static int   h_ready;
 static float in_i[FLEN], in_q[FLEN];
 static int   in_idx;
-static float msk_phi, msk_clk, msk_df;
+static float msk_phi, msk_clk, msk_df, msk_env;
+static float bp_x1, bp_x2, bp_y1, bp_y2; /* 1800 Hz Q=1.0 audio bandpass @ 24 kHz */
 static int   msk_s;
 static uint8_t outbits;
 static int   nbits;
@@ -264,7 +265,7 @@ static void store_msg_and_craft(const struct acars_msg *m)
         c.lon_e6 = m->lon_e6;
     }
     format(c.last_label, sizeof c.last_label, "%s", m->label);
-    format(c.last_text, sizeof c.last_text, "%.47s", m->text);
+    format(c.last_text, sizeof c.last_text, "%s", m->text);
     c.tick_ms = m->tick_ms;
     c.rx_count++;
     crafts[0] = c;
@@ -367,9 +368,9 @@ void acars_ingest_vdl2_avlc(uint32_t src_icao, uint32_t dst_icao,
     memset(&m, 0, sizeof m);
     m.src = is_gs ? AV_SRC_GSIF : AV_SRC_VDL2;
     m.icao = src_icao;
-    format(m.label, sizeof m.label, "%.3s", label ? label : "VDL");
+    format(m.label, sizeof m.label, "%s", label ? label : "VDL");
     if (text && text[0])
-        format(m.text, sizeof m.text, "%.95s", text);
+        format(m.text, sizeof m.text, "%s", text);
     else
         format(m.text, sizeof m.text, "-> %06lX", (unsigned long)(dst_icao & 0xFFFFFFu));
     m.has_pos = has_pos;
@@ -501,6 +502,8 @@ static void acars_rx_start(void)
     msk_phi = 0.0f;
     msk_clk = 0.0f;
     msk_df = 0.0f;
+    msk_env = 0.0f;
+    bp_x1 = bp_x2 = bp_y1 = bp_y2 = 0.0f;
     msk_s = 0;
     outbits = 0;
     nbits = 1;
@@ -517,8 +520,19 @@ static void acars_rx_feed(const int16_t *samples, int n)
     int mon_on = acars_audio_mon && radio.squelch_open && dv_pcm;
 
     for (int i = 0; i < n; i++) {
-        float in = (float)samples[i] * (1.0f / 16384.0f);
-        float s = TWO_PI_F * (1800.0f / (float)ACARS_FS) + msk_df;
+        float raw = (float)samples[i] * (1.0f / 16384.0f);
+        /* RBJ biquad bandpass f0=1800 Hz Q=1.0 @ 24 kHz (flat over 1200..2400 Hz MSK) */
+        float in = 0.1849999f * (raw - bp_x2) + 1.4523383f * bp_y1 - 0.6299982f * bp_y2;
+        bp_x2 = bp_x1;
+        bp_x1 = raw;
+        bp_y2 = bp_y1;
+        bp_y1 = in;
+
+        float ae = in < 0.0f ? -in : in;
+        msk_env += (ae > msk_env ? 0.02f : 0.001f) * (ae - msk_env);
+
+        const float s_nom = TWO_PI_F * (1800.0f / (float)ACARS_FS);
+        float s = s_nom + msk_df;
 
         if (mon_on) {
             if (++mon_dec >= 3) {
@@ -542,11 +556,12 @@ static void acars_rx_feed(const int16_t *samples, int n)
         if (++in_idx >= FLEN)
             in_idx = 0;
 
-        msk_clk += s;
-        if (msk_clk >= 1.5f * PI_F - 0.5f * s) {
+        /* Decouple symbol clock from noise-induced carrier PLL drift */
+        msk_clk += s_nom;
+        if (msk_clk >= 1.5f * PI_F - 0.5f * s_nom) {
             msk_clk -= 1.5f * PI_F;
 
-            int o = (int)((float)MFLTOVER * (msk_clk / s + 0.5f));
+            int o = (int)((float)MFLTOVER * (msk_clk / s_nom + 0.5f));
             if (o < 0) o = 0;
             if (o > MFLTOVER) o = MFLTOVER;
 
@@ -574,9 +589,14 @@ static void acars_rx_feed(const int16_t *samples, int n)
             putbit((msk_s & 2) ? -vo : vo);
             msk_s++;
 
-            msk_df = PLLC * msk_df + (1.0f - PLLC) * PLLG * dphi;
-            if (msk_df > 0.05f) msk_df = 0.05f;
-            if (msk_df < -0.05f) msk_df = -0.05f;
+            /* Decay PLL offset back to 0 during silence/noise so new bursts lock cleanly */
+            if (msk_env < 0.04f && fstate == ST_WSYN1) {
+                msk_df *= 0.90f;
+            } else {
+                msk_df = PLLC * msk_df + (1.0f - PLLC) * PLLG * dphi;
+                if (msk_df > 0.015f) msk_df = 0.015f;
+                if (msk_df < -0.015f) msk_df = -0.015f;
+            }
         }
     }
     if (mon_n > 0 && dv_pcm)

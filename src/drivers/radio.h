@@ -148,6 +148,8 @@ extern volatile int radio_want_audio;
 extern volatile int radio_want_net_mic;
 /* 1 while scanner is sweeping (keeps speaker muted between hits, zero crackle) */
 extern volatile int radio_scan_mute;
+/* 1 while MMDVM/network mode owns audio and PTT (RF completely isolated) */
+extern volatile int radio_rf_isolated;
 /* when non-NULL (MMDVM mode active), physical PTT calls this instead of keying RF PA */
 extern void (*volatile radio_net_tx_hook)(int on);
 /* every 10 ms or so: the requests above, the DSP's status words (the

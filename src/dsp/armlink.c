@@ -199,13 +199,15 @@ static void rates(void)
   }
 }
 
-/* the receive machine (rx.h): 12.5 kHz wide, NXDN48's 6.25, TETRA/VDL2 25 */
+/* the receive machine (rx.h): 12.5 kHz wide, NXDN48's 6.25, TETRA 25,
+   VDL2 21, POCSAG 16 (±4.5 kHz wide), ACARS 8.5 (AM-MSK) */
 static void link_rx_reset(const struct rx_setup *s)
 {
   float channel_hz = s->mode == RX_NXDN48 ? 6250.0f
                    : s->mode == RX_TETRA  ? 25000.0f
-                   : s->mode == RX_VDL2   ? 22000.0f
-                   : s->mode == RX_ACARS  ? 10000.0f
+                   : s->mode == RX_VDL2   ? 21000.0f
+                   : s->mode == RX_POCSAG ? 16000.0f
+                   : s->mode == RX_ACARS  ? 8500.0f
                    : 12500.0f;
 
   link_kind = s->mode == RX_ACARS ? 1 : s->mode == RX_VDL2 ? 2 : 0;
@@ -218,9 +220,9 @@ static void link_rx_reset(const struct rx_setup *s)
   lp_design(&lp_i, 0.5f * channel_hz);
   lp_copy(&lp_q, &lp_i);
   if (link_kind == 1)
-    agc_reset(0.1f);            /* fast AM AGC for ACARS bursts */
+    agc_reset(0.5f);            /* gentle AM AGC for ACARS bursts (no noise pumping) */
   else if (link_kind == 2)
-    agc_reset(0.05f);           /* fast I/Q AGC for VDL2 D8PSK bursts */
+    agc_reset(0.25f);           /* smooth I/Q AGC for VDL2 D8PSK bursts */
   pa = pb = pwr = am_e1 = am_h = 0.0f;
   iq_q_word = 0;
 }
@@ -235,17 +237,17 @@ static float link_rx(const struct rx_frame *f)
   b = lp_run(&lp_q, y);
   pwr = a * a + b * b;
   if (link_kind == 1) {
-    /* ACARS: AM envelope + DC blocker + AGC -> 24 kHz audio on LINK_TAG_RX */
+    /* ACARS: AM envelope + DC blocker + properly scaled AGC (AGC_REF=0.06 -> ~11.8k peak) */
     float e = sqrt_(pwr);
 
-    am_h = e - am_e1 + 0.996f * am_h;
+    am_h = e - am_e1 + 0.992f * am_h;
     am_e1 = e;
-    v = am_h * agc_gain(e) * 16384.0f;
+    v = am_h * agc_gain(e) * 196608.0f;
     if (dec_put(&d_rx, v, &v))
       link_out = sample_word(LINK_TAG_RX, v);
   } else if (link_kind == 2) {
-    /* VDL2: complex I/Q scaled identically by AGC -> 24 kHz (I, Q) pairs */
-    float g = agc_gain(sqrt_(pwr)) * 12288.0f;
+    /* VDL2: complex I/Q scaled identically by AGC (AGC_REF=0.06 -> ~7.9k RMS, +12 dB headroom) */
+    float g = agc_gain(sqrt_(pwr)) * 131072.0f;
     int got;
 
     got = dec_put(&d_rx, a * g, &v);

@@ -837,7 +837,8 @@ void dvgw_ui_build(lv_obj_t *root, void (*exit_rf)(void), void (*open_wifi)(void
     ui.last_wifi = -1;
     ui.last_vu = -1;
 
-    /* Intercept physical mic / BT PTT for safe 0W RF network TX! */
+    /* Strictly isolate MMDVM from RF immediately (even before connecting!) */
+    dvgw_enter_mode();
     radio_net_tx_hook = dvgw_tx_set;
 
     dvgw_status_get(&s);
@@ -1005,6 +1006,7 @@ void dvgw_ui_closed(void)
 {
     dvgw_tx_set(0);
     radio_net_tx_hook = 0;
+    dvgw_exit_mode();
     ui.root = 0;
     ui.ov = 0;
     ui.ov_kind = OV_NONE;

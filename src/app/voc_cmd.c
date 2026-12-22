@@ -239,12 +239,18 @@ static void link_run(void)
     uint32_t t0;
     int n;
 
-    if (m != link_mode) {               /* another mode: its receiver from the start */
+    if (m != link_mode) {               /* another mode: strictly isolate state & monitors */
+        if (link_mode == &dv_aprs)
+            aprs_audio_mon = 0;
+        if (link_mode == &dv_acars)
+            acars_audio_mon = 0;
         link_mode = m;
         transmitting = 0;
         radio_tx_hold = 0;
+        iq_hold_ok = 0;
         ring_rx.rd = ring_rx.wr;
         ring_mic.rd = ring_mic.wr;
+        call_rx_clear();
         if (m) {
             m->rx_start();
             link.mode = m->name;
@@ -747,7 +753,18 @@ void voc_feed_nxdn_frame(const uint8_t f33[33])
 
 void voc_set_rf_mute(int on)
 {
-    rf_mute = on ? 1 : 0;
+    int v = on ? 1 : 0;
+
+    if (v != rf_mute) {
+        rf_mute = v;
+        iq_hold_ok = 0;
+        ring_rx.rd = ring_rx.wr;
+        ring_mic.rd = ring_mic.wr;
+        if (v) {
+            aprs_audio_mon = 0;
+            acars_audio_mon = 0;
+        }
+    }
 }
 
 int voc_audio_level(void)

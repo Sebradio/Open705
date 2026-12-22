@@ -1477,10 +1477,12 @@ static void close_socket(int send_bye)
         sock = -1;
     }
     call_end();
-    voc_set_rf_mute(0);
-    if (saved_mode >= 0 && radio.mode != saved_mode) {
-        radio_request(radio.hz, saved_mode);
-        saved_mode = -1;
+    if (!radio_rf_isolated) {
+        voc_set_rf_mute(0);
+        if (saved_mode >= 0 && radio.mode != saved_mode) {
+            radio_request(radio.hz, saved_mode);
+            saved_mode = -1;
+        }
     }
 }
 
@@ -1764,7 +1766,8 @@ void dvgw_lost(void)
         sock = -1;
     }
     call_end();
-    voc_set_rf_mute(0);
+    if (!radio_rf_isolated)
+        voc_set_rf_mute(0);
     if (cur_idx >= 0)
         set_state(DVGW_WAIT_WIFI, "Wi-Fi coupe");
 }
@@ -1853,6 +1856,31 @@ const char *dvgw_state_name(enum dvgw_state s)
     case DVGW_ERROR:      return "ERREUR";
     default:              return "?";
     }
+}
+
+void dvgw_enter_mode(void)
+{
+    if (saved_mode < 0 && !radio_rf_isolated && !RADIO_MODE_DV(radio.mode))
+        saved_mode = radio.mode;
+    radio_rf_isolated = 1;
+    voc_set_rf_mute(1);
+    call_rx_clear();
+    if (!RADIO_MODE_DV(radio.mode))
+        radio_request(radio.hz ? radio.hz : 433450000u, RADIO_DMR);
+}
+
+void dvgw_exit_mode(void)
+{
+    int restore = saved_mode;
+
+    saved_mode = -1;
+    radio_rf_isolated = 0;
+    dvgw_tx_set(0);
+    dvgw_disconnect();
+    voc_set_rf_mute(0);
+    call_rx_clear();
+    if (restore >= 0 && radio.mode != restore)
+        radio_request(radio.hz, restore);
 }
 
 int dvgw_connect(int idx)

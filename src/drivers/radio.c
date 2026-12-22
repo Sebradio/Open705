@@ -1148,6 +1148,8 @@ int radio_rx_led(void)
 {
     if (sub_tx_sent || radio_tx_waking || !radio.rx)
         return 0;
+    if (radio_rf_isolated)
+        return call_rx_active();
     return RADIO_MODE_DV(radio.mode) ? call_rx_active() : radio.squelch_open;
 }
 
@@ -1606,7 +1608,7 @@ static void squelch(void)
      * timeslot of two, so the S-meter rose and fell with them and the
      * squelch came and went in the middle of an over [HW, the user,
      * 2026-12-12: "sometimes sound, sometimes none"]. */
-    if (radio_scan_mute) {
+    if (radio_scan_mute || (radio_rf_isolated && !RADIO_MODE_DV(radio.mode))) {
         open = 0;
     } else if (radio.sql >= 127 && radio.mode < RADIO_DV) {
         int t = (radio.sql - 127) * 16383 >> 7;
@@ -1924,6 +1926,7 @@ volatile int radio_want_nb = -1, radio_want_nr = -1, radio_want_notch = -1;
 volatile int radio_want_fcal = -1;
 volatile int radio_want_audio = -1;
 volatile int radio_want_net_mic = -1;
+volatile int radio_rf_isolated;
 void (*volatile radio_net_tx_hook)(int on);
 
 /* ------------------------------------------------------------ transmit */
@@ -2770,18 +2773,20 @@ static int tx_poll(void)
     static int ptt_rel_armed;
     static char rep_err[32];
 
-    if (radio_net_tx_hook) {
+    if (radio_net_tx_hook || radio_rf_isolated) {
         rep_st = 0;
         rep_tries = 0;
         radio_tx_waking = 0;
         ptt_rel_armed = 0;
-        if (ptt == 1) {
-            ptt_src = (PPR(5) & P5_MICPTT) ? 0 : 2;
-            bt_audio_words();
-            radio_net_tx_hook(1);
-        } else if (ptt == 0) {
-            ptt_src = -1;
-            radio_net_tx_hook(0);
+        if (radio_net_tx_hook) {
+            if (ptt == 1) {
+                ptt_src = (PPR(5) & P5_MICPTT) ? 0 : 2;
+                bt_audio_words();
+                radio_net_tx_hook(1);
+            } else if (ptt == 0) {
+                ptt_src = -1;
+                radio_net_tx_hook(0);
+            }
         }
         key_tx_want = 0;
         if (radio_tx.on) {              /* safety: never leave RF PA keyed in MMDVM mode */

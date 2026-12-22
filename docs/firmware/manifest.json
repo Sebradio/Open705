@@ -1,19 +1,19 @@
 {
-  "version": "v0.9.4-dac-init-fix",
-  "title": "Open705 by Sebradio v0.9.4 — Correctif définitif sensibilité RX au démarrage (DAC1/DAC2 & relais PA-A)",
+  "version": "v0.9.5-modes-isolation-vdl2",
+  "title": "Open705 by Sebradio v0.9.5 — Isolation MMDVM/RF & décodeurs POCSAG/VDL2/ACARS/APRS améliorés",
   "updated": "2026-12-22",
-  "notes": "Correctif définitif de la perte de sensibilité RX (~56 dB sur HF/VHF/UHF) après arrêt/marche court : impulsions étagées des relais PA-A avant l'initialisation des DAC1/DAC2 (codes 9/12/15 avec 1 ms de pause), ré-activation DAC1/DAC2 à chaque changement de bande, et rafraîchissement silencieux +700 ms / watchdog +2.5 s au démarrage.",
+  "notes": "Isolation stricte MMDVM <-> RF (sortie propre, coupure des moniteurs audio/call_rx/tampons entre modes). VDL2 optimisé x16.5 (138% CPU / 64% pertes -> 8.5% CPU / 0% pertes via table sinc précalculée + corrélation différentielle CFO-invariante, réception temps réel validée sur 136.875 MHz). Correctifs d'affichage %.Ns dans acars.c. POCSAG (alignement 7 bits préservé, BCH 2 bits, LPF 2 pôles, slicer adaptatif, canal 16 kHz), ACARS (passe-bande 1800 Hz, gel PLL sur bruit, AGC calibré) et APRS (passe-bande 1700 Hz + égalisation Mark/Space). Nécessite APP.BIN + DSPPROG.BIN.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1336376,
+      "size": 1335656,
       "default": true
     },
     {
       "name": "DSPPROG.BIN",
       "url": "./firmware/DSPPROG.BIN",
-      "size": 61948,
+      "size": 61984,
       "default": true
     },
     {

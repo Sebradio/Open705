@@ -430,6 +430,8 @@ static struct {
     float buf[AFSK_SPB];
     int   pos;
     float dc;
+    float bp_x1, bp_x2, bp_y1, bp_y2;   /* 1700 Hz Q=1.1 audio bandpass @ 24 kHz */
+    float em_avg, es_avg;               /* adaptive Mark/Space twist compensation */
     float phase;
     int   prev_tone;
     int   nrzi_prev;
@@ -506,7 +508,13 @@ static void aprs_rx_samples(const int16_t *x, int n)
         float s = (float)x[i];
         rx.dc += 0.01f * (s - rx.dc);
         float hp = s - rx.dc;
-        rx.buf[rx.pos] = hp;
+        /* RBJ biquad bandpass f0=1700 Hz Q=1.1 @ 24 kHz (passes Bell 202 1200/2200 Hz cleanly) */
+        float bp = 0.1636607f * (hp - rx.bp_x2) + 1.5097352f * rx.bp_y1 - 0.6726787f * rx.bp_y2;
+        rx.bp_x2 = rx.bp_x1;
+        rx.bp_x1 = hp;
+        rx.bp_y2 = rx.bp_y1;
+        rx.bp_y1 = bp;
+        rx.buf[rx.pos] = bp;
         rx.pos = (rx.pos + 1) % AFSK_SPB;
 
         if (mon) {
@@ -535,7 +543,15 @@ static void aprs_rx_samples(const int16_t *x, int n)
             is += v * cs[k];
             qs += v * ss[k];
         }
-        int tone = (im * im + qm * qm) >= (is * is + qs * qs) ? 1 : 0;
+        float pm = im * im + qm * qm;
+        float ps = is * is + qs * qs;
+        /* Slow adaptive twist equalization (handles FM pre-emphasis/de-emphasis imbalance) */
+        rx.em_avg += (pm > rx.em_avg ? 0.01f : 0.0005f) * (pm - rx.em_avg);
+        rx.es_avg += (ps > rx.es_avg ? 0.01f : 0.0005f) * (ps - rx.es_avg);
+        float ratio = (rx.em_avg > 1e3f && rx.es_avg > 1e3f) ? (rx.em_avg / rx.es_avg) : 1.0f;
+        if (ratio > 4.0f)  ratio = 4.0f;
+        if (ratio < 0.25f) ratio = 0.25f;
+        int tone = pm >= ps * ratio ? 1 : 0;
 
         if (tone != rx.prev_tone) {
             rx.prev_tone = tone;

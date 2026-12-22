@@ -62,6 +62,8 @@ static const uint32_t hdr_H[HDRFECLEN] = {
 static uint32_t hdr_synd[32];
 static float    lr_x[PREAMBLE_SYMS];
 static float    lr_denom;
+static float    pr_dcos[PREAMBLE_SYMS], pr_dsin[PREAMBLE_SYMS]; /* conj(e^{j*(pr[i]-pr[i-1])}) */
+static float    sinc_tab[64][6];        /* precomputed 6-tap Hann-windowed sinc table */
 static uint8_t  gf_exp[512];
 static uint8_t  gf_log[256];
 static uint8_t  rs_gen[RS_NROOTS + 1];  /* generator poly for RS(255,249) encoder */
@@ -69,6 +71,8 @@ static int      tables_ready;
 
 /* Demodulator ring & state */
 static float    iq_i[IQ_RING], iq_q[IQ_RING];
+static float    mf_i[5], mf_q[5];       /* 5-tap linear-phase matched filter ring */
+static int      mf_pos;
 static uint32_t iq_wr;
 static float    sclk;                   /* next symbol time (relative to iq_wr) */
 static float    prev_phi;
@@ -136,6 +140,38 @@ static void init_tables(void)
     for (int i = 0; i < PREAMBLE_SYMS; i++) {
         lr_x[i] = (float)i - mean;
         lr_denom += lr_x[i] * lr_x[i];
+    }
+
+    /* Precomputed differential preamble conjugates for fast CFO-invariant sync */
+    pr_dcos[0] = 1.0f;
+    pr_dsin[0] = 0.0f;
+    for (int i = 1; i < PREAMBLE_SYMS; i++) {
+        float dp = pr_phase[i] - pr_phase[i - 1];
+        pr_dcos[i] = vm_cos(dp);
+        pr_dsin[i] = -vm_sin(dp);
+    }
+
+    /* Precomputed 64-phase x 6-tap Hann-windowed sinc interpolation table */
+    for (int p = 0; p < 64; p++) {
+        float frac = (float)p * (1.0f / 64.0f);
+        float wsum = 0.0f;
+        for (int j = 0; j < 6; j++) {
+            float x = frac - (float)(j - 2);
+            float w;
+            if (x < 1e-5f && x > -1e-5f) {
+                w = 1.0f;
+            } else {
+                float px = PI_F * x;
+                float win = 0.5f * (1.0f + vm_cos(px * (1.0f / 3.0f)));
+                w = (vm_sin(px) / px) * win;
+            }
+            sinc_tab[p][j] = w;
+            wsum += w;
+        }
+        if (wsum > 1e-6f) {
+            for (int j = 0; j < 6; j++)
+                sinc_tab[p][j] /= wsum;
+        }
     }
 
     /* Header 1-bit error syndrome lookup table (bits 0..24) */
@@ -650,37 +686,58 @@ static void handle_bits_ready(void)
 
 /* ------------------------------------------------------------ D8PSK demodulator */
 
-/* 6-tap Hann-windowed sinc interpolation at offset `lag` samples behind iq_wr - 1.
- * Exact reconstruction for bandlimited VDL2 D8PSK (+-8.4 kHz) sampled at 24 kHz. */
+/* 6-tap Hann-windowed sinc interpolation using precomputed table (zero trig at runtime). */
 static void iq_interp(float lag, float *oi, float *oq)
 {
     int base = (int)lag;
     float frac = lag - (float)base;
-    float ri = 0.0f, rq = 0.0f, wsum = 0.0f;
+    int ph = (int)(frac * 64.0f + 0.5f);
+    if (ph >= 64) {
+        ph = 0;
+        base++;
+    } else if (ph < 0) {
+        ph = 0;
+    }
+    const float *h = sinc_tab[ph];
+    float ri = 0.0f, rq = 0.0f;
 
-    /* Taps k = -2..+3 relative to base; sample lag = base + k */
-    for (int k = -2; k <= 3; k++) {
-        float x = frac - (float)k;
-        float w;
-        if (x < 1e-5f && x > -1e-5f) {
-            w = 1.0f;
-        } else {
-            float px = PI_F * x;
-            float win = 0.5f * (1.0f + vm_cos(px * (1.0f / 3.0f)));
-            w = (vm_sin(px) / px) * win;
-        }
-        uint32_t idx = (iq_wr - 1u - (uint32_t)(base + k)) & (IQ_RING - 1u);
+    /* Taps k = -2..+3 relative to base */
+    uint32_t idx = (iq_wr - 1u - (uint32_t)(base - 2)) & (IQ_RING - 1u);
+    for (int j = 0; j < 6; j++) {
+        float w = h[j];
         ri += w * iq_i[idx];
         rq += w * iq_q[idx];
-        wsum += w;
+        idx = (idx - 1u) & (IQ_RING - 1u);
     }
-    if (wsum > 1e-6f) {
-        *oi = ri / wsum;
-        *oq = rq / wsum;
-    } else {
-        *oi = ri;
-        *oq = rq;
+    *oi = ri;
+    *oq = rq;
+}
+
+/* Ultra-fast CFO-invariant differential preamble correlation (0..1, zero atan2/sin/cos). */
+static float preamble_fast_corr(float end_lag)
+{
+    float prev_i = 0.0f, prev_q = 0.0f;
+    float acc_r = 0.0f, acc_i = 0.0f;
+    float e_sum = 0.0f;
+
+    for (int i = 0; i < PREAMBLE_SYMS; i++) {
+        float lag = end_lag + (float)(PREAMBLE_SYMS - 1 - i) * VDL2_SPS;
+        float re, im;
+        iq_interp(lag, &re, &im);
+        e_sum += re * re + im * im;
+        if (i > 0) {
+            float dr = re * prev_i + im * prev_q;
+            float di = im * prev_i - re * prev_q;
+            acc_r += dr * pr_dcos[i] - di * pr_dsin[i];
+            acc_i += dr * pr_dsin[i] + di * pr_dcos[i];
+        }
+        prev_i = re;
+        prev_q = im;
     }
+    if (e_sum < 0.02f)
+        return 0.0f;
+    float nrm = e_sum * ((float)(PREAMBLE_SYMS - 1) / (float)PREAMBLE_SYMS);
+    return (acc_r * acc_r + acc_i * acc_i) / (nrm * nrm + 1e-8f);
 }
 
 /* Evaluate 16-symbol preamble phase error with linear-regression freq offset */
@@ -717,7 +774,7 @@ static float preamble_error(float end_lag, float *out_ferr, float *out_last_phi)
         ferr += lr_x[i] * errvec[i];
     }
     ferr /= lr_denom;
-    if (ferr > 1.2f || ferr < -1.2f)    /* > ~2 kHz offset: reject false match */
+    if (ferr > 1.5f || ferr < -1.5f)    /* > ~2.5 kHz offset: reject false match */
         return 1000.0f;
 
     float err = 0.0f;
@@ -735,6 +792,9 @@ static void vdl2_rx_start(void)
     init_tables();
     memset(iq_i, 0, sizeof iq_i);
     memset(iq_q, 0, sizeof iq_q);
+    memset(mf_i, 0, sizeof mf_i);
+    memset(mf_q, 0, sizeof mf_q);
+    mf_pos = 0;
     iq_wr = 0;
     sclk = 0.0f;
     prev_phi = 0.0f;
@@ -748,18 +808,35 @@ static void vdl2_rx_start(void)
 /* Expects interleaved 24 kHz complex (I, Q) pairs: samples[2*k]=I, samples[2*k+1]=Q */
 static void vdl2_rx_feed(const int16_t *samples, int n)
 {
+    static const float mf_h[5] = { -0.04f, 0.24f, 0.60f, 0.24f, -0.04f };
     int pairs = n / 2;
 
     for (int k = 0; k < pairs; k++) {
-        iq_i[iq_wr & (IQ_RING - 1u)] = (float)samples[2 * k]     * (1.0f / 12288.0f);
-        iq_q[iq_wr & (IQ_RING - 1u)] = (float)samples[2 * k + 1] * (1.0f / 12288.0f);
+        float ri = (float)samples[2 * k]     * (1.0f / 8192.0f);
+        float rq = (float)samples[2 * k + 1] * (1.0f / 8192.0f);
+        mf_i[mf_pos] = ri;
+        mf_q[mf_pos] = rq;
+        float fi = 0.0f, fq = 0.0f;
+        for (int j = 0; j < 5; j++) {
+            int idx = (mf_pos - j + 5) % 5;
+            fi += mf_h[j] * mf_i[idx];
+            fq += mf_h[j] * mf_q[idx];
+        }
+        mf_pos = (mf_pos + 1) % 5;
+        iq_i[iq_wr & (IQ_RING - 1u)] = fi;
+        iq_q[iq_wr & (IQ_RING - 1u)] = fq;
         iq_wr++;
 
         if (state == 0) {
             if (iq_wr < 44u)
                 continue;
-            float ferr = 0.0f, lphi = 0.0f;
-            float e = preamble_error(3.0f, &ferr, &lphi);
+            /* Fast CFO-invariant differential gate: skips expensive atan2/unwrap on noise */
+            float fc = preamble_fast_corr(3.0f);
+            float e = 1000.0f;
+            if (fc > 0.30f) {
+                float ferr = 0.0f, lphi = 0.0f;
+                e = preamble_error(3.0f, &ferr, &lphi);
+            }
             err_hist[2] = err_hist[1];
             err_hist[1] = err_hist[0];
             err_hist[0] = e;
