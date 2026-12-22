@@ -631,27 +631,31 @@ static void on_kbd(lv_event_t *e)
 
 static void open_kbd(int mode, const char *title, const char *initial)
 {
+    int ph = lv_obj_get_height(u.root) - u.top;
+    if (ph < 180)
+        ph = 224;
+
     close_kbd();
     u.kbd_mode = mode;
 
-    u.kbd_panel = ui_box(u.root, 0, u.top, 480, 272 - u.top);
+    u.kbd_panel = ui_box(u.root, 0, u.top, 480, ph);
     lv_obj_set_style_bg_color(u.kbd_panel, ui_c(0x060A10), 0);
     lv_obj_set_style_bg_opa(u.kbd_panel, LV_OPA_COVER, 0);
 
     lv_obj_t *lbl = ui_text(u.kbd_panel, &ui_font_semi_12, UI_CYAN, title);
-    lv_obj_set_pos(lbl, 10, 4);
+    lv_obj_set_pos(lbl, 10, 2);
 
     u.kbd_ta = lv_textarea_create(u.kbd_panel);
-    lv_obj_set_pos(u.kbd_ta, 10, 22);
-    lv_obj_set_size(u.kbd_ta, 460, 34);
+    lv_obj_set_pos(u.kbd_ta, 10, 18);
+    lv_obj_set_size(u.kbd_ta, 460, 30);
     lv_textarea_set_one_line(u.kbd_ta, true);
     lv_textarea_set_max_length(u.kbd_ta, mode == 1 ? 40 : (mode == 2 ? 100 : 28));
     if (initial)
         lv_textarea_set_text(u.kbd_ta, initial);
 
     lv_obj_t *kb = lv_keyboard_create(u.kbd_panel);
-    lv_obj_set_pos(kb, 0, 62);
-    lv_obj_set_size(kb, 480, 272 - u.top - 62);
+    lv_obj_set_size(kb, 480, ph - 52);
+    lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
     ui_azerty_keyboard(kb);
     if (mode == 1)
         lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_NUMBER);

@@ -151,7 +151,7 @@ static int mic_sent = -1;               /* the MIC GAIN the 58 word last had (mi
  * flash's, when DSPPROG.BIN did not start) keeps stock's waits. */
 static void dsp_words(void)
 {
-    const uint32_t gap1 = dsp_from_sd ? 100 : 450, gap2 = dsp_from_sd ? 150 : 500;
+    const uint32_t gap1 = dsp_from_sd ? 250 : 450, gap2 = dsp_from_sd ? 300 : 500;
 
     static const uint32_t after_versions[] = { 0x12000000, 0x30000500, 0x3100CB33 };
     static const uint32_t state[] = {
@@ -1109,7 +1109,7 @@ static void mode_words(int mode, int band)
 }
 
 static volatile uint32_t sub_hz, sub_sent = 0xFFFFFFFF;
-static volatile int sub_tx, sub_tx_sent;   /* transmit, to the sub-CPU: asked, done */
+static volatile int sub_tx, sub_tx_sent = -1;   /* -1 forces RX regs 11..12 write at boot */
 
 /* Sub-CPU register 2: TEMP_PWS always, TDS (the TX LED, bit 1) while
  * transmitting, RDS (the RX LED, bit 0) while something is received
@@ -1785,11 +1785,14 @@ volatile int radio_sub_cmd = -1, radio_sub_reg = -1, radio_sub_val;
  * fpga/rtl/fp_freq.sv) has not heard it yet: so 1 Hz up once, then the
  * frequency again, and it gets two words, the last the right one. */
 static volatile int sub_resend;
+static uint32_t sub_resend_until;
 
 void radio_sub_resend(void)
 {
     sub_sent = 0xFFFFFFFFu;
+    sub_tx_sent = -1;
     sub_resend = 1;
+    sub_resend_until = 0;
 }
 
 void radio_sub_apply(void)
@@ -1816,22 +1819,34 @@ void radio_sub_apply(void)
         static int extspk_asked;
 
         if (!extspk_asked && sublink_stats()->received > 0) {     /* it is up */
-            uint8_t v = (uint8_t)((sub_tx_sent ? 1 : 0) | 4);
+            uint8_t v = (uint8_t)((sub_tx_sent == 1 ? 1 : 0) | 4);
 
             sublink_write(11, &v, 1);
             extspk_asked = 1;
         }
     }
     if (hz) {
-        if (sub_resend) {               /* shift now, back on the next call so sub re-sends LO + FP_* */
+        if (sub_tx) {                   /* never delay or shift a TX tune */
             sub_resend = 0;
+        } else if (sub_resend == 1) {
+            /* Step 1: send shifted freq and dwell 150 ms so STM32L051 sub-CPU
+             * definitely wakes from STOP and processes the change */
+            sub_resend = 2;
+            sub_resend_until = ticks() + 150 * TICKS_PER_MS;
             if (hz >= 25000000u)
                 hz = hz >= 26000000u ? hz - 1000001u : hz + 1000001u;
             else
                 hz++;
             v = hz;
+        } else if (sub_resend == 2) {
+            if ((int32_t)(ticks() - sub_resend_until) < 0)
+                hz = 0;                 /* hold shifted freq until dwell expires */
+            else {
+                sub_resend = 0;         /* Step 2: restore true freq + RX regs 11..12 */
+                sub_tx_sent = -1;
+            }
         }
-        if (hz != sub_sent) {
+        if (hz && hz != sub_sent) {
             for (int i = 4; i >= 0; i--) {
                 bcd[i] = (uint8_t)(v % 10 | (v / 10 % 10) << 4);
                 v /= 100;

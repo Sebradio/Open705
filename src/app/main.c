@@ -436,6 +436,8 @@ static void dsp_task(void *arg)
         /* the span left, else stock's in WFM: +-25 kHz */
         radio_scope_span(s.scope_khz ? s.scope_khz : 50);
         radio_scope_fix(s.scope_fix);
+        uint32_t boot_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+        int boot_lo_kicked = 0, boot_checked = 0;
         for (;;) {
             for (int k = 0; k < 5; k++) {      /* the paddle every 2 ms */
                 vTaskDelay(pdMS_TO_TICKS(2));
@@ -444,7 +446,37 @@ static void dsp_task(void *arg)
             radio_poll();
             scope_poll();
             play_poll();                /* experiment: DCR_PLAY (play_tx.c) */
-            call_rx_poll(xTaskGetTickCount() * portTICK_PERIOD_MS);
+            uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+            call_rx_poll(now_ms);
+
+            /* Boot RX self-heal:
+             * 1) At +700 ms: second STM32 LO refresh after sub-CPU wakeup from STOP
+             * 2) At +2500 ms: verify live SHARC S-meter and SSIF3 scope sweeps */
+            if (!boot_lo_kicked && (now_ms - boot_ms) >= 700u && !radio_tx.on) {
+                boot_lo_kicked = 1;
+                radio_sub_resend();
+            }
+            if (!boot_checked && (now_ms - boot_ms) >= 2500u && !radio_tx.on) {
+                int khz = radio.scope_khz ? radio.scope_khz : 50;
+                boot_checked = 1;
+                if (radio.smeter < 0) {
+                    LOGW("boot watchdog: no SHARC S-meter, reloading DSP + LO");
+                    if (dsp_reload(prog) == DSP_OK) {
+                        radio_restart(radio.hz, radio.mode);
+                        radio_sub_resend();
+                        scope_start();
+                        radio_scope_span(khz);
+                    }
+                } else if (scope_sweeps == 0 || scope_stats.words == 0) {
+                    LOGW("boot watchdog: no scope data (span %d kHz), kicking SSIF3", khz);
+                    scope_start();
+                    if (khz <= 10)
+                        radio_scope_span(50);
+                    radio_scope_span(khz);
+                }
+                LOGI("boot RX check: smeter=%x sweeps=%lu words=%lu",
+                     radio.smeter, (unsigned long)scope_sweeps, (unsigned long)scope_stats.words);
+            }
             /* what the dials did, into the settings: saved a few seconds
              * after the last change (settings_poll) */
             settings_get(&s);
