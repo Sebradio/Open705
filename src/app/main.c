@@ -450,10 +450,11 @@ static void dsp_task(void *arg)
             call_rx_poll(now_ms);
 
             /* Boot RX self-heal:
-             * 1) At +700 ms: second STM32 LO refresh after sub-CPU wakeup from STOP
-             * 2) At +2500 ms: verify live SHARC S-meter and SSIF3 scope sweeps */
+             * 1) At +700 ms: second STM32 LO refresh + quiet DAC1/DAC2 setup refresh
+             * 2) At +2500 ms: verify live SHARC S-meter, DAC floor, and SSIF3 scope sweeps */
             if (!boot_lo_kicked && (now_ms - boot_ms) >= 700u && !radio_tx.on) {
                 boot_lo_kicked = 1;
+                radio_rf_refresh();
                 radio_sub_resend();
             }
             if (!boot_checked && (now_ms - boot_ms) >= 2500u && !radio_tx.on) {
@@ -463,16 +464,24 @@ static void dsp_task(void *arg)
                     LOGW("boot watchdog: no SHARC S-meter, reloading DSP + LO");
                     if (dsp_reload(prog) == DSP_OK) {
                         radio_restart(radio.hz, radio.mode);
+                        radio_rf_refresh();
                         radio_sub_resend();
                         scope_start();
                         radio_scope_span(khz);
                     }
-                } else if (scope_sweeps == 0 || scope_stats.words == 0) {
-                    LOGW("boot watchdog: no scope data (span %d kHz), kicking SSIF3", khz);
-                    scope_start();
-                    if (khz <= 10)
-                        radio_scope_span(50);
-                    radio_scope_span(khz);
+                } else {
+                    if (radio.smeter < 0x38) {
+                        LOGW("boot watchdog: low RX floor (smeter=%x), refreshing DAC1/DAC2",
+                             radio.smeter);
+                        radio_rf_refresh();
+                    }
+                    if (scope_sweeps == 0 || scope_stats.words == 0) {
+                        LOGW("boot watchdog: no scope data (span %d kHz), kicking SSIF3", khz);
+                        scope_start();
+                        if (khz <= 10)
+                            radio_scope_span(50);
+                        radio_scope_span(khz);
+                    }
                 }
                 LOGI("boot RX check: smeter=%x sweeps=%lu words=%lu",
                      radio.smeter, (unsigned long)scope_sweeps, (unsigned long)scope_stats.words);

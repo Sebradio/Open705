@@ -58,28 +58,51 @@ void rf_pins(void)
     PM(3) &= ~0xE000;
 }
 
-/* What the stock firmware sends on the chain at power-on, before any band
- * [VM, decoded from the port-6 pins, 2026-12-10]: both frames zero; on each
- * DAC the codes 9, 12 and 15 (beyond the 8 channels: its set-up) with 00,
- * FF, FF, then every channel 0; then 24-bit "02 55 55" and, 30 ms later,
- * zero again. */
-void rf_init(void)
+/* DAC 1 and DAC 2 power-on / output-enable setup words (codes 9, 12 and 15
+ * with 00, FF, FF). On a short power-off/on cycle these serial DACs on the
+ * PA-A unit can wake up in power-down or glitch during relay switching,
+ * dropping RX sensitivity by ~56 dB across HF/VHF/UHF even when channel
+ * writes succeed [HW, 2026-12-22]. 1 ms spacing guarantees clean latching. */
+void rf_dac_setup(void)
 {
-    static const uint8_t zero[5], frame24_init[3] = { 0x02, 0x55, 0x55 };
-
-    rf_frame(RF_FRAME40, zero);
-    rf_frame(RF_FRAME24, zero);
     for (int d = RF_DAC1; d <= RF_DAC2; d++) {
         rf_dac(d, 8, 0x00);
+        delay_ms(1);
         rf_dac(d, 11, 0xFF);
+        delay_ms(1);
         rf_dac(d, 14, 0xFF);
+        delay_ms(1);
     }
+}
+
+/* What the stock firmware sends on the chain at power-on, before any band
+ * [VM, decoded from the port-6 pins, 2026-12-10]: both frames zero; all
+ * latching relays reset to V/UHF; on each DAC the codes 9, 12 and 15
+ * (beyond the 8 channels: its set-up) with 00, FF, FF, then every channel 0.
+ * Relay pulses are staggered and sent BEFORE DAC setup so energizing all 9
+ * PA-A coils at once cannot brown-out/reset DAC 1 & DAC 2. */
+void rf_init(void)
+{
+    static const uint8_t zero[5];
+    static const uint8_t lpf_lo_rst[3] = { 0x00, 0x00, 0x55 };  /* LPF 0..3 reset coils */
+    static const uint8_t lpf_hi_rst[3] = { 0x00, 0x55, 0x00 };  /* LPF 4..6 + TX/RX reset coils */
+    static const uint8_t vuhf_path[3]  = { 0x02, 0x00, 0x00 };  /* HF/V-UHF relay -> V/UHF */
+
+    delay_ms(20);                       /* PA/RF rails & DAC /CS settle after power-on */
+    rf_frame(RF_FRAME40, zero);
+    rf_frame(RF_FRAME24, zero);
+    rf_frame(RF_FRAME24, lpf_lo_rst);
+    delay_ms(15);
+    rf_frame(RF_FRAME24, lpf_hi_rst);
+    delay_ms(15);
+    rf_frame(RF_FRAME24, vuhf_path);
+    delay_ms(15);
+    rf_frame(RF_FRAME24, zero);
+    delay_ms(10);
+    rf_dac_setup();
     for (int d = RF_DAC1; d <= RF_DAC2; d++)
         for (int c = 0; c < 8; c++)
             rf_dac(d, c, 0);
-    rf_frame(RF_FRAME24, frame24_init);
-    delay_ms(30);
-    rf_frame(RF_FRAME24, zero);
 }
 
 void rf_rx_path(int vrxs, int urxs)

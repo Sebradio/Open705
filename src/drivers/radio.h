@@ -297,5 +297,7 @@ extern volatile int radio_tx_swr;
 /* the reference oscillator's trim, 0..0x1FF (radio.c, REFV) */
 extern int radio_ref;
 void radio_ref_trim(int v);
+/* quietly re-enable DAC 1 & DAC 2 setup codes and re-latch RX front-end (dsp_task only) */
+void radio_rf_refresh(void);
 
 #endif

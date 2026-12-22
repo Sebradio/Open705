@@ -635,7 +635,7 @@ static void switch_relays(int lpf, const uint8_t *rest)
 #define TX_DRIVE 0x00                   /* DAC 1 channel 0: the least drive */
 
 /* the receive set-up front_end() last sent, for transmit to go back to */
-static uint8_t rx_f40[5], rx_f24[3], rx_dac2[2];
+static uint8_t rx_f40[5], rx_f24[3], rx_dac2[2], rx_dac2_ch4 = 0xFF;
 
 /* The 40- and 24-bit frames, the DACs and RXS/VRXS/URXS for @band, at @hz */
 static void front_end(int band, uint32_t hz)
@@ -678,6 +678,7 @@ static void front_end(int band, uint32_t hz)
         rf_frame(RF_FRAME40, f40);
         rf_frame(RF_FRAME24, f24);
         switch_relays(band <= HF_TOP_BAND ? hf_lpf[band] : -1, f24);
+        rf_dac_setup();
         for (int c = 0; c < 8; c++)
             rf_dac(RF_DAC1, c, dac1[c]);
         for (int c = 0; c < 8; c++)
@@ -692,6 +693,30 @@ static void front_end(int band, uint32_t hz)
     memcpy(rx_f24, f24, sizeof rx_f24);
     rx_dac2[0] = ch2;
     rx_dac2[1] = ch3;
+    rx_dac2_ch4 = ch4;
+}
+
+/* Quietly re-enable DAC 1 & DAC 2 (setup codes 9, 12, 15) and re-latch the
+ * active RX front-end frames & DAC channels without touching relays or
+ * muting audio. Guards against any boot-time PA-A rail transient leaving
+ * DAC1/DAC2 powered down (~56 dB RX attenuation across HF/VHF/UHF). */
+void radio_rf_refresh(void)
+{
+    static const uint8_t dac1[8] = { TX_DRIVE, 0x00, 0x44, 0, 0, 0, 0, 0 };
+
+    if (!radio.rx || radio_tx.on || radio.band < 0)
+        return;
+    rf_dac_setup();
+    rf_frame(RF_FRAME40, rx_f40);
+    rf_frame(RF_FRAME24, rx_f24);
+    for (int c = 0; c < 8; c++)
+        rf_dac(RF_DAC1, c, dac1[c]);
+    for (int c = 0; c < 8; c++)
+        if (c < 2 || c > 4)
+            rf_dac(RF_DAC2, c, 0);
+    rf_dac(RF_DAC2, 2, rx_dac2[0]);
+    rf_dac(RF_DAC2, 3, rx_dac2[1]);
+    rf_dac(RF_DAC2, 4, rx_dac2_ch4);
 }
 
 /* ------------------------------------------------------------ the modes */

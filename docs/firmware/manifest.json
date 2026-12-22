@@ -1,13 +1,13 @@
 {
-  "version": "v0.9.1-meshcore-open705",
-  "title": "Open705 by Sebradio v0.9.1 — MeshCore Companion Wi-Fi AP+STA (Heltec V3 by F4JGF), ACARS & VDL2",
-  "updated": "2026-12-21",
-  "notes": "Correctif connexion TCP SimpleLink MeshCore (sl_Connect non-bloquant) + conversion frequence kHz->MHz. Ajout du firmware dedie Heltec V3 MeshCore v1.19.0 Open705 (by F4JGF) en double mode Wi-Fi simultane AP+STA (box maison + point d'acces direct autonome MeshCore-705 192.168.4.1:5000 + BLE + portail web port 80 + console USB permanente) et nouvel onglet WebSerial MeshCore (Heltec V3) dans l'interface GitHub Pages.",
+  "version": "v0.9.4-dac-init-fix",
+  "title": "Open705 by Sebradio v0.9.4 — Correctif définitif sensibilité RX au démarrage (DAC1/DAC2 & relais PA-A)",
+  "updated": "2026-12-22",
+  "notes": "Correctif définitif de la perte de sensibilité RX (~56 dB sur HF/VHF/UHF) après arrêt/marche court : impulsions étagées des relais PA-A avant l'initialisation des DAC1/DAC2 (codes 9/12/15 avec 1 ms de pause), ré-activation DAC1/DAC2 à chaque changement de bande, et rafraîchissement silencieux +700 ms / watchdog +2.5 s au démarrage.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1327424,
+      "size": 1336376,
       "default": true
     },
     {
@@ -19,7 +19,7 @@
     {
       "name": "BOOT.BIN",
       "url": "./firmware/BOOT.BIN",
-      "size": 88272,
+      "size": 86768,
       "default": true
     }
   ]
