@@ -9,7 +9,7 @@
 > *The tools and modifications in this repository were developed with the assistance of artificial intelligence for experimentation and sharing purposes.*
 > ***Disclaimer:** Use of these firmwares and tools is entirely at your own risk. The author of this repository cannot be held responsible for any misuse, malfunction, or hardware damage to your radio equipment.*
 # Open705
-(https://sebradio.github.io/Open705)
+(https://sebradio.github.io/Open705/?v=47375ac)
 
 [Français](README.fr.md) · [中文](README.md) · **[Web USB Flasher](https://sebradio.github.io/Open705/)** · **[Download](https://github.com/Sebradio/Open705/releases/latest)** · **[Installation guide](docs/install.md)** · [Upstream Open705](https://github.com/va3bpf/Open705)
 
