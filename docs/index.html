@@ -75,6 +75,9 @@
       <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="flash">
         Flasher USB &amp; Carte SD
       </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="sdinst">
+        Installation SD (1<sup>re</sup> fois)
+      </button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="mem">
         Mémoires &amp; Zones
       </button>
@@ -1051,6 +1054,125 @@
       </div>
     </section>
 
+    <!-- TAB: FIRST-TIME SD INSTALLER -->
+    <section id="panel-sdinst" class="tab-panel" role="tabpanel">
+      <div id="sdinst-fs-warn" class="alert alert-warn" hidden>
+        <strong>Écriture directe non disponible sur ce navigateur :</strong> vous pouvez quand même générer <code>705SDB40.dat</code>, <code>FPGA.BIN</code> et télécharger l'archive ZIP complète prête à copier sur votre carte SD (ou ouvrez cette page dans Chrome / Edge).
+      </div>
+
+      <div class="alert alert-info" style="margin-bottom:14px">
+        <strong>Installation 100 % locale :</strong> le fichier officiel Icom (<code>705E140.dat</code> / <code>705J140.dat</code>) est traité uniquement dans la mémoire de votre navigateur et <strong>ne quitte jamais votre ordinateur</strong>. Aucun outil (Python, WSL, compilateur) n'est nécessaire.
+        <div id="sdinst-pkg-summary" class="small muted" style="margin-top:6px">Chargement de la version Open705…</div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Step 1: Backup -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>1. Sauvegarder avant de commencer</h2>
+              <p class="muted">Avant toute mise à jour, mettez vos données existantes à l'abri.</p>
+            </div>
+          </div>
+
+          <ol class="small" style="padding-left:18px;margin:0 0 12px;line-height:1.6">
+            <li>Sur la radio (version <strong>1.40</strong> ou <strong>1.41</strong>) : <code>SET &gt; Others &gt; Information &gt; Version</code>.</li>
+            <li>Sauvegardez vos réglages Icom : <code>SET &gt; SD Card &gt; Save Setting</code>.</li>
+            <li>Éteignez la radio et insérez sa carte SD (<strong>FAT32</strong>) dans le PC.</li>
+          </ol>
+
+          <div class="row-inline" style="flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <button type="button" id="btn-sdinst-backup-zip" class="btn btn-ghost">Sauvegarder la SD (ZIP)</button>
+            <button type="button" id="btn-sdinst-backup-dir" class="btn btn-ghost">Copier la SD vers un dossier…</button>
+          </div>
+          <div id="sdinst-bkp-status" class="small muted" style="margin-bottom:10px">Sauvegarde facultative sur carte vierge, recommandée si la carte contient déjà des fichiers.</div>
+
+          <div class="alert alert-warn small" style="margin-bottom:10px">
+            <strong>Attention (matériel) :</strong> cette sauvegarde ne protège que la <strong>carte SD</strong>, pas la mémoire flash / EEPROM interne de l'IC-705 (<code>IC704_ARM.bin</code>, <code>IC705_EEPROM.bin</code>, <code>IC706_EEPROM.bin</code>). Pour une sauvegarde matérielle complète, voir le <a href="https://github.com/Sebradio/Open705/blob/main/docs/install.md#1-back-up-the-radio" target="_blank" rel="noopener noreferrer">guide officiel (ic705-backup-firmware)</a>.
+          </div>
+
+          <label class="small" style="display:flex;align-items:flex-start;gap:8px;cursor:pointer">
+            <input type="checkbox" id="sdinst-ack-backup" style="margin-top:3px">
+            <span>J'ai sauvegardé mes réglages / ma carte SD, ma batterie est chargée (ou alimentation DC stable) et je comprends que l'installation modifie le bootstrap (64 Ko).</span>
+          </label>
+        </article>
+
+        <!-- Step 2: Official .dat -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>2. Firmware officiel Icom</h2>
+              <p class="muted">Téléchargez <code>705E140.dat</code> (Export) ou <code>705J140.dat</code> (Japon) depuis le site d'Icom, puis sélectionnez-le ici.</p>
+            </div>
+          </div>
+
+          <div style="margin-bottom:12px">
+            <input type="file" id="sdinst-dat-file" accept=".dat,.DAT" class="input-text" style="width:100%">
+          </div>
+          <div id="sdinst-dat-status" class="small muted" style="margin-bottom:14px">Aucun fichier sélectionné.</div>
+
+          <div class="card-head" style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.08)">
+            <div>
+              <h2>3. Préparer &amp; copier les 6 fichiers</h2>
+              <p class="muted">Installe directement vos 3 fichiers Open705 (<code>BOOT.BIN</code>, <code>APP.BIN</code>, <code>DSPPROG.BIN</code>) + <code>FPGA.BIN</code> + <code>705SDB40.dat</code> + <code>705E140.dat</code>.</p>
+            </div>
+          </div>
+
+          <div class="row-inline" style="flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <button type="button" id="btn-sdinst-write-sd" class="btn btn-primary" disabled>Préparer &amp; copier sur la carte SD</button>
+            <button type="button" id="btn-sdinst-dl-zip" class="btn btn-ghost" disabled>Télécharger en ZIP</button>
+          </div>
+          <div class="row-inline" style="flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <button type="button" id="btn-sdinst-dl-sdb" class="btn btn-ghost btn-sm" disabled>Télécharger 705SDB40.dat seul</button>
+            <button type="button" id="btn-sdinst-dl-fpga" class="btn btn-ghost btn-sm" disabled>Télécharger FPGA.BIN seul</button>
+          </div>
+
+          <div class="progress-head small">
+            <span id="sdinst-prog-label" class="muted">En attente</span>
+            <span id="sdinst-prog-pct" class="mono">0 %</span>
+          </div>
+          <div class="progress-track" style="margin-bottom:10px">
+            <div id="sdinst-prog-fill" class="progress-fill" style="width:0%"></div>
+          </div>
+          <div id="sdinst-out-status" class="small"></div>
+        </article>
+      </div>
+
+      <div class="grid-2" style="margin-top:14px">
+        <!-- Step 4: Radio checklist -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>4. Activer Open705 sur la radio (1 seule fois)</h2>
+              <p class="muted">À faire une fois la carte SD remise dans l'IC-705.</p>
+            </div>
+          </div>
+          <ol class="small" style="padding-left:18px;margin:0;line-height:1.7">
+            <li>Batterie pleine (ou DC stable), insérez la carte SD et allumez l'IC-705.</li>
+            <li>Allez dans <code>SET &gt; SD Card &gt; Firmware Update</code>, choisissez <strong><code>705SDB40.dat</code></strong> et validez. <em>Ne touchez à rien pendant la mise à jour.</em></li>
+            <li>Une fois redémarré sur Icom, éteignez le poste et <strong>débranchez tout câble USB / DC</strong>.</li>
+            <li><strong>Appui court sur POWER</strong> → <strong>Open705 démarre !</strong></li>
+            <li><strong>Test de secours :</strong> éteignez puis rallumez en <strong>maintenant POWER 0,5 s</strong> → le <strong>firmware Icom d'origine</strong> démarre.</li>
+            <li><em>Retour 100 % d'origine :</em> <code>SET &gt; SD Card &gt; Firmware Update</code> → choisissez <strong><code>705E140.dat</code></strong>.</li>
+          </ol>
+          <p class="small muted" style="margin:10px 0 0">
+            <strong>Rappel câbles :</strong> après avoir quitté le firmware Icom avec un câble USB ou DC branché, débranchez les deux avant de rallumer pour repasser sous Open705.
+          </p>
+        </article>
+
+        <!-- Local log -->
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h2>Journal de préparation locale</h2>
+              <p class="muted">Contrôles MD5, SHA-256 et opérations effectuées sur ce PC.</p>
+            </div>
+          </div>
+          <pre id="sdinst-log" class="terminal mono" style="min-height:180px;max-height:240px"></pre>
+        </article>
+      </div>
+    </section>
+
     <!-- TAB 3: USB CONSOLE -->
     <section id="panel-console" class="tab-panel" role="tabpanel">
       <article class="card">
@@ -1086,5 +1208,6 @@
   </div>
 
   <script src="./app.js?v=10"></script>
+  <script src="./installer.js?v=1"></script>
 </body>
 </html>
