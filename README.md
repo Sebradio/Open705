@@ -9,9 +9,8 @@
 > *The tools and modifications in this repository were developed with the assistance of artificial intelligence for experimentation and sharing purposes.*
 > ***Disclaimer:** Use of these firmwares and tools is entirely at your own risk. The author of this repository cannot be held responsible for any misuse, malfunction, or hardware damage to your radio equipment.*
 # Open705
-(https://sebradio.github.io/Open705/?v=47375ac)
 
-[Français](README.fr.md) · [中文](README.md) · **[Web USB Flasher](https://sebradio.github.io/Open705/)** · **[Download](https://github.com/Sebradio/Open705/releases/latest)** · **[Installation guide](docs/install.md)** · [Upstream Open705](https://github.com/va3bpf/Open705)
+[Français](README.fr.md) · **[Web Tool (SD Installer & USB Flasher)](https://sebradio.github.io/Open705/)** · **[IC-705 Simulator](https://github.com/Sebradio/Open705/tree/main/tools/simulator)** · **[Download](https://github.com/Sebradio/Open705/releases/latest)** · **[Installation guide](docs/install.md)** · [Upstream Open705](https://github.com/va3bpf/Open705)
 
 Open705 is open-source replacement firmware for the Icom IC-705. It covers
 every programmable part of the radio: the ARM application, the SHARC DSP
@@ -75,8 +74,11 @@ card as `FPGATEST.BIN` to use it; if it fails to load, the stock
 
 ## Download and install
 
+* **Portail Web (Installation SD 1<sup>re</sup> fois + Flasher USB / Mémoires / MMDVM / APRS / MeshCore)** : **[https://sebradio.github.io/Open705/](https://sebradio.github.io/Open705/)** *(100 % local dans Chrome / Edge — aucun fichier Icom envoyé)*
+* **Simulateur graphique IC-705 (QEMU local, Windows/WSL2 & Linux)** : **[https://github.com/Sebradio/Open705/tree/main/tools/simulator](https://github.com/Sebradio/Open705/tree/main/tools/simulator)** *(tester `705SDB40.dat`, `Open705-SD-install.zip`, `BOOT.BIN` et `APP.BIN` sans risque avant de flasher)*
+
 Each version's programs are on the
-[Releases](https://github.com/va3bpf/Open705/releases) page.
+[Releases](https://github.com/Sebradio/Open705/releases) page.
 
 **Back up the radio first**: its main flash and its two EEPROMs, which
 hold this radio's calibration. Only the bootstrap of the main flash
