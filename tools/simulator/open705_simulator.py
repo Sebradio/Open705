@@ -94,8 +94,9 @@ if sys.platform == "win32":
             if "705SDB" in fw.upper() and "--press" not in cmd:
                 extra = ["--press", "0.05"]
             idx = cmd.index("ic705_emu.py")
-            tail = cmd[idx:] + extra
+            tail = ["python3"] + cmd[idx:] + extra
             cmd = ["wsl"] + (["-d", DISTRO] if DISTRO else []) + ["--cd", EMU_DIR, "--exec", "env", "RZA1H_USB_CABLE=0"] + tail
+        # On Windows, keep the exact ic705_panel.py path and avoid passing cwd=UNC path
         return _orig_popen(cmd, *args, **kwargs)
     subprocess.Popen = _patched_popen
 
