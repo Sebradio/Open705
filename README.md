@@ -1,3 +1,12 @@
+> **Avertissement & Remerciements / Disclaimer & Credits**
+>
+> Ce dépôt est un fork expérimental basé sur le travail initial d'**Open705** — un grand merci à son créateur et aux contributeurs d'origine pour la qualité de leur travail de départ.
+> Les outils et modifications présentés ici ont été développés avec l'assistance de l'intelligence artificielle, à des fins d'expérimentation et de partage.
+> **Responsabilité :** L'utilisation de ces firmwares et outils se fait entièrement à vos propres risques. L'auteur de ce dépôt ne saurait être tenu responsable d'un mauvais usage, d'un dysfonctionnement ou de toute détérioration de votre équipement radio.
+>
+> *This repository is an experimental fork based on the original **Open705** project — many thanks to its creator and original contributors for their foundational work.*
+> *The tools and modifications in this repository were developed with the assistance of artificial intelligence for experimentation and sharing purposes.*
+> ***Disclaimer:** Use of these firmwares and tools is entirely at your own risk. The author of this repository cannot be held responsible for any misuse, malfunction, or hardware damage to your radio equipment.*
 # Open705 — Icom IC-705 开源固件
 
 [English](README.en.md) · **[下载](https://github.com/va3bpf/Open705/releases/latest)** · **[安装手册](docs/install.zh.md)** · [支持这个项目](#支持这个项目)
