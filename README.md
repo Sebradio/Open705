@@ -1,4 +1,5 @@
-> **Avertissement & Remerciements / Disclaimer & Credits**
+> [!WARNING]
+> **⚠️ Avertissement & Remerciements / Disclaimer & Credits ⚠️**
 >
 > Ce dépôt est un fork expérimental basé sur le travail initial d'**Open705** — un grand merci à son créateur et aux contributeurs d'origine pour la qualité de leur travail de départ.
 > Les outils et modifications présentés ici ont été développés avec l'assistance de l'intelligence artificielle, à des fins d'expérimentation et de partage.
