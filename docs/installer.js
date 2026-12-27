@@ -548,6 +548,7 @@
     const btnDlZip = $("btn-sdinst-dl-zip");
     const btnDlSdb = $("btn-sdinst-dl-sdb");
     const btnDlFpga = $("btn-sdinst-dl-fpga");
+    const missingHint = $("sdinst-missing-hint");
     const pkgSummary = $("sdinst-pkg-summary");
 
     const hasDirPicker = typeof window.showDirectoryPicker === "function";
@@ -595,6 +596,26 @@
       btnDlZip.disabled = !ok;
       btnDlSdb.disabled = !datBytes;
       btnDlFpga.disabled = !datBytes;
+      if (missingHint) {
+        if (ok) {
+          missingHint.innerHTML = "<span style=\"color:var(--green)\">✓ Prêt : cliquez sur <strong>Télécharger le ZIP complet (6 fichiers)</strong> ou <strong>Copier sur la carte SD</strong>.</span>";
+        } else {
+          const miss = [];
+          if (!datBytes) miss.push("sélectionnez votre fichier <code>705E140.dat</code> (étape 2)");
+          if (!ackCheck.checked) miss.push("cochez la case de confirmation (étape 1)");
+          missingHint.innerHTML = "Pour activer les boutons principaux : " + miss.join(" et ") + ".";
+        }
+      }
+    }
+
+    async function fetchWithTimeout(url, timeoutMs) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs || 20000);
+      try {
+        return await fetch(url, { cache: "no-store", signal: ctrl.signal });
+      } finally {
+        clearTimeout(timer);
+      }
     }
 
     async function pickSdRoot() {
@@ -775,7 +796,7 @@
       if (builtCache) return builtCache;
 
       setProgress(30, "Téléchargement de hook.bin…");
-      const hookRes = await fetch("./firmware/hook.bin?ts=" + Date.now(), { cache: "no-store" });
+      const hookRes = await fetchWithTimeout("./firmware/hook.bin?ts=" + Date.now(), 20000);
       if (!hookRes.ok) throw new Error("Impossible de charger firmware/hook.bin (HTTP " + hookRes.status + ").");
       const hookU8 = new Uint8Array(await hookRes.arrayBuffer());
       const hookSha = await sha256Hex(hookU8);
@@ -796,13 +817,16 @@
       const fpgaSha = await sha256Hex(fpga.data);
       log("FPGA.BIN extrait : " + fpga.data.length + " o (tag " + fpga.tag + (fpgaSha ? ", SHA-256 " + fpgaSha.slice(0, 12) + "…" : "") + ")");
 
-      setProgress(70, "Chargement des 3 fichiers Open705…");
-      const mRes = await fetch("./firmware/manifest.json?ts=" + Date.now(), { cache: "no-store" });
+      setProgress(68, "Lecture de manifest.json…");
+      const mRes = await fetchWithTimeout("./firmware/manifest.json?ts=" + Date.now(), 20000);
       if (!mRes.ok) throw new Error("Impossible de charger firmware/manifest.json (HTTP " + mRes.status + ").");
       const manifest = await mRes.json();
+      const files = manifest.files || [];
       const openFiles = [];
-      for (const f of manifest.files || []) {
-        const res = await fetch(f.url + "?ts=" + Date.now(), { cache: "no-store" });
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        setProgress(70 + i * 5, "Téléchargement de " + f.name + " (" + (i + 1) + "/" + files.length + ")…");
+        const res = await fetchWithTimeout(f.url + "?ts=" + Date.now(), 20000);
         if (!res.ok) throw new Error("Téléchargement impossible : " + f.name + " (HTTP " + res.status + ").");
         const buf = new Uint8Array(await res.arrayBuffer());
         openFiles.push({ name: f.name, data: buf });
@@ -814,14 +838,16 @@
 
       const sdbName = "705SDB40.dat";
       builtCache = { patched, fpga, sdbName, openFiles, sdbSha, fpgaSha, version: manifest.version || "" };
+      setProgress(85, "Tous les fichiers sont prêts");
       return builtCache;
     }
 
     async function writeAllToSd() {
       try {
         btnWriteSd.disabled = true;
-        const b = await ensureBuilt();
+        // Request SD folder FIRST while the user click gesture is still fresh (Chrome/Edge)
         const rootDir = await pickSdRoot();
+        const b = await ensureBuilt();
 
         const plan = [
           ...b.openFiles.map((f) => ({ path: "IC-705/" + f.name, data: f.data })),
@@ -887,9 +913,14 @@
       try {
         const b = await ensureBuilt();
         triggerDownload(b.patched.data, b.sdbName);
+        setProgress(100, b.sdbName + " téléchargé");
+        outStatus.innerHTML =
+          "<span style=\"color:var(--green)\">✓ <code>" + b.sdbName + "</code> (" + fmtSize(b.patched.data.length) +
+          ") téléchargé. Placez-le dans <code>\\IC-705\\Firmware\\</code> (ou utilisez le ZIP complet).</span>";
         log("Téléchargement individuel : " + b.sdbName);
       } catch (e) {
         outStatus.innerHTML = "<span style=\"color:var(--red)\">✗ Erreur : " + e.message + "</span>";
+        log("ERREUR : " + e.message);
       }
     });
 
@@ -897,12 +928,18 @@
       try {
         const b = await ensureBuilt();
         triggerDownload(b.fpga.data, "FPGA.BIN");
+        setProgress(100, "FPGA.BIN téléchargé");
+        outStatus.innerHTML =
+          "<span style=\"color:var(--green)\">✓ <code>FPGA.BIN</code> (" + fmtSize(b.fpga.data.length) +
+          ") téléchargé. Placez-le dans <code>\\IC-705\\</code> (ou utilisez le ZIP complet).</span>";
         log("Téléchargement individuel : FPGA.BIN");
       } catch (e) {
         outStatus.innerHTML = "<span style=\"color:var(--red)\">✗ Erreur : " + e.message + "</span>";
+        log("ERREUR : " + e.message);
       }
     });
 
+    updateReadyState();
     log("Prêt. Tout le traitement du firmware Icom s'exécute 100 % localement dans votre navigateur.");
   }
 

@@ -1118,10 +1118,14 @@
             </div>
           </div>
 
-          <div class="row-inline" style="flex-wrap:wrap;gap:8px;margin-bottom:10px">
-            <button type="button" id="btn-sdinst-write-sd" class="btn btn-primary" disabled>Préparer &amp; copier sur la carte SD</button>
-            <button type="button" id="btn-sdinst-dl-zip" class="btn btn-ghost" disabled>Télécharger en ZIP</button>
+          <div class="row-inline" style="flex-wrap:wrap;gap:8px;margin-bottom:6px">
+            <button type="button" id="btn-sdinst-dl-zip" class="btn btn-primary" disabled>Télécharger le ZIP complet (6 fichiers)</button>
+            <button type="button" id="btn-sdinst-write-sd" class="btn btn-ghost" disabled>Copier directement sur la carte SD</button>
           </div>
+          <div id="sdinst-missing-hint" class="small muted" style="margin-bottom:10px"></div>
+          <p class="small muted" style="margin:0 0 8px">
+            Le ZIP prêt à décompresser à la racine de la carte SD FAT32 contient : <code>IC-705/BOOT.BIN</code>, <code>APP.BIN</code>, <code>DSPPROG.BIN</code>, <code>FPGA.BIN</code>, <code>Firmware/705SDB40.dat</code> et <code>Firmware/705E140.dat</code>.
+          </p>
           <div class="row-inline" style="flex-wrap:wrap;gap:8px;margin-bottom:10px">
             <button type="button" id="btn-sdinst-dl-sdb" class="btn btn-ghost btn-sm" disabled>Télécharger 705SDB40.dat seul</button>
             <button type="button" id="btn-sdinst-dl-fpga" class="btn btn-ghost btn-sm" disabled>Télécharger FPGA.BIN seul</button>
@@ -1208,6 +1212,6 @@
   </div>
 
   <script src="./app.js?v=10"></script>
-  <script src="./installer.js?v=1"></script>
+  <script src="./installer.js?v=2"></script>
 </body>
 </html>
