@@ -1,25 +1,25 @@
 {
-  "version": "v0.9.5-modes-isolation-vdl2",
-  "title": "Open705 by Sebradio v0.9.5 — Isolation MMDVM/RF & décodeurs POCSAG/VDL2/ACARS/APRS améliorés",
-  "updated": "2026-12-22",
-  "notes": "Isolation stricte MMDVM <-> RF (sortie propre, coupure des moniteurs audio/call_rx/tampons entre modes). VDL2 optimisé x16.5 (138% CPU / 64% pertes -> 8.5% CPU / 0% pertes via table sinc précalculée + corrélation différentielle CFO-invariante, réception temps réel validée sur 136.875 MHz). Correctifs d'affichage %.Ns dans acars.c. POCSAG (alignement 7 bits préservé, BCH 2 bits, LPF 2 pôles, slicer adaptatif, canal 16 kHz), ACARS (passe-bande 1800 Hz, gel PLL sur bruit, AGC calibré) et APRS (passe-bande 1700 Hz + égalisation Mark/Space). Nécessite APP.BIN + DSPPROG.BIN.",
+  "version": "v0.9.6-ft8-ft4",
+  "title": "Open705 by Sebradio v0.9.6 — FT8/FT4 USB-D (FR), 246 drapeaux DXCC & carnet ADIF",
+  "updated": "2026-12-31",
+  "notes": "Panneau FT8 (15 s) et FT4 (7,5 s) en francais sous MODE -> page 3 -> FT8 / FT4 (mode USB-D natif, DSP SHARC + ARM). 246 mini-drapeaux DXCC, pays en francais et distance en km. Synchronisation automatique des creneaux sans GPS en interieur + horloge manuelle/GPS. Sequenceur QSO (MANUEL / SEMI / AUTO), claviers Indicatif / Locator, sauvegarde \\IC-705\\FT8.CFG et carnet ADIF \\IC-705\\FTLOG.ADI. Polices UI enrichies avec accents francais.",
   "files": [
     {
       "name": "APP.BIN",
       "url": "./firmware/APP.BIN",
-      "size": 1335656,
+      "size": 1562104,
       "default": true
     },
     {
       "name": "DSPPROG.BIN",
       "url": "./firmware/DSPPROG.BIN",
-      "size": 61984,
+      "size": 62548,
       "default": true
     },
     {
       "name": "BOOT.BIN",
       "url": "./firmware/BOOT.BIN",
-      "size": 86768,
+      "size": 86832,
       "default": true
     }
   ]
