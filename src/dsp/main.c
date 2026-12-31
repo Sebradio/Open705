@@ -365,6 +365,8 @@ static void command(int w)
       last_freq_word = w;
       tune_mute = 384;          /* ~8 ms at 48 kHz */
     }
+  } else if (top == 0x63) {     /* ours: USB FT8/FT4 digital audio tap & TX (USB-D) */
+    link_usb_ft = w & 1;
   } else if (top == 0x65) {     /* ours: MMDVM net TX mic stream (0 W RF) */
     int on = w & 1;
     if (on && !net_mic)
@@ -593,7 +595,9 @@ int main(void)
       f.i = to_word(clamp(li));
       f.q = to_word(clamp(lq));
     }
-    a = (transmitting || net_mic) && setup.mode >= RX_DSTAR ? 0.0f : clamp(rx->frame(&f));
+    a = (transmitting || net_mic) && (setup.mode >= RX_DSTAR || link_usb_ft) ? 0.0f : clamp(rx->frame(&f));
+    if (link_usb_ft && setup.mode == RX_USB && !transmitting && !tune_mute)
+      link_ssb_rx(a);
     d = setup.mode == RX_WFM && !transmitting ? wfm_side() : 0.0f;   /* stereo's L-R */
     l = a;
     a = play_out(a, setup.mode);

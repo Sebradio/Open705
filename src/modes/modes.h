@@ -56,5 +56,6 @@ extern const struct dv_mode dv_pocsag;   /* pocsag.c */
 extern const struct dv_mode dv_aprs;     /* aprs.c */
 extern const struct dv_mode dv_acars;    /* acars.c */
 extern const struct dv_mode dv_vdl2;     /* vdl2.c */
+extern const struct dv_mode dv_ft8;      /* ft8.c */
 
 #endif

@@ -46,6 +46,7 @@
 #include "call_ui.h"
 #include "mem.h"
 #include "map_sd.h"
+#include "../modes/ft8.h"
 #include "scan.h"
 #include "dsp_files.h"
 #include "settings.h"
@@ -539,6 +540,7 @@ static void card_poll(void)
     wifi_file_poll();
     dvgw_file_poll();
     meshcore_card_poll();
+    ft8_card_poll();
     map_sd_poll();
 }
 

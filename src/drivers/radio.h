@@ -302,4 +302,8 @@ void radio_ref_trim(int v);
 /* quietly re-enable DAC 1 & DAC 2 setup codes and re-latch RX front-end (dsp_task only) */
 void radio_rf_refresh(void);
 
+/* Option 1 USB-D FT8/FT4 digital audio stream over RADIO_USB */
+extern volatile int radio_ft8_on;
+void radio_ft8_usb_enable(int on);
+
 #endif

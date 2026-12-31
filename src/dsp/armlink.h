@@ -49,6 +49,7 @@
 extern int link_rate_word;              /* the 73 word (main.c) */
 extern int link_play_word;              /* this frame's word from the ARM */
 extern int link_out;                    /* the word for the ARM, 0 none: main.c sends it next frame */
+extern int link_usb_ft;                 /* 1: USB FT8/FT4 digital audio tap & TX modulator active */
 
 extern const struct rx_machine rx_link; /* RX_DSTAR .. RX_NXDN96 */
 
@@ -64,5 +65,6 @@ int link_tx_rf_on(void);
 /* every frame while transmitting: a 48 kHz sample of the transmit audio
    (about -1..1) in, link_play_word taken; the frequency, Hz, out */
 float link_tx(float mic);
+void link_ssb_rx(float a);
 
 #endif

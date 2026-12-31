@@ -78,6 +78,7 @@
 #include "aprs.h"
 #include "acars.h"
 #include "vdl2.h"
+#include "ft8.h"
 
 #define VOC_STACK   8192                /* words: 32 KB */
 #define BENCH_MAX   3000                /* frames: 60 s of voice */
@@ -227,6 +228,7 @@ static const struct dv_mode *mode_of(int m)
     case RADIO_APRS: return &dv_aprs;
     case RADIO_ACARS: return &dv_acars;
     case RADIO_VDL2: return &dv_vdl2;
+    case RADIO_USB: return ft8_is_active() ? &dv_ft8 : 0;
     default: return 0;
     }
 }
@@ -981,6 +983,7 @@ static int cmd_link(int argc, char **argv)
         (unsigned long)aprs_stats.rx_frames, (unsigned long)aprs_stats.rx_crc_bad,
         (unsigned long)aprs_stats.rx_pos, aprs_station_count(),
         (unsigned long)aprs_stats.tx_beacons);
+    { char fb[128]; ft8_diag_str(fb, sizeof fb); say("%s\n", fb); }
     m17_stats.tx_peak = 0;
     dmr_stats.tx_peak = 0;
     p25_stats.tx_peak = 0;

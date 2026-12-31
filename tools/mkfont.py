@@ -29,19 +29,19 @@ import argparse
 from PIL import Image, ImageDraw, ImageFont
 from fontTools.ttLib import TTFont
 
-ASCII = ''.join(chr(c) for c in range(32, 127)) + '°±·←→▲▼◀▶'
-TRIANGLES = '▲▼◀▶'
+ASCII = ''.join(chr(c) for c in range(32, 127)) + '°±·←→▲▼◀▶■àâäçéèêëîïôöùûüÿÀÂÄÇÉÈÊËÎÏÔÖÙÛÜŸ'
+TRIANGLES = '▲▼◀▶■'
 
 
 def triangle(font, ch):
     """A filled triangle as high as a capital H, on the baseline: as glyph()"""
     h = font.getbbox('H', anchor='ls')
     cap = h[3] - h[1]
-    w = cap if ch in '▲▼' else cap * 3 // 4 + 1  # pointing sideways: a little narrower
+    w = cap if ch in '▲▼■' else cap * 3 // 4 + 1  # pointing sideways: a little narrower
     s = 4                                         # drawn 4x, then scaled down: smooth edges
     im = Image.new('L', (w * s, cap * s), 0)
     pts = {'▲': [(0, cap), (w / 2, 0), (w, cap)], '▼': [(0, 0), (w, 0), (w / 2, cap)],
-           '◀': [(w, 0), (w, cap), (0, cap / 2)], '▶': [(0, 0), (w, cap / 2), (0, cap)]}[ch]
+           '◀': [(w, 0), (w, cap), (0, cap / 2)], '▶': [(0, 0), (w, cap / 2), (0, cap)], '■': [(0, 1), (w, 1), (w, cap - 1), (0, cap - 1)]}[ch]
     ImageDraw.Draw(im).polygon([(x * s, y * s) for x, y in pts], fill=255)
     im = im.resize((w, cap), Image.LANCZOS)
     px = [(v * 15 + 127) // 255 for v in im.tobytes()]

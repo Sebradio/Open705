@@ -66,6 +66,8 @@
 #include "meter.h"
 #include "mem.h"
 #include "menu_ui.h"
+#include "ft8_panel.h"
+#include "../modes/ft8.h"
 #include "scan.h"
 #include "mode_popup.h"
 #include "filter_popup.h"
@@ -660,19 +662,21 @@ static void open_multi_popup(void)
 
 /* ------------------------------------------------- mode and filter popups */
 
-static struct ui_mode_item modes[RADIO_MODES + 2] = {
+static struct ui_mode_item modes[RADIO_MODES + 4] = {
     { "LSB", "SSB", false }, { "USB", "SSB", false }, { "CW", 0, false }, { "CW-R", 0, false },
     { "RTTY", "FSK", false }, { "AM", 0, false }, { "FM", 0, false }, { "WFM", "BC", false },
     /* page 2: the digital voice modes (our DSP program's) */
     { "DV", "D-STAR", false }, { "DMR", 0, false }, { "YSF", "C4FM", false }, { "P25", 0, false },
     { "M17", 0, false }, { "NXDN-N", "4800", false }, { "NXDN", "9600", false }, { "TETRA", "TMO/DMO", false },
-    /* page 3: data, aviation & Wi-Fi companion modes */
+    /* page 3: data, aviation, Wi-Fi & HF FT8/FT4 USB-D modes */
     { "POCSAG", "ALPHANUM", false },
     { "APRS", "1200/OSM", false },
     { "ACARS", "131.725", false },
     { "VDL2", "136.975", false },
     { "MMDVM", "Wi-Fi", true },
     { "MESHCORE", "LoRa 868", true },
+    { "FT8", "15s USB-D", true },
+    { "FT4", "7.5s USB-D", true },
 };
 /* "2.4k", "2.65k", "500": a filter's width */
 static const char *bw_text(int hz)
@@ -719,6 +723,14 @@ static void mode_chosen(int mode)
         menu_ui_open_meshcore();
         return;
     }
+    if (mode == RADIO_MODES + 2 || mode == RADIO_MODES + 3) {
+        ui_popup_close();
+        ft8_panel_open(mode == RADIO_MODES + 3);
+        ui_layout_update();
+        return;
+    }
+    if (ft8_is_active())
+        ft8_panel_close();
     if (mode == RADIO_APRS && tuned_mode() != RADIO_APRS) {
         hz = 144800000u;                /* EU APRS 144.800 MHz (freely tunable afterwards) */
         mem_clear_active();
@@ -743,7 +755,15 @@ static void open_mode_popup(void)
         modes[i].enabled = radio_mode_ok(i, tuned());
     modes[RADIO_MODES].enabled = true;
     modes[RADIO_MODES + 1].enabled = true;
-    ui_mode_popup_open(modes, RADIO_MODES + 2, tuned_mode(), where_text(), mode_chosen);
+    modes[RADIO_MODES + 2].enabled = dsp_from_sd != 0;
+    modes[RADIO_MODES + 3].enabled = dsp_from_sd != 0;
+    int cur_m = tuned_mode();
+    if (ft8_is_active()) {
+        struct ft8_state_snap fst;
+        ft8_get_state(&fst);
+        cur_m = fst.is_ft4 ? (RADIO_MODES + 3) : (RADIO_MODES + 2);
+    }
+    ui_mode_popup_open(modes, RADIO_MODES + 4, cur_m, where_text(), mode_chosen);
 }
 
 /* The filter popup (ui/filter_popup.h): the filter of the mode the radio
@@ -2271,10 +2291,10 @@ static void get(int bind, struct ui_value *v)
         struct settings ss;
 
         settings_get(&ss);
-        v->enabled = !(scope_on && scope_expd()) && !(scope_on && (ss.smeter_style & 3) != 0);
+        v->enabled = !(scope_on && scope_expd()) && !(scope_on && (ss.smeter_style & 3) != 0) && !ft8_is_active();
         break;
     }
-    case B_SCOPE_EXPD:   v->enabled = scope_on && scope_expd(); break;
+    case B_SCOPE_EXPD:   v->enabled = (scope_on && scope_expd()) || ft8_is_active(); break;
     case B_KEY_SCOPE_VIEW: {
         static const char *const views[UI_SCOPE_SHOWS] = { "SP+WF", "SPEC", "WF" };
 
@@ -2327,7 +2347,7 @@ static void get(int bind, struct ui_value *v)
         v->text = text;
         break;
     }
-    case B_KEY_MODE: v->text = mode_names[tuned_mode()]; break;
+    case B_KEY_MODE: v->text = ft8_is_active() ? "USB-D" : mode_names[tuned_mode()]; break;
     case B_FILTER:
     case B_KEY_FILTER:
         if (!radio.rx || radio.filter < 0) {
@@ -2528,7 +2548,7 @@ static void ts990_sync(void)
     settings_get(&s);
     style = s.smeter_style <= 3 ? s.smeter_style : 0;
     needle = s.smeter_needle < TS990_NEEDLE_N ? s.smeter_needle : 0;
-    expd = scope_on && scope_expd();
+    expd = (scope_on && scope_expd()) || ft8_is_active();
 
     if (style == 0 || expd) {
         lv_obj_add_flag(ts_compact_box, LV_OBJ_FLAG_HIDDEN);
@@ -3112,6 +3132,7 @@ static void setup_call(void)
     pocsag_overlay_create();
     aprs_overlay_create();
     avia_overlay_create();
+    ft8_panel_create(screen);
 }
 
 /* a few seconds of a message at the bottom of the screen */
@@ -3235,6 +3256,8 @@ static int key_exit(void)               /* a popup closed; scan stopped; else sc
     else if (scan_active()) {
         scan_stop();
         menu_ui_note("Scan arrete");
+    } else if (ft8_panel_key_exit()) {
+        ui_layout_update();
     } else
         scope_show(0);
     return 1;
@@ -3322,7 +3345,9 @@ int radio_ui_input(const struct input_event *e)
                 scan_stop();
             counts += e->value;
             if (counts / 4) {
-                if (mem_active() >= 0)
+                if (ft8_panel_dial(counts / 4))
+                    ;
+                else if (mem_active() >= 0)
                     mem_step_by(counts / 4);
                 else
                     tune_by(counts / 4);
@@ -3461,6 +3486,7 @@ void radio_ui_update(void)
     pocsag_overlay_sync();
     aprs_overlay_sync();
     avia_overlay_sync();
+    ft8_panel_sync();
     rds_place();
     /* until the receiver is set up, the scope says how the DSP's start-up
      * goes: the step under way, or the one that failed */

@@ -268,7 +268,7 @@ static void tx_reset(int mode)
   dev = (mode == RX_FMN ? 2500.0f : 5000.0f) / FS;
   if (force)
     mode = mode_now = force;
-  dv = mode >= RX_DSTAR && mode <= RX_NXDN96;
+  dv = (mode >= RX_DSTAR && mode <= RX_NXDN96) || (link_usb_ft && mode == RX_USB);
   if (dv)
     link_tx_start();
   tdma_ramp = TDMA_RAMP_N;
@@ -358,7 +358,9 @@ void tx_frame(int on, int mode, float mic, float *si, float *sq)
     break;
   case RX_USB:
   case RX_LSB:
-    if (comp_on)
+    if (link_usb_ft && mode_now == RX_USB)
+      a = link_tx(a) * (1.0f / LINK_DEV_FULL);
+    else if (comp_on)
       a = compress(a);
     nco_step(&down);
     nco_step(&up);

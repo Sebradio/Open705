@@ -172,6 +172,7 @@ int link_audio_take(void)
   return aq_in != aq_out ? aq[aq_out++ & (AQ - 1)] : 0;
 }
 
+int link_usb_ft;
 static int rates_seen;
 
 /* the 73 word, when it changed */
@@ -197,6 +198,17 @@ static void rates(void)
       design(h_tx, I_TAPS * t, CUT / (float)t, (float)t);
     link_tx_start();
   }
+}
+
+void link_ssb_rx(float a)
+{
+  float v;
+
+  rates();
+  if (d_rx.n != D_TAPS * k_rx)
+    dec_set(&d_rx, k_rx);
+  if (dec_put(&d_rx, a * 32767.0f, &v))
+    link_out = sample_word(LINK_TAG_RX, v);
 }
 
 /* the receive machine (rx.h): 12.5 kHz wide, NXDN48's 6.25, TETRA 25,

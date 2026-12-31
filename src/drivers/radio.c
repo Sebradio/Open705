@@ -1130,6 +1130,12 @@ static void mode_words(int mode, int band)
         cmd(modes[mode].w42);
     if (RADIO_MODE_DV(mode))
         cmd(mode == RADIO_TETRA ? 0x73010000u : 0x73020602u); /* 48 kHz RX for TETRA, 24 kHz for others */
+    else if (mode == RADIO_USB && radio_ft8_on) {
+        cmd(0x73020602u);
+        cmd(0x63000001u);
+    } else {
+        cmd(0x63000000u);
+    }
     send_ctcss_words(mode);
 }
 
@@ -2415,6 +2421,15 @@ static void tx_bias_of(int band, uint8_t *f, uint8_t *d)
         *d = (uint8_t)radio_tx_didv;
 }
 volatile int radio_want_tx = -1;        /* seconds to transmit, 0 stop; -1 nothing asked */
+volatile int radio_ft8_on;
+static volatile int radio_want_ft8 = -1;
+
+void radio_ft8_usb_enable(int on)
+{
+    int v = on ? 1 : 0;
+    radio_ft8_on = v;
+    radio_want_ft8 = v;
+}
 volatile int radio_tx_hold, radio_tx_end, radio_tx_finished;
 volatile int radio_tx_waking;
 const struct radio_dmr_repeater_ops *radio_dmr_rep;       /* radio.h: a digital mode's terminator */
@@ -3006,7 +3021,7 @@ static int tx_poll(void)
         stop = 1;
     }
     if ((radio_tx_end && !radio_tx_hold) ||
-        ((rep_st == 1 || radio.mode == RADIO_APRS) && radio_tx_finished))
+        ((rep_st == 1 || radio.mode == RADIO_APRS || radio_ft8_on) && radio_tx_finished))
         radio_tx.until = now;           /* the terminator, CSBK wake-up, or APRS beacon sent */
     /* BK-IN: off once the keyer has been idle for the delay; and if our
      * DSP says nothing (BK-IN switched off meanwhile), after 2 s */
@@ -3139,6 +3154,12 @@ void radio_poll(void)
     if ((v = radio_want_audio) >= 0) {  /* ours: the web page's audio, 48 kHz / 3 */
         radio_want_audio = -1;
         cmd(0x7F000000u | (v ? 3u : 0u));
+    }
+    if ((v = radio_want_ft8) >= 0) {
+        radio_want_ft8 = -1;
+        if (v && dsp_from_sd)
+            cmd(0x73020602u);
+        cmd(0x63000000u | (uint32_t)(v & 1));
     }
     if ((v = radio_want_net_mic) >= 0) { /* ours: 8 kHz mic stream for MMDVM TX (0W RF) */
         radio_want_net_mic = -1;
